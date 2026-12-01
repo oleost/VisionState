@@ -10,11 +10,11 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import cast
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import numpy as np
@@ -25,6 +25,9 @@ from .backbones import trim_memory
 from .ha_events import camera_stream, discovered, fetch_registries, integration_names, websocket_url
 from .redact import redact
 from .settings import CAMERA_SETTING_KEYS, FACES, RUNTIME, SOUND, SUPERVISOR_URL, Settings, camera_preset
+
+if TYPE_CHECKING:
+    from .webrtc import WebRtcFeed
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +133,14 @@ class HomeAssistant:
         except Exception as err:  # noqa: BLE001 - no stream (the camera cannot stream, is off, …)
             raise SourceError(f"{entity_id}: {redact(str(err)) or type(err).__name__}") from err
         return self.base.removesuffix("/api") + path, {"Authorization": f"Bearer {self._token}"}
+
+    def webrtc_feed(self, entity_id: str) -> WebRtcFeed:
+        """A camera's video over WebRTC (webrtc.WebRtcFeed), through the Supervisor with the app's token."""
+        from .webrtc import WebRtcFeed
+
+        if not self.enabled or not self._ws_url:
+            raise SourceError("Home Assistant API is not configured")
+        return WebRtcFeed(self._ws_url, self._token, entity_id)
 
     async def discovered(self, domain: str) -> list[str]:
         """Devices Home Assistant has found for an integration, waiting to be added."""
@@ -348,7 +359,7 @@ class FrameGrabber:
         self._rtsp = ThreadPoolExecutor(max_workers=RUNTIME["rtsp_workers"], thread_name_prefix="rtsp")
         self._streams: dict[str, RtspStream] = {}  # streams kept open while frames come often
         self._last_grab: dict[str, float] = {}  # when each stream address was last grabbed
-        self._no_stream: dict[str, float] = {}  # Home Assistant cameras that could not stream, and when
+        self._no_stream: dict[str, float] = {}  # Home Assistant cameras that could not stream: until when not asked
 
     async def close(self) -> None:
         await self._http.aclose()
@@ -372,8 +383,8 @@ class FrameGrabber:
         closed once nobody asked for that long, as decoding it costs CPU all the while.
 
         ``focus`` (normalised boxes: where faces or plates are looked for): the stream is opened at
-        once, and of the frames decoded since the last grab the one sharpest there is taken, or with
-        a ``scan`` the one with the best look (RtspStream.grab). ``standby`` (a sensor with faces or
+        once, and with a ``scan`` the frame with the best look there since the last grab is taken
+        (RtspStream.grab). ``standby`` (a sensor with faces or
         plates): the stream stays open between the checks, decoding only its key frames
         (RtspStream), and every frame while ``burst`` (a burst of checks) or a focus asks for it.
         """
@@ -397,7 +408,7 @@ class FrameGrabber:
         """How long a stream not asked for stays open."""
         if standby:
             return RUNTIME["stream_standby_s"]
-        return max(RUNTIME["rtsp_keep_open_s"], RUNTIME["rtsp_pick_window_s"])
+        return RUNTIME["rtsp_keep_open_s"]
 
     def _steer(self, stream: RtspStream, standby: bool, every: bool) -> None:
         """Whether a stream is on standby (a sensor with faces or plates asked for it within
@@ -419,28 +430,34 @@ class FrameGrabber:
         standby: bool = False,
         burst: bool = False,
     ) -> bytes | None:
-        """A frame of a Home Assistant camera's own stream, for a sensor with faces or plates
-        (``standby``: kept open between the checks, see _grab_stream) or while one is looked for
-        (``focus``), picked as from an RTSP stream (RtspStream.grab): the frames between two checks,
-        not one snapshot (which can also be seconds old). The stream comes in chunks of seconds and
-        is paced (Pacer). None: take a snapshot instead, while the stream opens (Home Assistant
-        starts it and waits for its first segments: seconds) or when the camera cannot stream (asked
-        again after RUNTIME["ha_stream_retry_s"])."""
+        """A frame of a Home Assistant camera over WebRTC (webrtc.WebRtcFeed), for a sensor with
+        faces or plates (``standby``: kept open between the checks, see _grab_stream) or while one
+        is looked for (``focus``), picked as from an RTSP stream (RtspStream.grab): the frames
+        between two checks, not one snapshot (which can also be seconds old). None: take a snapshot
+        instead, while the stream opens (a second or two) or when the camera cannot stream over
+        WebRTC (asked again after RUNTIME["ha_stream_retry_s"]) or gave no key frame in
+        RUNTIME["webrtc_first_frame_s"] (after RUNTIME["webrtc_retry_s"])."""
         now = time.monotonic()
-        if now - self._no_stream.get(entity_id, -math.inf) < RUNTIME["ha_stream_retry_s"]:
+        if now < self._no_stream.get(entity_id, -math.inf):
             return None
         stream = self._streams.get(entity_id)
         if stream is not None and not stream.alive:
             self._streams.pop(entity_id).close()
             if not stream.ready:  # it never gave a frame: the camera cannot stream (or is off)
-                self._no_stream[entity_id] = now
-                log.info("%s: no stream from Home Assistant (%s), snapshots are used", entity_id, stream.error)
+                retry = RUNTIME["ha_stream_retry_s"] if stream.lasting else RUNTIME["webrtc_retry_s"]
+                self._no_stream[entity_id] = now + retry
+                log.info(
+                    "%s: no stream from Home Assistant (%s), snapshots are used for %.0f s",
+                    entity_id,
+                    stream.error,
+                    retry,
+                )
                 return None
             stream = None  # it ran and stopped: opened again
         if stream is None:
-            loop = asyncio.get_running_loop()
-            opener = self._ha_opener(entity_id, loop)
-            stream = RtspStream(entity_id, self._keep(standby), opener=opener, standby=standby, paced=True)
+            stream = RtspStream(
+                entity_id, self._keep(standby), feed=lambda: self.ha.webrtc_feed(entity_id), standby=standby
+            )
             self._streams[entity_id] = stream
             self._steer(stream, standby, burst or bool(focus))
             return None
@@ -454,18 +471,6 @@ class FrameGrabber:
             self._streams.pop(entity_id, None)
             stream.close()
             return None
-
-    def _ha_opener(self, entity_id: str, loop: asyncio.AbstractEventLoop) -> Opener:
-        """How a Home Assistant camera's own stream is opened (on the stream's thread): its address is
-        asked for each time, as its token lasts only while the stream runs."""
-
-        def opener() -> tuple[str, dict[str, str], float]:
-            asked = asyncio.run_coroutine_threadsafe(self.ha.stream_address(entity_id), loop)
-            url, headers = asked.result(RUNTIME["http_timeout_s"])
-            check_source("rtsp", url)  # FFmpeg would open a local file as well
-            return url, ha_stream_options(headers), SOUND["ha_open_s"]
-
-        return opener
 
     def looks(self, source: str) -> list[Look]:
         """The looks at faces the last grab of a stream with a scan saw (RtspStream.looks), taken:
@@ -638,31 +643,6 @@ def grab_rtsp(url: str) -> bytes:
     raise SourceError("No video frame received")
 
 
-def focus_sharpness(grey: np.ndarray, focus: Sequence[Sequence[float]]) -> float:
-    """How sharp a frame (grey, 2-D) is where faces are looked for: the mean variance of the
-    Laplacian in the normalised boxes ``focus``. A person walking is blurred in some frames and
-    sharp in others; the background, the same in each, adds the same to every frame."""
-    h, w = grey.shape
-    values = []
-    for x1, y1, x2, y2 in focus:
-        crop = grey[max(0, int(y1 * h)) : min(h, int(y2 * h) + 1), max(0, int(x1 * w)) : min(w, int(x2 * w) + 1)]
-        if crop.shape[0] < 3 or crop.shape[1] < 3:
-            continue
-        g = crop.astype(np.float32)
-        lap = 4 * g[1:-1, 1:-1] - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]
-        values.append(float(lap.var()))
-    return sum(values) / len(values) if values else 0.0
-
-
-def _grey(frame) -> np.ndarray:  # noqa: ANN001 - an av.VideoFrame
-    """A decoded frame's brightness: the Y plane as it is (no conversion) when it is YUV."""
-    if frame.format.name.startswith(("yuv", "nv12", "nv21")):
-        plane = frame.planes[0]
-        rows = np.frombuffer(plane, np.uint8).reshape(plane.height, plane.line_size)
-        return rows[:, : plane.width]
-    return frame.to_ndarray(format="gray")
-
-
 def crop_rgb(frame, box: tuple[int, int, int, int], step: int = 1) -> Image.Image:  # noqa: ANN001 - an av.VideoFrame
     """A part of a decoded frame (pixels x1, y1, x2, y2) as an RGB picture, without converting the
     whole frame first: a 2560 × 1920 frame takes about 20 ms to convert, its head region well
@@ -710,10 +690,9 @@ Scan = Callable[
 ]
 
 
-# How a stream whose address must be asked for each time is opened (Home Assistant's own stream
-# of a camera: its address holds a token valid while the stream runs): address, FFmpeg's options,
-# how long it may take to open. Runs on the stream's thread.
-Opener = Callable[[], tuple[str, dict[str, str], float]]
+# How a stream that is not an address FFmpeg opens is opened (a Home Assistant camera over WebRTC):
+# a webrtc.WebRtcFeed, made on the stream's thread.
+Feed = Callable[[], "WebRtcFeed"]
 
 
 @dataclass
@@ -736,39 +715,29 @@ class RtspStream:
     """An RTSP stream kept open: a thread of its own decodes it and keeps the newest frame, until
     no frame was asked for in ``keep_open`` seconds or the stream fails (see FrameGrabber._grab_stream).
 
-    While a grab gave ``focus`` (where faces or plates are looked for), every frame decoded is also
-    scored by how sharp it is there, and the next grab takes the sharpest of the frames since the
-    last one (within RUNTIME["rtsp_pick_window_s"]): of a person walking up, the frames between two
-    checks are blurred by their steps in turn. With a ``scan`` too, the scan looks there in a frame
-    every FACES["scan_interval_s"] and keeps the best look of each FACES["scan_slot_s"]: the next
-    grab gives the frame of the best look instead, and ``looks`` the others (best first).
+    While a grab gave ``focus`` (where faces or plates are looked for) and a ``scan``, the scan looks
+    there in a frame every FACES["scan_interval_s"] and keeps the best look of each
+    FACES["scan_slot_s"]: the next grab gives the frame of the best look, and ``looks`` the others
+    (best first).
 
     ``standby``: kept open for a sensor that may have to look closely at any moment (faces or
     plates): only its key frames are decoded (one every second or two, cheap) until a grab asks
     for every frame (``every_frame``, a burst of checks); the frames since the last key frame are
     then decoded at once, so the frames of the moment that started the burst are not lost.
-    ``paced``: the frames are let through as fast as they were filmed (Pacer), for a stream that
-    comes in chunks (Home Assistant's: a few seconds of video at once, seconds late)."""
+    ``feed``: the frames come from a Home Assistant camera over WebRTC (webrtc.WebRtcFeed), not
+    from an address FFmpeg opens; ``url`` is then the camera's entity."""
 
-    def __init__(
-        self, url: str, keep_open: float, opener: Opener | None = None, standby: bool = False, paced: bool = False
-    ):
+    def __init__(self, url: str, keep_open: float, feed: Feed | None = None, standby: bool = False):
         self.url, self.keep_open = url, keep_open
-        self.standby, self.paced = standby, paced
+        self.standby = standby
         self.standby_until = 0.0  # FrameGrabber._steer: on standby until then (time.monotonic())
         self._every_until = 0.0  # standby: every frame is decoded until then (time.monotonic())
         self._given_at = 0.0  # when the frame the last grab gave was decoded
-        self._opener = opener
+        self._feed = feed
         self._changed = threading.Condition()
         self._frame = None
         self._frame_at = 0.0
         self._focus: list[list[float]] | None = None
-        self._best = None  # the sharpest frame in focus since the last grab, its score and time
-        self._best_score = -1.0
-        self._best_at = 0.0
-        self._newest_score = 0.0
-        self._scored = 0  # frames scored since the last grab
-        self.picked: dict | None = None  # how the last grab chose its frame (frames, age, scores)
         self._scan: Scan | None = None
         self._scanned_at = 0.0
         self._slots: dict[tuple[int, int], Look] = {}  # the best look of each slot and focus box
@@ -776,6 +745,7 @@ class RtspStream:
         self._scan_failed = False
         self.looks: list[Look] = []  # what the last grab's scan saw since the one before, best first
         self._error: SourceError | None = None
+        self.lasting = False  # the error will not go away if the stream is opened again soon
         self._asked_at = time.monotonic()
         self._closed = False
         self._thread = threading.Thread(target=self._run, name="rtsp-stream", daemon=True)
@@ -814,9 +784,8 @@ class RtspStream:
 
     def grab(self, focus: Sequence[Sequence[float]] | None = None, scan: Scan | None = None) -> bytes:
         """A frame decoded after this call (never an old one), or the stream's error. With ``focus``
-        given at the last grab too: the sharpest frame there since that grab, which may be up to
-        RUNTIME["rtsp_pick_window_s"] older than this call; with a ``scan`` too, the frame of the best
-        look since then (up to FACES["scan_window_s"] old), and ``looks`` all of them. A standby
+        and a ``scan`` given at the last grab too: the frame of the best look there since that grab
+        (up to FACES["scan_window_s"] old), and ``looks`` all of them. A standby
         stream decoding only its key frames gives the newest key frame not given before (waiting
         for the next one only when it was)."""
         asked = time.monotonic()
@@ -837,21 +806,9 @@ class RtspStream:
                 top = self._top if self._top is not None and asked - self._top[0].at <= window else None
                 if self._focus and focus and scan and top is not None:
                     top[0].picked = True
-                    self.picked = {"looks": len(looks), "age_s": round(self._frame_at - top[0].at, 3)}
                     frame = top[1]
-                elif self._focus and focus and self._best is not None:
-                    self.picked = {
-                        "frames": self._scored,
-                        "age_s": round(self._frame_at - self._best_at, 3),
-                        "score": round(self._best_score, 1),
-                        "newest_score": round(self._newest_score, 1),
-                    }
-                    frame = self._best
-                else:
-                    self.picked = None
-                self._focus = [list(b) for b in focus] if focus else None
+                self._focus = [list(b) for b in focus] if focus and scan else None
                 self._scan = scan if focus else None
-                self._best, self._best_score, self._best_at, self._scored = None, -1.0, 0.0, 0
                 self._slots, self._top = {}, None
             elif self._error is not None:
                 raise self._error
@@ -859,10 +816,9 @@ class RtspStream:
                 raise SourceError("No video frame received" if ready else "The stream stopped sending frames")
         return _jpeg(frame)
 
-    def _add(self, frame, grey) -> bool:  # noqa: ANN001 - an av.VideoFrame and _grey
-        """A frame decoded: the newest now, and scored while a grab gave a focus. False: stop."""
+    def _add(self, frame) -> bool:  # noqa: ANN001 - an av.VideoFrame
+        """A frame decoded: the newest now, and scanned while a grab gave a focus. False: stop."""
         focus, scan = self._focus, self._scan
-        score = focus_sharpness(grey(frame), focus) if focus else 0.0
         looks: list[Look] = []
         if focus and scan is not None and time.monotonic() - self._scanned_at >= FACES["scan_interval_s"]:
             self._scanned_at = time.monotonic()
@@ -886,12 +842,6 @@ class RtspStream:
                 old = [key for key, look in self._slots.items() if now - look.at > FACES["scan_window_s"]]
                 for key in old:
                     del self._slots[key]
-            if focus and self._focus is focus:  # not scored for a focus given meanwhile
-                self._newest_score = score
-                self._scored += 1
-                stale = now - self._best_at > RUNTIME["rtsp_pick_window_s"]
-                if self._best is None or score > self._best_score or stale:
-                    self._best, self._best_score, self._best_at = frame, score, now
             self._changed.notify_all()
             return not (self._closed or time.monotonic() - self._asked_at > self.keep_open)
 
@@ -941,37 +891,54 @@ class RtspStream:
         from av.error import FFmpegError
 
         try:
-            url, options, timeout = self._opener() if self._opener else (self.url, STREAM_OPTIONS, 10.0)
-            with av.open(url, options=options, timeout=timeout) as container:
-                self._decode(container)
+            if self._feed is not None:
+                self._decode_feed()
+            else:
+                with av.open(self.url, options=STREAM_OPTIONS, timeout=10.0) as container:
+                    video = container.streams.video[0]
+                    self._decode((p for p in container.demux(video) if p.dts is not None), lambda p: p.decode())
         except FFmpegError as err:
             with self._changed:
                 self._error = SourceError(redact(str(err)))
         except Exception as err:  # noqa: BLE001 - the thread must end with a reason for the waiting grab
             with self._changed:
                 self._error = SourceError(redact(str(err)) or type(err).__name__)
+                self.lasting = bool(getattr(err, "lasting", False))
         finally:
             with self._changed:
                 self._changed.notify_all()
 
-    def _decode(self, container) -> None:  # noqa: ANN001 - an av container
+    def _decode_feed(self) -> None:
+        """Decode the frames of a Home Assistant camera over WebRTC (``feed``) with a decoder of
+        its own. A frame that cannot be decoded (a packet was lost on the way) is skipped and the
+        camera asked for a key frame."""
+        import av
+        from av.error import FFmpegError
+
+        assert self._feed is not None
+        feed = self._feed()
+        codec = av.CodecContext.create("h264", "r")
+
+        def decode(packet) -> list:  # noqa: ANN001 - an av.Packet
+            try:
+                return list(codec.decode(packet))
+            except FFmpegError:
+                feed.ask_key_frame()
+                return []
+
+        try:
+            self._decode(feed.packets(), decode)
+        finally:
+            feed.close()
+
+    def _decode(self, packets: Iterable, decode: Callable[[Any], Iterable]) -> None:
         """Decode the stream's frames (every one, or only the key frames while on standby) until
         it should stop. On standby, the packets since the last key frame are kept, so that a burst
         decodes the frames from that key frame on at once."""
-        video = container.streams.video[0]
-        pacer = Pacer() if self.paced else None
         since_key: list = []  # standby: packets after the last key frame, not decoded
-        for packet in container.demux(video):
-            if packet.dts is None:  # the empty packet at the end
-                continue
+        for packet in packets:
             if self._closed:
                 return
-            if pacer is not None and packet.pts is not None:
-                if not self._wait(pacer.due(float(packet.pts * video.time_base))):
-                    return
-                if pacer.behind > RUNTIME["stream_max_lag_s"] and not self._every():
-                    log.info("%s: the stream fell %.0f s behind, opened again", redact(self.url), pacer.behind)
-                    return  # FrameGrabber opens it again
             if packet.is_keyframe:
                 since_key = []
             if self._every():
@@ -986,16 +953,9 @@ class RtspStream:
                     return  # no frame decoded to notice it in _add
                 continue
             for each in todo:
-                for frame in each.decode():
-                    if not self._add(frame, _grey):
+                for frame in decode(each):
+                    if not self._add(frame):
                         return
-
-    def _wait(self, seconds: float) -> bool:
-        """Wait (pacing a stream) unless closed meanwhile; False: closed."""
-        if seconds <= 0:
-            return True
-        with self._changed:
-            return not self._changed.wait_for(lambda: self._closed, timeout=seconds)
 
 
 def _step(box: tuple[int, int, int, int]) -> int:
@@ -1031,48 +991,6 @@ def _around(
     if box[2] - box[0] < 2 or box[3] - box[1] < 2:
         return crop, offset
     return crop_rgb(frame, box), (box[0], box[1])
-
-
-class Pacer:
-    """Lets the frames of a stream through no faster than they were filmed, a constant time after.
-
-    Home Assistant gives a camera's stream as HLS, in chunks of seconds (its segments) that come
-    all at once, seconds after they were filmed. Decoded as they come, a check would see the last
-    frame of each chunk and never the moments in it (a plate readable for three seconds as a car
-    turns in). Paced, the frames come one by one as they were filmed, a little late: a frame that
-    came later than its time makes every later frame wait as much longer (the stream's lag). The
-    lag shrinks by RUNTIME["stream_pace_catch_up"] of the time that passes (the frames are let
-    through that much faster while they are there): a camera's clock runs a little slow or fast
-    (a doorbell's by 0.8 %, which made the lag grow by half a second a minute, to half a minute
-    within the hour), and a stream that came late once must not stay late."""
-
-    def __init__(self) -> None:
-        self._start: tuple[float, float] | None = None  # (time.monotonic(), its frame's time) of the first
-        self._last = 0.0  # time.monotonic() of the last frame asked about
-        self.lag = 0.0
-        self._low: float | None = None  # the least lag since the first minute
-
-    def due(self, at: float) -> float:
-        """How long to wait before the frame filmed ``at`` (seconds in the stream's own time)."""
-        now = time.monotonic()
-        if self._start is None or abs((at - self._start[1]) - (now - self._start[0])) > 60 + abs(self.lag):
-            self._start, self.lag, self._last = (now, at), 0.0, now  # the first frame, or the clock jumped
-            return 0.0
-        self.lag -= (now - self._last) * RUNTIME["stream_pace_catch_up"]
-        self._last = now
-        wait = self._start[0] + (at - self._start[1]) + self.lag - now
-        if wait < 0:
-            self.lag -= wait
-            wait = 0.0
-        if now - self._start[0] > 60:
-            self._low = self.lag if self._low is None else min(self._low, self.lag)
-        return wait
-
-    @property
-    def behind(self) -> float:
-        """How much later the stream comes than it did at its best (after its first minute): it
-        falls behind when frames come slower than they were filmed."""
-        return 0.0 if self._low is None else self.lag - self._low
 
 
 @dataclass

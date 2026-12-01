@@ -23,12 +23,13 @@ number** from a display, or **listen** for sounds — sirens, a smoke alarm, a d
   frame, from the second or two before. While it looks for a face or a plate, it looks at the
   stream's frames between its checks too, where the face or the vehicle was: the check takes the
   frame with the best look, and recognises or reads a few other good looks with it. A camera in
-  Home Assistant that can stream is read through its own stream in Home Assistant for that
-  (snapshots while it opens, and for a camera that cannot stream); that stream comes a few seconds
-  late (as in Home Assistant's own camera view), so such a sensor turns on that much later. For
-  faces and plates pick the camera's entity that streams its main stream: a Reolink camera's
-  *Clear* entity (switched off in Home Assistant at first: turn it on there), not its *Snapshots*
-  one, which cannot stream.
+  Home Assistant is read over WebRTC for that, as Home Assistant's own camera card plays it live
+  (snapshots while it opens, about a second or two, and for a camera Home Assistant cannot stream
+  that way). For faces and plates pick the camera's entity that streams its main stream: a Reolink
+  camera's *Clear* entity (switched off in Home Assistant at first: turn it on there), not its
+  *Snapshots* one, which cannot stream. A *generic* camera (one set up in Home Assistant with a
+  stream address) lost many frames over WebRTC when tried: give VisionState that `rtsp://` address
+  directly instead.
   A sound sensor needs a stream with sound: a camera's stream with its microphone on, or an HTTP
   audio stream (an ESP32 microphone).
 - amd64 (Intel/AMD) or aarch64 (Raspberry Pi 4/5, 64-bit OS). Any 64-bit Intel/AMD CPU works,
@@ -351,8 +352,7 @@ everyone.
   turn) or show their face, until they are named or gone, and for half a minute at most. Someone
   who stays (on the steps, in the garden) gets one such burst, not one every few minutes; someone
   who comes clearly closer again (out with their back to the camera, then back to the door) gets
-  another. On a camera's stream (`rtsp://`, or the stream in Home Assistant of a camera there
-  that can stream) the face detector also looks at several frames a second between these
+  another. On a camera's stream (`rtsp://`, or a camera in Home Assistant over WebRTC) the face detector also looks at several frames a second between these
   checks: each check takes the frame with the best look at the face (one that can be used, then
   the widest and most straight at the camera) and recognises the best looks of the moments before
   it too, and two that agree name the person in that check. A stream therefore sees many more
@@ -1160,7 +1160,7 @@ again to see; the change applies at once, without a restart.
 
 | Option | Description |
 |---|---|
-| `log_level` | Amount of logging. At `debug`, every check also logs how long it took and where the time went, e.g. `Sensor driveway: check 3.10 s (grab 0.35, decode 0.07, detect 0.90, taught 1.20, faces 0.25, publish 0.08, history 0.10; waited 0.15)`; *waited* is time spent waiting while other sensors used the AI models. |
+| `log_level` | Amount of logging. At `debug`, every check also logs how long it took and where the time went, e.g. `Sensor driveway: check 3.10 s (grab 0.35, decode 0.07, detect 0.90, taught 1.20, faces 0.25, publish 0.08, history 0.10; waited 0.15)`; *waited* is time spent waiting while other sensors used the AI models. A sensor that reads plates or recognises faces also logs what each check made of them, e.g. `Sensor driveway: car 412 px, 3 reads (2 between, of 4 looks; scan: 9 frames, 0 busy, 3 plates): VS12345 0.99 64 px, …  -> match our_car` (*scan*: frames looked at between the checks, left alone while the AI models were busy, plates found) or `Sensor driveway: face 96 px, ask kari 0.33 (3 looks, 1 named between: kari 0.41 match)`, when a burst of checks for a vehicle or a face started and ended, and for a camera in Home Assistant what each WebRTC session brought (frames, key frames, packets lost): send these lines along when a plate or a face was missed. |
 | `discovery_prefix` | MQTT discovery prefix (normally `homeassistant`). |
 | `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` | Only needed for a broker that Home Assistant does not provide. |
 

@@ -1,6 +1,6 @@
 """A sensor with faces or plates keeps its stream open between the checks (sources.RtspStream on
-standby, FrameGrabber), paced as filmed (sources.Pacer), and reads plates on it between the checks
-(engine: stream_focus, stream_scan, PlatesMixin._plates_between, logic.steer_plate_burst)."""
+standby, FrameGrabber; a Home Assistant camera over WebRTC), and reads plates on it between the
+checks (engine: stream_focus, stream_scan, PlatesMixin._plates_between, logic.steer_plate_burst)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from visionstate.engine.logic import burst_pace, follow_plate_burst, in_burst, s
 from visionstate.engine.plates import PlatesMixin
 from visionstate.engine.state import LiveState
 from visionstate.settings import FACES, PLATES, RUNTIME
-from visionstate.sources import FrameGrabber, Look, Pacer, RtspStream
+from visionstate.sources import FrameGrabber, Look, RtspStream
 
 GOP = 10
 
@@ -44,38 +44,6 @@ def video(path, frames: int = 40) -> None:
             out.mux(packet)
 
 
-# --- pacing ---------------------------------------------------------------------------------------
-
-
-def test_a_stream_that_comes_in_chunks_is_let_through_as_it_was_filmed(monkeypatch):
-    """Home Assistant's HLS comes a few seconds at once: paced, the frames come as they were
-    filmed, a little late; a chunk that came late makes the frames after it that much later, and
-    a jump in the stream's clock (it started again) starts the pacing again."""
-    clock = [100.0]
-    monkeypatch.setattr(sources.time, "monotonic", lambda: clock[0])
-    pacer = Pacer()
-    released: list[tuple[float, float]] = []
-
-    def arrive(at: float) -> None:
-        clock[0] += pacer.due(at)  # the stream thread sleeps that long
-        released.append((at, clock[0]))
-
-    catch_up = RUNTIME["stream_pace_catch_up"]  # let through that much faster while frames wait
-    for k in range(12):  # the first chunk: 6 s of frames, all at once
-        arrive(k * 0.5)
-    gaps = [b[1] - a[1] for a, b in zip(released, released[1:], strict=False)]
-    assert all(0.5 * (1 - catch_up) - 0.01 < g <= 0.5 for g in gaps)  # one by one, not all at once
-    clock[0] = 107.0  # the next chunk comes a second after its first frame was due
-    for k in range(12, 24):
-        arrive(k * 0.5)
-    late = released[12:]
-    assert late[0][1] == pytest.approx(107.0)
-    gaps = [b[1] - a[1] for a, b in zip(late, late[1:], strict=False)]
-    assert all(0.5 * (1 - catch_up) - 0.01 < g <= 0.5 for g in gaps)  # one by one again, a second later
-    clock[0] = 200.0
-    assert pacer.due(5.0) == 0.0 and pacer.lag == 0.0  # back to the start: paced from here
-
-
 # --- standby: key frames only, every frame when asked ----------------------------------------------
 
 
@@ -89,9 +57,9 @@ def test_a_stream_on_standby_decodes_only_key_frames_until_every_frame_is_asked_
     every = [False]
     original = RtspStream._add
 
-    def add(self, frame, grey):
+    def add(self, frame):
         decoded.append(round(float(frame.pts * frame.time_base) * 25))  # its number
-        return original(self, frame, grey)
+        return original(self, frame)
 
     calls = [0]
 
@@ -104,7 +72,7 @@ def test_a_stream_on_standby_decodes_only_key_frames_until_every_frame_is_asked_
 
     monkeypatch.setattr(RtspStream, "_add", add)
     monkeypatch.setattr(RtspStream, "_every", every_frame)
-    stream = RtspStream("door", keep_open=30, opener=lambda: (str(path), {}, 5.0), standby=True)
+    stream = RtspStream(str(path), keep_open=30, standby=True)
     try:
         for _ in range(200):
             if not stream.alive:
@@ -122,7 +90,6 @@ def test_a_stream_on_standby_gives_its_newest_key_frame_at_once(monkeypatch):
     stop = threading.Event()
     monkeypatch.setattr(RtspStream, "_run", lambda self: stop.wait())
     stream = RtspStream("rtsp://camera/stream", keep_open=30, standby=True)
-    grey = sources._grey
 
     def level(jpeg: bytes) -> float:
         return float(np.asarray(Image.open(io.BytesIO(jpeg)).convert("L")).mean())
@@ -131,13 +98,13 @@ def test_a_stream_on_standby_gives_its_newest_key_frame_at_once(monkeypatch):
         return av.VideoFrame.from_ndarray(np.full((16, 16, 3), value, np.uint8), format="rgb24")
 
     try:
-        stream._add(plain(200), grey)
+        stream._add(plain(200))
         assert abs(level(stream.grab()) - 200) < 4  # at once
-        later = threading.Timer(0.05, lambda: stream._add(plain(40), grey))
+        later = threading.Timer(0.05, lambda: stream._add(plain(40)))
         later.start()
         assert abs(level(stream.grab()) - 40) < 4  # given already: the next one
         stream.every_frame(30)
-        later = threading.Timer(0.05, lambda: stream._add(plain(120), grey))
+        later = threading.Timer(0.05, lambda: stream._add(plain(120)))
         later.start()
         assert abs(level(stream.grab()) - 120) < 4  # every frame: one decoded after the grab
     finally:
@@ -145,9 +112,9 @@ def test_a_stream_on_standby_gives_its_newest_key_frame_at_once(monkeypatch):
         stream.close()
 
 
-def test_a_sensor_with_faces_or_plates_reads_a_home_assistant_camera_through_its_stream(monkeypatch):
-    """On standby a Home Assistant camera is read through its own stream at every check once it is
-    open (snapshots while it opens), paced; a burst makes it decode every frame."""
+def test_a_sensor_with_faces_or_plates_reads_a_home_assistant_camera_over_webrtc(monkeypatch):
+    """On standby a Home Assistant camera is read over WebRTC at every check once it is open
+    (snapshots while it opens); a burst makes it decode every frame."""
     buf = io.BytesIO()
     Image.new("RGB", (64, 64), (10, 10, 10)).save(buf, format="JPEG")
     snap = buf.getvalue()
@@ -159,13 +126,13 @@ def test_a_sensor_with_faces_or_plates_reads_a_home_assistant_camera_through_its
         async def snapshot(self, entity_id):
             return snap
 
-        async def stream_address(self, entity_id):
-            return "http://supervisor/core/api/hls/abc/master_playlist.m3u8", {}
+        def webrtc_feed(self, entity_id):
+            raise AssertionError("not opened in this test")
 
     def run(self):
         made.append(self)
         bright = av.VideoFrame.from_ndarray(np.full((64, 64, 3), 220, np.uint8), format="rgb24")
-        while self._add(bright, sources._grey):
+        while self._add(bright):
             time.sleep(0.01)
 
     monkeypatch.setattr(RtspStream, "_run", run)
@@ -180,7 +147,7 @@ def test_a_sensor_with_faces_or_plates_reads_a_home_assistant_camera_through_its
                 await asyncio.sleep(0.01)
             assert await grabber.grab("ha_camera", "camera.door", standby=True) != snap
             stream = made[0]
-            assert stream.standby and stream.paced and stream.keep_open == RUNTIME["stream_standby_s"]
+            assert stream.standby and stream._feed is not None and stream.keep_open == RUNTIME["stream_standby_s"]
             assert not stream._every()
             await grabber.grab("ha_camera", "camera.door", standby=True, burst=True)
             assert stream._every()
@@ -379,20 +346,6 @@ def test_a_vehicle_not_known_by_its_plate_that_moves_makes_the_sensor_check_ofte
     assert burst_pace(2.0, live, now) == PLATES["burst_interval_s"] and in_burst(live, now)
     assert burst_pace(2.0, live, now + 6) is None and not in_burst(live, now + 6)
     assert FACES["burst_interval_s"] > 0
-
-
-def test_a_stream_that_falls_behind_is_noticed(monkeypatch):
-    """A Home Assistant stream of a doorbell fell a second a minute behind (also read as fast as it
-    came): Pacer.behind says how much later it comes than at its best after the first minute."""
-    clock = [0.0]
-    monkeypatch.setattr(sources.time, "monotonic", lambda: clock[0])
-    pacer = Pacer()
-    at = 0.0
-    for _ in range(3000):  # 5 minutes of frames, 10 a second, coming 1.6 % slower than filmed
-        at += 0.1
-        clock[0] += 0.1016
-        clock[0] += pacer.due(at)
-    assert 3.0 < pacer.behind < 5.5
 
 
 def test_vehicles_moving_about_all_the_time_do_not_keep_the_sensor_checking_every_second():

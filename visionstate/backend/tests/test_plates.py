@@ -3,6 +3,7 @@ on a real car with a drawn plate, and a sensor that names a car by its plate and
 (docs/PLATE_RECOGNITION_PLAN.md)."""
 
 import io
+import logging
 import re
 
 import pytest
@@ -349,7 +350,8 @@ def plate_of(client, sid) -> dict:
 
 
 @requires_plates
-def test_a_car_is_named_by_its_plate_and_unknown_plates_make_events(settings, monkeypatch):  # noqa: F811
+def test_a_car_is_named_by_its_plate_and_unknown_plates_make_events(settings, monkeypatch, caplog):  # noqa: F811
+    caplog.set_level(logging.DEBUG, logger="visionstate.engine")
     camera = PlateCamera("VS 12345")
     with TestClient(create_app(settings)) as client:
         rt = client.app.state.runtime
@@ -388,6 +390,10 @@ def test_a_car_is_named_by_its_plate_and_unknown_plates_make_events(settings, mo
         # Read exactly: the car is named at once, and its coming is an event and a history row.
         assert wait_for(lambda: plate_of(client, sid).get("state") == "match", timeout=60)
         assert plate_of(client, sid)["car"] == car["key"] and plate_of(client, sid)["text"] == "VS12345"
+        # At debug level each check says what it read, how sure and how large: a missed plate can
+        # then be explained from the log.
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("Sensor drive: car" in m and "VS12345 1.00" in m and "-> match" in m for m in messages)
 
         # Its entities say how it is known: by its plate (its look is not taught yet).
         def identified() -> list:

@@ -638,6 +638,35 @@ after it asked) — about 30 ms a frame, for 4–6 % of one core while it is ope
 nobody asked for that long, so a check at the regular interval still connects for one frame and
 nothing decodes in between.
 
+**A Home Assistant camera for faces and plates: WebRTC** (`webrtc.py`, 2026-12-01). Faces and plates
+need the frames between the checks, as they are filmed: a plate is readable for two or three
+seconds as a car turns in. Home Assistant never gives a camera's stream address (it holds the
+camera's password). Its HLS stream, which 0.16.0b12–b17 read (paced as filmed, opened again when it
+fell behind), came 15–18 s late on the maintainer's doorbell, was opened again during a car's
+arrival, and gave snapshots meanwhile: a plate was missed. The go2rtc that Home Assistant runs has
+an RTSP server, but it listens on the host's loopback only (`127.0.0.1:18554`, no password), which
+an app cannot reach (checked from an app on a Home Assistant OS test machine), and a camera's stream
+is in it only after a WebRTC offer: not something to build on. WebRTC through Home Assistant's
+WebSocket API (`camera/webrtc/offer`, what its camera card uses) is: on the doorbell five sessions
+gave their first frame in 1.0–2.3 s, 2560 × 1920 at 20 frames a second, no packet lost; on a test
+machine its frames were 0.0–0.1 s behind the same camera's RTSP (by motion). A *generic* camera
+went through FFmpeg inside Home Assistant and lost 6–23 % of its packets (most sessions never got a
+whole key frame): it falls back to snapshots after `RUNTIME["webrtc_first_frame_s"]`, and its users
+have its `rtsp://` address to give instead. aiortc is the client (BSD); with no ICE servers given
+(it would ask Google's STUN server, and Home Assistant offers its own) it talks to Home Assistant
+only. It would decode every frame (a fifth of a core at 2560 × 1920, all day), so its encoded
+frames are taken before its decoder and the stream decodes key frames only until a burst, as for
+RTSP. Inside an app's container (a Home Assistant OS test machine) every session first failed: 6-8 %
+of the packets were dropped and no key frame (about 400 kB, 350 packets at 2560 × 1920) ever came
+whole, while a PC lost under 1 % of the same stream. The container's UDP counters said the
+socket's buffer was full, at exactly 512 kB: aioice sets 256 kB on each socket it opens, after any
+size set before (Linux doubles it). Raised to `RUNTIME["webrtc_receive_buffer"]` where aioice reads
+it, the test machine lost no packet and gave its first key frame in 0.4-1.6 s. While none came,
+the camera is asked for one every second, and a session that gives none is tried again after
+`RUNTIME["webrtc_retry_s"]`; the debug log says per session what came and what was lost. Home Assistant itself loaded about 1–2 % of a core more per session. Not chosen: ONVIF
+(asking the camera for its RTSP addresses with its password) — with WebRTC, a Home Assistant
+camera needs no address; kept as an idea in §14.
+
 **Speed test** (discussion #71; `engine.benchmark`, tunables `settings.BENCHMARK`). The numbers in the
 model registries are of one desktop CPU, which says little about a NAS or a Raspberry Pi, and a
 machine's speed depends on its own camera too. So the test uses a sensor's own source and every model
@@ -1224,7 +1253,11 @@ less camera traffic (reuse the engine's latest frame in the UI); shared pictures
 light (only with the same camera *and* light: on the same moments, the longest light delay of them,
 the warm-up frames and the checked one shared — today each warms up and checks on its own time, the
 light itself already held together by `lights.py`); burst checks of sensors on one camera on shared
-moments too (today they share when they happen to coincide);
+moments too (today they share when they happen to coincide); ONVIF in the RTSP source (the camera's
+address and password give its stream addresses to pick from: for a camera not in Home Assistant, since
+one in it is read over WebRTC, §6); a sensor's stream rewound when a vehicle first comes (the last
+seconds of packets scanned for its plate) — only if the debug trace shows plates readable before
+the burst started;
 video de-duplication on the ROI instead of the full frame; light theme following Home
 Assistant; mechanical counters beyond [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) and
 [`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md): gauges; several readings per sensor (a sign with

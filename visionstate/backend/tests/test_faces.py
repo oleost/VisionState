@@ -8,6 +8,7 @@ import asyncio
 import dataclasses
 import io
 import json
+import logging
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
@@ -687,9 +688,11 @@ def test_a_face_question_is_answered_in_the_review_queue(settings):  # noqa: F81
 
 
 @requires_faces
-def test_a_face_too_poor_to_tell_who_is_no_face(settings):  # noqa: F811
+def test_a_face_too_poor_to_tell_who_is_no_face(settings, caplog):  # noqa: F811
     """A face that passes the size and sharpness checks but whose embedding is too short for the
-    model (faces.RecogniserSpec.min_quality) is "poor": never named, asked about or a stranger."""
+    model (faces.RecogniserSpec.min_quality) is "poor": never named, asked about or a stranger. At
+    debug level each check says what became of each face, so a missed name can be explained."""
+    caplog.set_level(logging.DEBUG, logger="visionstate.engine")
     camera = PhotoCamera("face_williams_2006")
     with TestClient(create_app(settings)) as client:
         rt = client.app.state.runtime
@@ -709,6 +712,9 @@ def test_a_face_too_poor_to_tell_who_is_no_face(settings):  # noqa: F811
 
         assert wait_for(poor, timeout=30)
         assert view(client, sid)["objects"]["face_stats"]["problems"].get("poor")
+        messages = [r.getMessage() for r in caplog.records]
+        assert any(m.startswith("Sensor ") and " px, match suni " in m for m in messages)
+        assert any(m.startswith("Sensor ") and " px, poor (" in m for m in messages)
         assert live(client, sid)["suni"]["on"]  # the box keeps the name it had
         camera.name = "face_wilmore"  # somebody else, as poor: no question, no stranger
         frames = {view(client, sid)["live"]["frame_id"]}

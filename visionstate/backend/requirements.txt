@@ -9,3 +9,4 @@ numpy==2.3.5
 pillow==13.0.0
 av==19.0.2
 websockets==17.3
+aiortc==1.17.0

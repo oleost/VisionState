@@ -308,7 +308,7 @@ had the same problem, and what fixed it there:
   of each `FACES["scan_slot_s"]`; the check analyses the frame of the best look and recognises a few
   of the others too. On a recording of three walks the sharpest-frame pick named the person in two,
   the scan in all three (at a check every 1, 2 or 3 s), and nobody wrongly. A Home Assistant camera
-  is read through its own stream for this (`FrameGrabber._grab_ha_stream`);
+  is read over WebRTC for this (`FrameGrabber._grab_ha_stream`, `webrtc.WebRtcFeed`);
 - *agreement across observations*: two looks that agree name the person in the same check; a
   name never confirmed is asked about when the visit ends.
 
