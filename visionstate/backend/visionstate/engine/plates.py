@@ -480,7 +480,11 @@ class PlatesMixin(TeachingMixin, ModelsMixin, PublishingMixin, RuntimeBase):
         by_look = look is not None and m.key in group and m.distance <= look_distance
         # Reads of the stream between the checks (plates.read_look) count as checks of their own: one
         # more that agrees confirms a close read, and the same text read again counts for unknown.
-        others = [r for r in reads if r.between and r is not read]
+        # Every read from another frame than the chosen one counts, also this check's own frame when
+        # the chosen read is one between the checks (a doorbell, 2026-12-02: a car arriving read 1 off
+        # in the check's frame and 1 off between was left pending, then its box jumped and the
+        # agreement was lost).
+        others = [r for r in reads if r is not read and (r.between or read.between)]
         if read.between:
             entry["between"] = True
         if m.key is not None and (m.distance <= PLATES["match_distance"] or by_look):

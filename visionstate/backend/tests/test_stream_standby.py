@@ -292,9 +292,10 @@ def test_plates_seen_between_the_checks_are_read_and_go_to_the_nearest_vehicle(m
     assert seen[3][0].box == (120.0, 120.0, 180.0, 140.0) and seen[3][0].between  # in the vehicle box
 
 
-def name_car(texts: list[tuple[str, bool]], before: dict | None = None) -> dict:
+def name_car(texts: list[tuple], before: dict | None = None) -> dict:
+    """``texts``: (text, between) or (text, between, score)."""
     det = {"key": "car", "box": [0, 0, 1, 1]}
-    reads = [plates.PlateRead((10, 10, 60, 25), t, 0.9, 0.9, between=b) for t, b in texts]
+    reads = [plates.PlateRead((10, 10, 60, 25), t[0], t[2] if len(t) > 2 else 0.9, 0.9, between=t[1]) for t in texts]
     object.__new__(PlatesMixin)._name_car(det, reads, before or {}, CARS, (0, 0, 100, 100), (100, 100))
     return det
 
@@ -309,6 +310,12 @@ def test_reads_between_the_checks_count_like_checks_of_their_own():
     assert name_car([("ZX98765", False), ("ZX98765", True)])["plate"]["state"] == "unknown"
     # The best read was one between the checks: said so.
     assert name_car([("VS12345", True)])["plate"].get("between") is True
+    # The chosen read is one between the checks (scored higher): the check's own frame is another
+    # frame and agrees too (a car arriving, each read one character off).
+    named = name_car([("VS1234X", False, 0.98), ("VX12345", True, 0.99), ("XX98", True, 0.8)])
+    assert named["plate"]["between"] and named["plate"]["state"] == "match" and named["label"] == "our_car"
+    # Two reads of the check's own frame (the plate and a sticker) are one frame: no agreement.
+    assert name_car([("VS1234S", False), ("VS1Z345", False)])["plate"]["state"] == "pending"
 
 
 # --- a burst while a car comes -----------------------------------------------------------------------
