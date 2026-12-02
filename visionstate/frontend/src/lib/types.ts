@@ -698,6 +698,8 @@ export interface Live {
   light_error: string;
   /** The frame the last check analysed (GET .../frame?frame_id=), while it is still cached. */
   frame_id: string | null;
+  /** [width, height] of the last frame plates were looked for in; null before that or without plates. */
+  frame_size?: [number, number] | null;
 }
 
 export interface ModelSummary {
@@ -837,7 +839,14 @@ export interface AppConfig {
   faces: { max_people: number; max_faces_per_person: number; suggest_faces: number; stats_window: number };
   plate_defaults: PlateSettings;
   /** The classes a plate is looked for in, how many cars there can be, the plate entity's events. */
-  plates: { vehicles: string[]; max_cars: number; events: string[]; limits: { look_distance: [number, number] } };
+  plates: {
+    vehicles: string[];
+    max_cars: number;
+    /** A sensor reading plates on a smaller picture (longest side) is warned about. */
+    small_frame_px: number;
+    events: string[];
+    limits: { look_distance: [number, number] };
+  };
   reading_sensor_defaults: { interval_s: number; threshold: number; debounce: number };
   reading_defaults: ReadingSettings;
   reading_limits: Record<

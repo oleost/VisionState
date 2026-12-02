@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.16.0b18
+
+**Home Assistant cameras over WebRTC, so a plate or a face is read about a second after it happens.**
+
+### Changed
+
+- **A Home Assistant camera that a sensor reads faces or plates from is read over WebRTC**, as
+  Home Assistant's own camera card plays it live. On a doorbell the frames came about a second
+  after the camera, where the stream used until now came 15 to 18 seconds late and was opened
+  again during an arrival, so a plate was missed. Nothing outside your network is asked: no
+  servers on the internet are used to connect. A camera that cannot stream over WebRTC gets
+  snapshots as before. A *generic* camera (set up in Home Assistant with a stream address) lost
+  many frames this way when tried: give VisionState its `rtsp://` address directly instead.
+- **A plate read in two moments of an arrival agrees across them.** A car coming home read one
+  character off in one frame and one character off in another (between the checks) could be left
+  *pending*, and when the car moved on, what agreed was lost. The check's own frame and the frames
+  between the checks now count together.
+- **The plates card warns when the camera's picture is too small to read plates** (such as a
+  camera's 640×480 low-resolution stream, which read no plate on a doorbell unless a car was very
+  close): choose the camera's main stream as the source.
+- **At `debug` log level, a sensor that reads plates or recognises faces logs what each check made
+  of them**: each vehicle's reads, each face, when a burst of checks started and ended, and what
+  each WebRTC session brought. Send these lines along when a plate or a face was missed
+  (*Documentation* → `log_level`).
+
 ## 0.16.0b17
 
 **A car far away no longer keeps the plate reader busy.**

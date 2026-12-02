@@ -808,6 +808,11 @@ PLATES = {
     # home on a 2560-px doorbell: first right read at a 248-px box; cars passing on the road:
     # 35-140 px). Why: docs/PLATE_RECOGNITION_PLAN.md §11.
     "min_vehicle_px": 160,
+    # A sensor reading plates whose picture's longest side is below this is warned about (the Live
+    # frame's size, Settings → Objects): a car must then fill more than an eighth of the picture's
+    # width to be read at all, so only very close. Most often a camera's low-resolution stream was
+    # picked (a doorbell's 640x480 sub stream read no plate of a car its 2560-px main stream read).
+    "small_frame_px": 1280,
     # A read is a car's plate when it is at most this far from it (plates.distance: a confusable
     # character costs 0.5, any other 1). Only an exact read names the car at once; a close one
     # must be read on two checks while the box stays.
@@ -820,7 +825,7 @@ PLATES = {
     "max_cars": 50,  # cars the household can name
     # The same car or plate makes no new event on a sensor until it was gone this many seconds; an
     # unknown plate read at most same_plate_distance from one announced is that plate (a parked car
-    # read a character off: BR85853, B85853, 885853, 18885853).
+    # read a character off: BX84847, B84847, 884847, 18884847).
     "event_cooldown_s": 300,
     "same_plate_distance": 2.0,
     # Learning a car's look from its plate (objects["plates"]["learn"]): a vehicle whose plate was

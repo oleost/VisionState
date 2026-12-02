@@ -830,6 +830,8 @@ def sensor_view(rt: Runtime, session: Session, sensor: Sensor) -> dict:
             if live and live.light_error_entity == merge_triggers(sensor.triggers)["light_entity"]
             else "",
             "frame_id": live.frame_id if live else None,
+            # The size of the last frame plates were looked for in (None: not yet, or no plates).
+            "frame_size": list(live.plate_frame) if live and live.plate_frame else None,
         },
         "model": {
             "backbone": info.backbone,

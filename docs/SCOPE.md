@@ -663,7 +663,7 @@ socket's buffer was full, at exactly 512 kB: aioice sets 256 kB on each socket i
 size set before (Linux doubles it). Raised to `RUNTIME["webrtc_receive_buffer"]` where aioice reads
 it, the test machine lost no packet and gave its first key frame in 0.4-1.6 s. While none came,
 the camera is asked for one every second, and a session that gives none is tried again after
-`RUNTIME["webrtc_retry_s"]`; the debug log says per session what came and what was lost. Home Assistant itself loaded about 1–2 % of a core more per session. Not chosen: ONVIF
+`RUNTIME["webrtc_retry_s"]`; the debug log says per session what came and what was lost. Home Assistant itself loaded about 1–2 % of a core more per session. cryptography 51.0.0 (under pyOpenSSL, which aiortc's DTLS uses) never finished the DTLS handshake, so no frame came: `backend/requirements.txt` holds it back, and the whole-session test in `tests/test_webrtc.py` fails on a version that breaks it. Not chosen: ONVIF
 (asking the camera for its RTSP addresses with its password) — with WebRTC, a Home Assistant
 camera needs no address; kept as an idea in §14.
 

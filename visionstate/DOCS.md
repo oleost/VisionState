@@ -409,8 +409,8 @@ helps its plate, and the plate decides (below).
 and choose **Kind → The same look as → Tesla**. The first car then stands for the look they share:
 it is on whenever one of them is seen, also side-on with no plate in view, and each car under it
 is on only when its own plate is read (and stays on while that car stays where it is); seen by
-its look alone, the Live tab says so (*Detected by its look (Tesla, Tesla EJ86876 or Tesla 2)*).
-Its plates move to a car of their own under it (*Tesla EJ86876*). Each car keeps what was taught
+its look alone, the Live tab says so (*Detected by its look (Tesla, Tesla EK24680 or Tesla 2)*).
+Its plates move to a car of their own under it (*Tesla EK24680*). Each car keeps what was taught
 of it; they only count as one look. So it is undone by choosing the car's kind (**Car**) again —
 and it is only for cars that really look the same: two different cars made one look are both
 named by it. Teaching on the **Live** tab offers only the shared look. On the Live tab and the
@@ -452,9 +452,12 @@ neighbour's drive may not be allowed to record the plates of passers-by where yo
   nor one too far away for its plate to be read (a car passing on a road far off). On a camera's stream (as for faces, above) the plate finder also looks at the
   vehicles several times a second between these checks: each check takes the frame with the best
   look at a plate (the widest and surest) and reads a few other good looks too.
+- **Plates need pixels**: on a camera's low-resolution stream (such as 640×480) a car is read only
+  when it is very close. The card warns when the camera's picture is that small: choose the
+  camera's main stream as the source.
 - **How it decides**: a plate read exactly as one of your cars names the car at once. A read one
   character off (a reader takes O for 0, I for 1, B for 8) names it when the next check agrees,
-  or a read of the moments between the checks does. A
+  or a read of another moment does (the check's own frame or one between the checks). A
   car that stays keeps its name while its plate is not seen (from the side, too far). A plate
   that is not yours counts as unknown after it was read the same way twice. Each car or plate
   makes one event per visit: a car parked in view makes no new one until it has been gone for five
@@ -465,7 +468,7 @@ neighbour's drive may not be allowed to record the plates of passers-by where yo
   the car at once (*VS12845 · Our car (plate and look)*). *No* leaves the plate alone in charge.
   The plate still decides: read exactly as another of your cars it is that car, and a plate far
   from the car's read the same way twice is another car that only looks the same.
-  A car with no plate given keeps the name its look gives it whatever plate is read (*BR85853 ·
+  A car with no plate given keeps the name its look gives it whatever plate is read (*BX84847 ·
   Our car by its look (no plate given)*), and that plate makes no *unknown_plate* event; give the car
   its plate with the pencil to have it named by the plate too.
 - **How it was known**: on the **Live** tab a car that is there says so (*Detected by its

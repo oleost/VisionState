@@ -19,6 +19,9 @@
   const settings = $derived<PlateSettings>({ ...app.config!.plate_defaults, ...(sensor.objects?.plates ?? {}) });
   const looksForVehicles = $derived(!!sensor.objects?.classes.some((c) => vehicles.includes(c)));
   const status = $derived(app.status?.plates ?? null);
+  // A picture too small to read plates but very close: most often the camera's low-resolution stream.
+  const frame = $derived(sensor.live?.frame_size ?? null);
+  const smallFrame = $derived(!!frame && Math.max(...frame) < (app.config?.plates.small_frame_px ?? 0));
   const lookSteps = $derived.by(() => {
     const [low, high] = app.config?.plates.limits.look_distance ?? [0, 0];
     return Array.from({ length: Math.floor(high - low) + 1 }, (_, i) => low + i);
@@ -193,6 +196,16 @@
         plate read a little off still names it at once (a reader often misses a character).
       </span>
     </label>
+
+    {#if smallFrame && frame}
+      <div class="notice warn small" data-testid="plates-small-frame">
+        <Icon name="alert" />
+        <span>
+          The camera's picture is {frame[0]}×{frame[1]}: too small to read plates unless a car is very close. If the
+          camera has a higher resolution, this is likely its low-resolution stream: choose its main stream as the source.
+        </span>
+      </div>
+    {/if}
 
     {#if status?.error}
       <div class="notice warn col" style="gap:6px">

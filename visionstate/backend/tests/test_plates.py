@@ -56,7 +56,7 @@ def test_the_closest_car_wins_and_a_car_may_have_several_plates():
 
 
 def test_a_parked_car_makes_one_event_however_its_plate_is_misread(monkeypatch):
-    """Dev's doorbell camera: a parked car read as BR85853, then B85853, 885853 and 18885853, and its
+    """Dev's doorbell camera: a parked car read as BX84847, then B84847, 884847 and 18884847, and its
     box now and then not found, made an unknown_plate event for each misread and again every 10-20
     minutes. It is announced once, and again only after it was gone for event_cooldown_s."""
     import asyncio
@@ -96,15 +96,15 @@ def test_a_parked_car_makes_one_event_however_its_plate_is_misread(monkeypatch):
             found = [box]
         return asyncio.run(PlatesMixin.announce_plates(rt, cfg, found))  # type: ignore[arg-type]
 
-    assert check("BR85853") and [p["plate"] for p in sent] == ["BR85853"]
-    for text in ["B85853", "885853", "BR85853", "18885853"] * 30:  # 20 minutes parked
+    assert check("BX84847") and [p["plate"] for p in sent] == ["BX84847"]
+    for text in ["B84847", "884847", "BX84847", "18884847"] * 30:  # 20 minutes parked
         assert not check(text)
-    assert not check(None) and not check("885853")  # the box was lost for a check: still the same car
+    assert not check(None) and not check("884847")  # the box was lost for a check: still the same car
     assert not check(None, seconds=PLATES["event_cooldown_s"] - 20)  # gone, but not for long
-    assert not check("BR85853")
+    assert not check("BX84847")
     assert check("ZX98765")  # another car
     check(None, seconds=PLATES["event_cooldown_s"] + 1)  # gone long enough: it comes again
-    assert check("B85853") and [p["plate"] for p in sent] == ["BR85853", "ZX98765", "B85853"]
+    assert check("B84847") and [p["plate"] for p in sent] == ["BX84847", "ZX98765", "B84847"]
 
 
 def test_only_a_read_with_a_digit_and_the_right_length_can_be_a_plate():
@@ -178,8 +178,8 @@ def test_a_car_known_by_its_look_alone_keeps_its_name_when_a_plate_is_read():
     """A car with no plate given has no plate to disagree with: a read that is no car's plate does
     not make it another car, and is no unknown plate (no event about one's own car)."""
     cars = [*CARS, {"key": "avensis", "name": "Avensis", "plate": ""}]
-    once = name_car(looks_like("avensis"), ["BR85853"], 1.0, cars=cars)
-    twice = name_car(looks_like("avensis"), ["BR85853"], 1.0, before=once["plate"], cars=cars)
+    once = name_car(looks_like("avensis"), ["BX84847"], 1.0, cars=cars)
+    twice = name_car(looks_like("avensis"), ["BX84847"], 1.0, before=once["plate"], cars=cars)
     assert twice["label"] == "avensis" and twice["plate"]["state"] == "look" and twice["plate"]["car"] == "avensis"
     assert plates_identified([twice], "avensis") == "look"
     # Another car's plate still decides.
@@ -189,7 +189,7 @@ def test_a_car_known_by_its_look_alone_keeps_its_name_when_a_plate_is_read():
 # Two white Teslas: the look of "tesla" is both, their plates tell them apart.
 TWINS = [
     {"key": "tesla", "name": "Tesla", "plate": ""},
-    {"key": "tesla_a", "name": "Tesla A", "plate": "EJ 86876", "look": "tesla"},
+    {"key": "tesla_a", "name": "Tesla A", "plate": "EK 24680", "look": "tesla"},
     {"key": "tesla_b", "name": "Tesla B", "plate": "EL 33333", "look": "tesla"},
     *CARS,
 ]
@@ -201,7 +201,7 @@ def test_cars_of_the_same_look_are_told_apart_by_their_plates():
     assert side["label"] == "tesla" and "group" not in side
     assert plates_identified([side], "tesla") == "look" and plates_identified([side], "tesla_a") is None
     # A plate read exactly: that one of them; it counts for the look too.
-    a = name_car(looks_like("tesla"), ["EJ86876"], 1.0, cars=TWINS)
+    a = name_car(looks_like("tesla"), ["EK24680"], 1.0, cars=TWINS)
     assert a["label"] == "tesla_a" and a["group"] == "tesla"
     assert counts_for(a, "tesla_a") and counts_for(a, "tesla") and not counts_for(a, "tesla_b")
     assert plates_identified([a], "tesla_a") == plates_identified([a], "tesla") == "plate_and_look"
@@ -394,6 +394,10 @@ def test_a_car_is_named_by_its_plate_and_unknown_plates_make_events(settings, mo
         # then be explained from the log.
         messages = [r.getMessage() for r in caplog.records]
         assert any("Sensor drive: car" in m and "VS12345 1.00" in m and "-> match" in m for m in messages)
+        # The picture's size, for the plates card's warning about a picture too small for plates.
+        with Image.open(ASSETS / "plate_car.jpg") as photo:
+            assert client.get(f"/api/v1/sensors/{sid}").json()["live"]["frame_size"] == list(photo.size)
+        assert client.get("/api/v1/config").json()["plates"]["small_frame_px"] == PLATES["small_frame_px"]
 
         # Its entities say how it is known: by its plate (its look is not taught yet).
         def identified() -> list:

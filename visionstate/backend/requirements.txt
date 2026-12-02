@@ -10,3 +10,6 @@ pillow==13.0.0
 av==19.0.2
 websockets==17.3
 aiortc==1.17.0
+# aiortc's DTLS (through pyOpenSSL): with cryptography 51.0.0 the handshake never ends and no WebRTC
+# frame comes (tests/test_webrtc.py, a whole session, fails). Held back until that is fixed.
+cryptography==50.0.2
