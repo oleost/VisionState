@@ -15,6 +15,10 @@ updates:
       # baseline (issue #29). CI checks every image on such a CPU (scripts/cpu_probe.py).
       - dependency-name: numpy
         versions: [">=2.4"]
+      # cryptography 51.0.0 never ends aiortc's DTLS handshake, so no WebRTC frame comes
+      # (tests/test_webrtc.py); held at 50.0.2 in requirements.txt until that is fixed.
+      - dependency-name: cryptography
+        versions: [">=51"]
 
   - package-ecosystem: npm
     directory: /visionstate/frontend
