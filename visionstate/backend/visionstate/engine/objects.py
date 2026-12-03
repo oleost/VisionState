@@ -59,8 +59,12 @@ class ObjectChecksMixin(FacesMixin, PlatesMixin, TeachingMixin, PublishingMixin,
         if cfg.plates_on:
             with timing.step("plates"):
                 found = await self.apply_plates(cfg, image, found, live.detections)
+            was = live.plate_burst_until > time.time()
             if follow_plate_burst(live, found, time.time(), image.size):
                 live.last_trigger = {"source": "vehicle", "detail": "reading a plate", "at": time.time()}
+                log.debug("Sensor %s: plate burst started", cfg.slug)
+            elif was and live.plate_burst_until <= time.time():
+                log.debug("Sensor %s: plate burst ended", cfg.slug)
         counted = [d for d in found if not d.get("filtered")]
         now = time.time()
         live.frame_id, live.detections = frame_id, found  # together: the boxes belong to that frame
@@ -78,6 +82,8 @@ class ObjectChecksMixin(FacesMixin, PlatesMixin, TeachingMixin, PublishingMixin,
             steered, left = follow_face_burst(live.face_burst, image, found, now, live.face_logged[0])
             if steered == "start":
                 live.last_trigger = {"source": "person", "detail": "looking for a face", "at": now}
+            if steered:
+                log.debug("Sensor %s: face burst %s", cfg.slug, "started" if steered == "start" else "ended")
         plate_events = await self.announce_plates(cfg, found) if cfg.plates_on else []
         if cfg.plates_on:
             try:

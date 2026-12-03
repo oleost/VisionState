@@ -808,6 +808,11 @@ PLATES = {
     # home on a 2560-px doorbell: first right read at a 248-px box; cars passing on the road:
     # 35-140 px). Why: docs/PLATE_RECOGNITION_PLAN.md §11.
     "min_vehicle_px": 160,
+    # A sensor reading plates whose picture's longest side is below this is warned about (the Live
+    # frame's size, Settings → Objects): a car must then fill more than an eighth of the picture's
+    # width to be read at all, so only very close. Most often a camera's low-resolution stream was
+    # picked (a doorbell's 640x480 sub stream read no plate of a car its 2560-px main stream read).
+    "small_frame_px": 1280,
     # A read is a car's plate when it is at most this far from it (plates.distance: a confusable
     # character costs 0.5, any other 1). Only an exact read names the car at once; a close one
     # must be read on two checks while the box stays.
@@ -820,7 +825,7 @@ PLATES = {
     "max_cars": 50,  # cars the household can name
     # The same car or plate makes no new event on a sensor until it was gone this many seconds; an
     # unknown plate read at most same_plate_distance from one announced is that plate (a parked car
-    # read a character off: BR85853, B85853, 885853, 18885853).
+    # read a character off: BX84847, B84847, 884847, 18884847).
     "event_cooldown_s": 300,
     "same_plate_distance": 2.0,
     # Learning a car's look from its plate (objects["plates"]["learn"]): a vehicle whose plate was
@@ -1182,20 +1187,29 @@ RUNTIME = {
     "rtsp_workers": 4,  # RTSP grabs at once (on threads of their own, see sources.FrameGrabber)
     # An RTSP stream grabbed again within this many seconds is kept open (sources.FrameGrabber); 0: never.
     "rtsp_keep_open_s": 5.0,
-    # A Home Assistant camera looked at for a face is read through its own stream in Home Assistant
-    # (FrameGrabber._grab_ha_stream); one that cannot stream is asked again after this long.
+    # A Home Assistant camera looked at for a face or a plate is read over WebRTC
+    # (FrameGrabber._grab_ha_stream, webrtc.WebRtcFeed), with snapshots meanwhile when it cannot be:
+    # one that cannot stream that way is asked again after ha_stream_retry_s; one that gave no key
+    # frame within webrtc_first_frame_s after webrtc_retry_s (a doorbell's first frame came in 1-2 s,
+    # now and then 15; a generic camera's went through FFmpeg in Home Assistant and lost a tenth of
+    # its packets). A stream that sent no frame for webrtc_stall_s is opened again;
+    # webrtc_queue_frames frames wait for the stream's thread at most. Its UDP sockets get
+    # webrtc_receive_buffer bytes, as far as the system allows (a key frame at 2560 x 1920 is 400 kB
+    # at once; with aioice's own 256 kB, 512 kB in Linux, an app's container dropped 6-8 % of the
+    # packets and never got a key frame whole: docs/SCOPE.md §6).
     "ha_stream_retry_s": 600.0,
-    # A sensor with faces or plates on a stream (an RTSP address, or a Home Assistant camera's own
-    # stream) keeps it open between the checks, decoding only its key frames, so that a burst of
-    # checks has every frame at once: opening one when something is seen takes a second or two
-    # (RTSP) to eight (Home Assistant), and a car's plate can be readable for only three as it
-    # turns in. Closed when not asked for in stream_standby_s; the packets after a key frame kept
-    # for a burst are dropped beyond stream_standby_max_packets (a camera with no key frames).
+    "webrtc_first_frame_s": 15.0,
+    "webrtc_retry_s": 60.0,
+    "webrtc_stall_s": 10.0,
+    "webrtc_queue_frames": 120,
+    "webrtc_receive_buffer": 4 * 1024 * 1024,
+    # A sensor with faces or plates on a stream (an RTSP address, or a Home Assistant camera over
+    # WebRTC) keeps it open between the checks, decoding only its key frames, so that a burst of
+    # checks has every frame at once: opening one when something is seen takes a second or two,
+    # and a car's plate can be readable for only three as it turns in. Closed when not asked for
+    # in stream_standby_s; the packets after a key frame kept for a burst are dropped beyond
+    # stream_standby_max_packets (a camera with no key frames).
     "stream_standby_s": 120.0,
-    # A stream paced as it was filmed (sources.Pacer: Home Assistant's) is let through up to this
-    # much faster than filmed while frames are waiting, so its lag does not grow with a camera
-    # whose clock runs slow.
-    "stream_pace_catch_up": 0.1,
     # A look between the checks (sources.Look) keeps the face or plate found with this much of its
     # size around it on every side (aligning a face needs a little room), not its whole region.
     "look_margin": 0.6,
@@ -1203,15 +1217,7 @@ RUNTIME = {
     # at most this: a vehicle's region at full size made the stream's thread convert megabytes
     # several times a second (on Linux about 200 MB more held, measured).
     "scan_side": 960,
-    # A camera's stream through Home Assistant can fall further and further behind (a doorbell's by
-    # a second a minute, to half a minute within the hour, also read as fast as it came): one that
-    # came this many seconds later than when it opened is opened again, while nothing is looked for.
-    "stream_max_lag_s": 6.0,
     "stream_standby_max_packets": 600,
-    # Looking for a face (a person there) without the face scan (FACES["scan_*"]: no face model
-    # yet, or its scan failed): of the frames a stream kept open decoded since the last check, the
-    # one sharpest where the face is looked for, at most this many seconds old.
-    "rtsp_pick_window_s": 1.5,
     "max_image_megapixels": 60,
     "loop_retry_s": 30.0,  # a sensor's loop failed unexpectedly (database busy): try again after this
     "night_colorfulness": 4.0,  # mean channel difference below this = greyscale/IR image

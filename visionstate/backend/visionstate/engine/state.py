@@ -377,6 +377,9 @@ class LiveState:
     # recognised too by the check that grabbed them (FacesMixin.apply_faces), then let go.
     face_looks: list = field(default_factory=list)
     plate_looks: list = field(default_factory=list)  # the same for plates (PlatesMixin._plates_between)
+    # What the stream's scan did since the last check, for the debug log: frames it was asked to
+    # look at, left alone as the models were busy with checks, and plates the finder found.
+    scan_counts: dict = field(default_factory=lambda: {"frames": 0, "busy": 0, "plates": 0})
     last_probe: float = 0.0
     signature: np.ndarray | None = None  # region thumbnail of the last classified frame
     change_score: float | None = None  # last measured difference, shown in the UI for tuning

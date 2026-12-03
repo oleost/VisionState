@@ -463,6 +463,22 @@ class FacesMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             self._name_face(result[i], previous, index, vector, limits, settings, clear, agree)
         for i in searched:
             live.face_stats.append(result[i]["face"].get("problem") or "ok")
+        if log.isEnabledFor(logging.DEBUG):
+            for i in searched:
+                face = result[i]["face"]
+                names = between.get(i, [])
+                log.debug(
+                    "Sensor %s: face %s px, %s%s (%d looks, %d named between: %s)",
+                    cfg.slug,
+                    face.get("face_px", "-"),
+                    face.get("problem") or face.get("state") or "-",
+                    f" {face.get('label') or face.get('candidate')} {face['similarity']:.2f}"
+                    if face.get("similarity") is not None
+                    else "",
+                    len(looks),
+                    len(names),
+                    ", ".join(f"{label} {sim:.2f} {decision}" for label, sim, decision, _ in names) or "none",
+                )
         for i in searched:
             if result[i]["face"].get("problem"):
                 self._keep_name(result[i], previous)  # no usable face now: keep what the box was

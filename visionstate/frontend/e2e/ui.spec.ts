@@ -2955,6 +2955,9 @@ test('licence plates: turned on after a sheet, a car added, named by its plate o
 
   // A second car of the same look: the first stands for the look, its plate moves to a car under it.
   await page.goto(`#/sensors/${id}/settings/detect`);
+  // The test photo is small (640×534; the car fills it): the card warns that plates need a larger picture.
+  await expect(card.getByTestId('plates-small-frame')).toContainText('640×534');
+  await expectNoHorizontalOverflow(page);
   await pressCentered(card.getByRole('button', { name: 'Add a car' }), info);
   await card.getByPlaceholder('Our car').fill(`${carName} 2`);
   await card.getByPlaceholder('AB 12345').fill(plate.replace('VS', 'EL')); // its own on every device

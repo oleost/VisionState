@@ -606,9 +606,10 @@ Where the build differs from §3–§9:
     none. A burst now goes on while the person walks away (their box shrinking), and starts
     again when they come `FACES["burst_again_closer"]` times closer than they have been since;
   - on a stream, the frames between two checks are blurred by the steps in turn: the sharpest of
-    them where the face is looked for (`sources.focus_sharpness`, the variance of the Laplacian)
-    is taken, out of 20–40 frames (`RUNTIME["rtsp_pick_window_s"]`); one check's newest frame
-    scored 164 against 3307 for the one picked;
+    them where the face is looked for (the variance of the Laplacian) was taken, out of 20–40
+    frames; one check's newest frame scored 164 against 3307 for the one picked. The scan below
+    replaced it (sharpness says little about whether someone looks at the camera), and it was
+    removed;
   - backlit faces of 60–280 px, straight at the camera, were *poor* (AuraFace quality 11–13).
     Five ways of brightening them before the recogniser (gamma, equalising only the face's middle,
     both, before the face detector) changed neither quality nor similarity (0.30–0.44 to the
@@ -652,7 +653,8 @@ Where the build differs from §3–§9:
   chunks of about 6 s, 6-8 s late); the walk from the car to the door took about 10. Offline, 9
   usable faces (84-251 px) of that walk all looked most like the maintainer (0.34-0.58). A sensor
   with faces or plates now keeps its stream open between the checks, decoding only key frames
-  until a burst (`RUNTIME["stream_standby_s"]`), and a Home Assistant stream is paced as it was
-  filmed (`sources.Pacer`); a car that comes starts a burst too, which covers whoever gets out of it
+  until a burst (`RUNTIME["stream_standby_s"]`), and a Home Assistant stream was paced as it was
+  filmed (later replaced by WebRTC: `docs/SCOPE.md` §6); a car that comes starts a burst too, which
+  covers whoever gets out of it
   (docs/PLATE_RECOGNITION_PLAN.md §11). Replayed through the whole app, the maintainer was named
   while walking up. The entity matters: a Reolink camera's *Snapshots* entity cannot stream at all.

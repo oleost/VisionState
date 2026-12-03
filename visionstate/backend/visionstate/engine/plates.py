@@ -33,6 +33,17 @@ from .teaching import TeachingMixin
 log = logging.getLogger(__name__)
 
 
+def _vehicle(det: dict, width: int) -> str:
+    """A vehicle box in the debug trace: its kind and width in pixels."""
+    return f"{det['key']} {round((det['box'][2] - det['box'][0]) * width)} px"
+
+
+def _read(read: plates.PlateRead) -> str:
+    """A read in the debug trace: its text, how sure, the plate's width and whether between checks."""
+    width = round(read.box[2] - read.box[0])
+    return f"{read.text} {read.score:.2f} {width} px" + (" between" if read.between else "")
+
+
 def same_vehicle(previous: list[dict], box: Sequence[float]) -> dict | None:
     """The last check's vehicle box that is this one (it overlaps by TEACH["keep_iou"])."""
     best = max(
@@ -330,16 +341,41 @@ class PlatesMixin(TeachingMixin, ModelsMixin, PublishingMixin, RuntimeBase):
             if n < PLATES["max_vehicles"] and plates.readable(result[i]["box"], (w, h)):
                 boxes[i] = px
         between = await self._plates_between(model, looks, boxes, (w, h)) if boxes else {}
+        trace = log.isEnabledFor(logging.DEBUG)
+        scanned = dict(live.scan_counts)
+        live.scan_counts.update(frames=0, busy=0, plates=0)
         for i, before in todo:
             px = boxes.get(i)
             if px is None:
                 self._keep_car(result[i], before)
+                if trace:
+                    far = not plates.readable(result[i]["box"], (w, h))
+                    log.debug(
+                        "Sensor %s: %s, not read (%s)", cfg.slug, _vehicle(result[i], w), "far" if far else "busy"
+                    )
                 continue
             crop = image.crop(px)
             async with timing.slot(self._sem):
                 reads = await asyncio.to_thread(plates.read_plates, model, crop)
-            reads = [r for r in [*reads, *between.get(i, [])] if r.score >= PLATES["min_score"]]
+            everything = [*reads, *between.get(i, [])]
+            reads = [r for r in everything if r.score >= PLATES["min_score"]]
             self._name_car(result[i], reads, before, cars, px, (w, h), cfg.objects["plates"]["look_distance"])
+            if trace:
+                plate = result[i].get("plate") or {}
+                log.debug(
+                    "Sensor %s: %s, %d reads (%d between, of %d looks; scan: %d frames, %d busy, %d plates): %s -> %s",
+                    cfg.slug,
+                    _vehicle(result[i], w),
+                    len(everything),
+                    len(between.get(i, [])),
+                    len(looks),
+                    scanned["frames"],
+                    scanned["busy"],
+                    scanned["plates"],
+                    ", ".join(_read(r) for r in everything) or "none",
+                    " ".join(str(v) for v in (plate.get("state"), plate.get("car") or plate.get("candidate")) if v)
+                    or "nothing",
+                )
         return grouped(result, cars)
 
     async def _plates_between(
@@ -444,7 +480,11 @@ class PlatesMixin(TeachingMixin, ModelsMixin, PublishingMixin, RuntimeBase):
         by_look = look is not None and m.key in group and m.distance <= look_distance
         # Reads of the stream between the checks (plates.read_look) count as checks of their own: one
         # more that agrees confirms a close read, and the same text read again counts for unknown.
-        others = [r for r in reads if r.between and r is not read]
+        # Every read from another frame than the chosen one counts, also this check's own frame when
+        # the chosen read is one between the checks (a doorbell, 2026-12-02: a car arriving read 1 off
+        # in the check's frame and 1 off between was left pending, then its box jumped and the
+        # agreement was lost).
+        others = [r for r in reads if r is not read and (r.between or read.between)]
         if read.between:
             entry["between"] = True
         if m.key is not None and (m.distance <= PLATES["match_distance"] or by_look):

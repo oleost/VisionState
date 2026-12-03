@@ -156,6 +156,7 @@ def ui_config() -> dict:
         "plates": {
             "vehicles": list(VEHICLE_CLASSES),
             "max_cars": PLATES["max_cars"],
+            "small_frame_px": PLATES["small_frame_px"],
             "events": list(PLATE_EVENTS),
             "limits": PLATE_LIMITS,
         },

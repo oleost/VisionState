@@ -368,14 +368,17 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
 
         sem = self._sem
         plates_at = [0.0]  # when the plate finder last ran (PLATES["scan_interval_s"])
+        counts = self.live_state(cfg.id).scan_counts
 
         def scan(
             crops: list, offsets: list[tuple[int, int]], size: tuple[int, int], regions: list[int], steps: list[int]
         ) -> list:
             result: list[tuple[tuple, object] | None] = [None] * len(crops)
+            counts["frames"] += 1
             if sem.locked():
                 # As many model runs as RUNTIME["max_concurrent_inferences"] allows are running (the
                 # checks'): this frame is not looked at, rather than one more model's memory at once.
+                counts["busy"] += 1
                 return result
             heads = [n for n, region in enumerate(regions) if kinds[region] == "face"]
             if face_model is not None and heads:
@@ -390,6 +393,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
                         continue
                     found = plate_model.finder.find(crops[n])
                     if found:
+                        counts["plates"] += 1
                         best = max(found, key=plates.look_rank)
                         (dx, dy), k = offsets[n], steps[n]
                         x1, y1, x2, y2 = best.box
