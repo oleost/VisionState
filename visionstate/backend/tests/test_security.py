@@ -27,11 +27,42 @@ from visionstate.settings import Settings
             "Input/output error: 'http://supervisor/core/api/hls/f0e1d2c3/master_playlist.m3u8'",
             "Input/output error: 'http://supervisor/core/api/hls/***/master_playlist.m3u8'",
         ),
+        (  # the websockets client's debug log of the login to Home Assistant, shortened as it does
+            """> TEXT '{"type": "auth", "access_token": "ba09f8237c6ac...9535351ab0b3d"}' [148 bytes]""",
+            """> TEXT '{"type": "auth", "access_token": "***"}' [148 bytes]""",
+        ),
+        ("{'password': 'hunter2', 'user': 'bob'}", "{'password': '***', 'user': 'bob'}"),
+        ('"token":"abc","n":1', '"token":"***","n":1'),
+        ("headers: Authorization: Bearer eyJh.bGc", "headers: Authorization: Bearer ***"),
+        ("Wrong password: check it", "Wrong password: check it"),  # prose shown to the user stays
+        ("tokens=5 token_count: 3", "tokens=5 token_count: 3"),
     ],
 )
 def test_redact(raw, expected):
     assert redact(raw) == expected
     assert has_credentials(raw) == (raw != expected)
+
+
+def test_the_home_assistant_token_never_reaches_the_debug_log():
+    """A library logging at debug level what it sends (the websockets client, every frame) must not
+    write the app's token to the log: the log formatter masks it whatever logger the line comes from."""
+    import logging
+
+    from visionstate.redact import RedactingFormatter
+
+    token = "ba09f8237c6ac0123456789abcdef9535351ab0b3d1950690f"
+    record = logging.LogRecord(
+        "websockets.client",
+        logging.DEBUG,
+        __file__,
+        1,
+        "> TEXT %s [%d bytes]",
+        (json.dumps({"type": "auth", "access_token": token}), 148),
+        None,
+    )
+    line = RedactingFormatter("%(asctime)s %(levelname)s [%(name)s] %(message)s").format(record)
+    assert token[:8] not in line and token[-8:] not in line
+    assert '"access_token": "***"' in line
 
 
 @pytest.fixture

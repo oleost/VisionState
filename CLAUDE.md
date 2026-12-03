@@ -57,8 +57,10 @@ Every fact has **one** home; other files link to it instead of repeating it.
   privacy notes.
 - **Only reachable through Home Assistant Ingress** (requests from other addresses are refused);
   outside Home Assistant the app has no login — documented, keep it that way.
-- **Camera credentials never leak:** `redact.py` masks them in logs, errors and exports (a full
-  backup holds them only when the user ticks *Camera passwords*, unticked by default).
+- **Credentials never leak:** `redact.py` masks camera credentials in logs, errors and exports (a full
+  backup holds them only when the user ticks *Camera passwords*, unticked by default), and every log
+  line, a library's debug output and uvicorn's included, goes through its formatter, which also masks
+  tokens (the app's Home Assistant token, `settings.SECRET_FIELD_KEYS`).
 - **No hard-coded defaults** outside `settings.py` / the registries; the UI reads them from
   `GET /api/v1/config`.
 - **A backup holds everything:** every table and data folder belongs to a part of

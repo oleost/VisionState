@@ -1377,6 +1377,9 @@ def camera_preset(settings: dict) -> str | None:
 
 # Query parameters whose values are hidden in logs, error messages and exports (e.g. Reolink ?user=&password=).
 SECRET_QUERY_KEYS = ("user", "username", "password", "pass", "pwd", "token", "access_token", "key", "apikey", "auth")
+# Fields whose values are hidden in log lines, as "key": "value" or key=value: a library's debug log may
+# quote what it sends, such as the websockets client its login to Home Assistant with the app's token.
+SECRET_FIELD_KEYS = ("access_token", "refresh_token", "token", "password", "api_key", "client_secret")
 # Remove camera credentials from exported sensor bundles (the importer re-enters them).
 EXPORT_STRIP_CREDENTIALS = True
 
