@@ -1,14 +1,14 @@
-fastapi==0.162.0
-uvicorn[standard]==0.54.0
-python-multipart==0.0.32
-sqlalchemy==2.1.6
-httpx==0.28.1
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+sqlalchemy==2.1.9
+httpx==0.29.0
 aiomqtt==2.5.1
-onnxruntime==1.31.1
+onnxruntime==1.32.0
 numpy==2.3.5
 pillow==13.0.0
 av==19.0.2
-websockets==17.3
+websockets==17.4
 aiortc==1.17.0
 # aiortc's DTLS (through pyOpenSSL): with cryptography 51.0.0 the handshake never ends and no WebRTC
 # frame comes (tests/test_webrtc.py, a whole session, fails). Held back until that is fixed.
