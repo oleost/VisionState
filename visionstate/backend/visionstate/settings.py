@@ -1187,6 +1187,10 @@ RUNTIME = {
     "rtsp_workers": 4,  # RTSP grabs at once (on threads of their own, see sources.FrameGrabber)
     # An RTSP stream grabbed again within this many seconds is kept open (sources.FrameGrabber); 0: never.
     "rtsp_keep_open_s": 5.0,
+    # An RTSP stream kept open that decoded no frame for this long is closed and opened again
+    # (RtspStream._video_packets): a doorbell's stream once stayed open 14 hours without a frame.
+    # Above a camera's longest gap between key frames (a stream on standby decodes only those).
+    "rtsp_stall_s": 30.0,
     # A Home Assistant camera looked at for a face or a plate is read over WebRTC
     # (FrameGrabber._grab_ha_stream, webrtc.WebRtcFeed), with snapshots meanwhile when it cannot be:
     # one that cannot stream that way is asked again after ha_stream_retry_s; one that gave no key

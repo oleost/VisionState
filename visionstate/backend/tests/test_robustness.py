@@ -124,6 +124,47 @@ def test_home_assistant_snapshot_size_limit(tmp_path, monkeypatch):
         asyncio.run(ha_with(b"x" * 5000).grab("ha_camera", "camera.door"))
 
 
+def test_a_stream_that_sends_sound_but_no_picture_is_opened_again(tmp_path, monkeypatch):
+    """FFmpeg's timeout only notices a stream that sends nothing: one that goes on sending sound
+    (or video that does not decode) once held a doorbell's stream open for 14 hours without a frame.
+    It ends after RUNTIME["rtsp_stall_s"], and the next check opens it again."""
+    import time
+    from types import SimpleNamespace
+
+    import av
+
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_stall_s", 0.2)
+    opened: list[str] = []
+
+    class SoundOnly:
+        streams = SimpleNamespace(video=[SimpleNamespace(index=0)])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> None:
+            return None
+
+        def demux(self):
+            while True:
+                time.sleep(0.01)
+                yield SimpleNamespace(stream=SimpleNamespace(index=1), dts=1, is_keyframe=False)
+
+    def fake_open(url, **kwargs):
+        opened.append(url)
+        return SoundOnly()
+
+    monkeypatch.setattr(av, "open", fake_open)
+    grabber = FrameGrabber(HomeAssistant(make_settings(tmp_path)))
+    started = time.monotonic()
+    with pytest.raises(SourceError, match="no picture for"):
+        grabber._grab_stream("rtsp://door/main", standby=True)
+    assert time.monotonic() - started < 3  # not the grab's own timeout
+    with pytest.raises(SourceError, match="no picture for"):
+        grabber._grab_stream("rtsp://door/main", standby=True)
+    assert opened == ["rtsp://door/main"] * 2
+
+
 def test_rtsp_grabs_run_on_their_own_threads(tmp_path, monkeypatch):
     """A camera that hangs holds an RTSP thread, never one of the default executor's (database,
     models); FFmpeg's socket timeout has its current name."""

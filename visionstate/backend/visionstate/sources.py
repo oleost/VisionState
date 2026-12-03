@@ -895,8 +895,7 @@ class RtspStream:
                 self._decode_feed()
             else:
                 with av.open(self.url, options=STREAM_OPTIONS, timeout=10.0) as container:
-                    video = container.streams.video[0]
-                    self._decode((p for p in container.demux(video) if p.dts is not None), lambda p: p.decode())
+                    self._decode(self._video_packets(container), lambda p: p.decode())
         except FFmpegError as err:
             with self._changed:
                 self._error = SourceError(redact(str(err)))
@@ -907,6 +906,23 @@ class RtspStream:
         finally:
             with self._changed:
                 self._changed.notify_all()
+
+    def _video_packets(self, container) -> Iterable:  # noqa: ANN001 - an av container
+        """The video packets of an RTSP stream, read with all its other packets (sound): a doorbell's
+        stream stayed open for 14 hours without a frame, as FFmpeg's timeout only notices a stream
+        that sends nothing, and PyAV skips the packets not asked for out of sight. So every packet
+        ends the stream when it was closed meanwhile, or when no frame was decoded for
+        RUNTIME["rtsp_stall_s"] (no video, or video that does not decode); FrameGrabber then opens
+        it again."""
+        video = container.streams.video[0]
+        started = time.monotonic()
+        for packet in container.demux():
+            if self._closed:
+                return
+            if time.monotonic() - max(started, self._frame_at) > RUNTIME["rtsp_stall_s"]:
+                raise SourceError(f"The stream sent no picture for {RUNTIME['rtsp_stall_s']:.0f} s")
+            if packet.stream.index == video.index and packet.dts is not None:
+                yield packet
 
     def _decode_feed(self) -> None:
         """Decode the frames of a Home Assistant camera over WebRTC (``feed``) with a decoder of
