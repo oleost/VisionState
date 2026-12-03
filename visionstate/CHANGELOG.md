@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.16.0b19
+
+**A camera stream that stops sending pictures is opened again within half a minute.**
+
+### Fixed
+
+- **An RTSP stream that went on sending, but no pictures, stayed open for good.** On a doorbell
+  read from its main stream, a sensor got no new picture for 14 hours and showed *The stream
+  stopped sending frames* until the app was restarted. A stream was only opened again when it
+  sent nothing at all; one that kept sending sound, or video that could not be decoded, was not.
+  Now a stream that gives no picture for 30 seconds is closed, and the next check opens it again.
+- **At `debug` log level, the app's Home Assistant token no longer shows in the log.** The library
+  that talks to Home Assistant logged its login, token included; every log line is now masked,
+  whatever wrote it, and the web server's lines (failed requests too) go through the same masking.
+
+### Changed
+
+- Updated libraries: the web server, the database, ONNX Runtime and others.
+
 ## 0.16.0b18
 
 **Home Assistant cameras over WebRTC, so a plate or a face is read about a second after it happens.**
