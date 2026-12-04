@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.16.0b20
+
+**A wheel on a meter can get its own crop, for meters whose wheels are not evenly spaced.**
+
+### Added
+
+- **Individual wheel crops on a counter read with the wheel reader** (#95, thanks to @grandalos).
+  On many water meters the red decimal wheels sit in a window of their own, narrower or further
+  apart, so an equal field per wheel took in a divider or cut a digit. Under *Read with*,
+  **Individual wheel crops** sets each wheel's edges, with its outline on the region and an
+  enlarged view of what the reader sees following every change. A sensor without them reads as
+  before.
+
 ## 0.16.0b19
 
 **A camera stream that stops sending pictures is opened again within half a minute.**
