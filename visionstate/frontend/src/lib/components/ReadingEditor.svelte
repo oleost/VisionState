@@ -65,10 +65,7 @@
 
   function setDigits(input: HTMLInputElement) {
     const digits = input.valueAsNumber;
-    if (!Number.isInteger(digits) || digits < digitLimits[0] || digits > digitLimits[1]) {
-      input.value = String(value.digits);
-      return;
-    }
+    if (!Number.isInteger(digits) || digits < digitLimits[0] || digits > digitLimits[1]) return;
     if (value.digits === digits) return;
     value.digits = digits;
     value.wheel_boxes = {};
@@ -138,7 +135,8 @@
   {#if type === 'counter'}
     <label class="field" style="max-width:360px">
       Number of digits
-      <input class="input" type="number" min={digitLimits[0]} max={digitLimits[1]} step="1" value={value.digits} onchange={(e) => setDigits(e.currentTarget)} />
+      <input class="input" type="number" min={digitLimits[0]} max={digitLimits[1]} step="1" value={value.digits}
+        oninput={(e) => setDigits(e.currentTarget)} onblur={(e) => (e.currentTarget.value = String(value.digits))} />
       <span class="hint">Count every wheel inside the region, coloured ones too. The region is split into that many equal fields.</span>
     </label>
   {/if}
