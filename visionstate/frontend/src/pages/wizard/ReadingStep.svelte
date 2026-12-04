@@ -81,7 +81,7 @@
 
 <div class="col" style="gap:var(--space-3)">
   <h3>What are you reading?</h3>
-  <ReadingEditor bind:value={reading} seen={result?.text} />
+  <ReadingEditor bind:value={reading} seen={result?.text} {sourceType} {source} {roi} />
 </div>
 <TestCard {busy} onretest={test}>
   {#snippet status()}
@@ -120,7 +120,7 @@
         <RoiEditor src={result?.image ?? frame} bind:roi editable quad={reading.straighten}>
           {#snippet overlay()}
             {#if reading.display === 'counter'}
-              <DigitCells {roi} digits={reading.digits} whole={reading.counter_reader === 'wheels'} straightened={reading.straighten} />
+              <DigitCells {roi} digits={reading.digits} whole={reading.counter_reader === 'wheels'} wheelBoxes={reading.wheel_boxes} straightened={reading.straighten} />
             {/if}
           {/snippet}
         </RoiEditor>

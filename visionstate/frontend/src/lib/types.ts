@@ -240,6 +240,8 @@ export interface CounterLimit {
   held: boolean;
 }
 
+export type WheelBox = [left: number, top: number, right: number, bottom: number];
+
 export interface ReadingSettings {
   mode: ReadingMode;
   decimals: number;
@@ -252,6 +254,8 @@ export interface ReadingSettings {
   counter_reader: CounterReader;
   /** counter_reader "wheels": the wheel reader's id ("" = the default). */
   wheel_reader: string;
+  /** Crop overrides by zero-based wheel index, relative to the upright reading region. */
+  wheel_boxes: Record<number, WheelBox>;
   /** Read the region straightened: four corners, the first edge its top (imaging.region_image). */
   straighten: boolean;
   /** counter_reader "wheels": the meter's pointer dials, ×0.1 first (each one more decimal). */

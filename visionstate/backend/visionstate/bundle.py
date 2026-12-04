@@ -394,6 +394,7 @@ def export_readings(
                     "display",
                     "digits",
                     "counter_reader",
+                    "wheel_boxes",
                     "decimals",
                     "dials",
                     "unit",

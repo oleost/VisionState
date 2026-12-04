@@ -528,6 +528,10 @@ First choose **what it looks like**:
     together, the way they turn: a wheel only moves on while the wheel to its right goes from 9
     to 0, so a reading where they do not fit together is never chosen. A counter keeps the wheel
     reader it was set up with; should a better one come, its Live tab suggests it.
+    If a field includes part of a divider or cuts a digit, use **Individual wheel crops**. Choose
+    the wheel from left to right and adjust its edges as percentages of the reading region after
+    straightening. The highlighted outline and enlarged crop follow your edits immediately.
+    **Refresh image** takes a new camera frame. **Reset this wheel** restores its equal field.
   - *Text reader* — reads the wheels as text with the number reader (Settings → AI model). Only
     the middle of each field is read, so the dividers between the wheels are never mistaken for
     digits, and a reading with another number of digits than the counter has is rejected.
