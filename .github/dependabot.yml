@@ -19,6 +19,10 @@ updates:
       # (tests/test_webrtc.py); held at 50.0.2 in requirements.txt until that is fixed.
       - dependency-name: cryptography
         versions: [">=51"]
+      # opentelemetry-api 1.46.0 makes every FastAPI 0.165 request fail (fastapi/telemetry calls
+      # get_logger the old way); held at 1.45.1 in requirements.txt until FastAPI follows.
+      - dependency-name: opentelemetry-api
+        versions: [">=1.46"]
 
   - package-ecosystem: npm
     directory: /visionstate/frontend
