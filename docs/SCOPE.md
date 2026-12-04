@@ -501,7 +501,8 @@ times its busiest shower) rejected right readings after a 35-minute update.
 
 **Wheel reader** (default for mechanical counters, `counter_reader: "wheels"`, registry
 `wheel_readers` in `readers.json`; bundled: `wheels-v1`, 2.2 MB, ~2 ms for 8 wheels on one CPU
-thread, and `wheels-v2`, the default for new counters, 6.1 MB, ~7 ms): the crop is split into `digits` equal cells (whole cells, dividers included); each
+thread, and `wheels-v2`, the default for new counters, 6.1 MB, ~7 ms): the crop is split into `digits` equal cells (whole cells, dividers included), or a wheel
+is cut with its own crop when the user set one (`wheel_boxes`, below); each
 cell, grey by its darkest colour channel, 32×48, full contrast, goes through a small CNN that
 gives a distribution over 100 positions around the wheel (0.0–9.9). `readers.wheel_value` then
 finds the most likely *consistent* value by dynamic programming from right to left: the last
@@ -528,6 +529,14 @@ results: [`tools/wheelreader/README.md`](../tools/wheelreader/README.md); how it
   publishes less often on a meter seen from the side whose last wheel turns; that was accepted.
   Counters keep the reader they were set up with (schema v16, `db.keep_wheel_reader`). Numbers:
   [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) §4.1.
+- Why a crop per wheel (`settings.READING_DEFAULTS["wheel_boxes"]`, PR #95 by a user, 2026-12): on a water
+  meter whose two decimal wheels sit narrower and further apart than the black ones, equal
+  cells took in dividers and the frame, and under infrared its last wheel read 1 where it stood
+  on 7. Cut with their own crops (left, top, right, bottom as parts of the upright region, by
+  wheel index), the same pictures read 7 and every wheel more surely. A crop is the user's to
+  set, by numbers with a live preview of the region (`POST /preview/reading-region`); without
+  one a wheel's input is exactly the equal cell's, so counters without crops read as before.
+  Context around a cropped wheel is a part of its own width, as for an equal cell.
 - Evaluated (spike on Commons photos): PP-OCR read LCD, LED, dot-matrix and flip-segment
   displays correctly (7/7 with a tight region); it fails on small blurry LCDs, and on rolling
   counter wheels when the whole counter is read as one line. DINOv2 per digit (4/23) and a CNN

@@ -346,6 +346,8 @@ def wheel_reader_of(reading: dict) -> str:
 
 
 def wheel_box_pixels(region: Pixels, coords: WheelBox) -> Pixels:
+    """A wheel's own crop (``coords``: left, top, right, bottom as parts of the region) in pixels
+    of ``region``, at least one pixel wide and high."""
     x0, y0, x1, y1 = region
     left, top, right, bottom = coords
     width, height = x1 - x0, y1 - y0
@@ -357,7 +359,8 @@ def wheel_box_pixels(region: Pixels, coords: WheelBox) -> Pixels:
 def wheel_cells(
     image: Image.Image, digits: int, width: int, height: int, wheel_boxes: Mapping[str, WheelBox] | None = None
 ) -> np.ndarray:
-    """The region split into ``digits`` equal cells, each as the wheel model sees it.
+    """The region split into ``digits`` equal cells, each as the wheel model sees it; a wheel
+    in ``wheel_boxes`` (its index as text) is cut with its own crop instead (wheel_box_pixels).
 
     Grey from the darkest colour channel (coloured wheels look like black ones), scaled to
     ``width`` x ``height`` and stretched to full contrast; float32 in 0..1, cells x height x width.
@@ -388,7 +391,8 @@ def wheel_context_cells(
     wheel_boxes: Mapping[str, WheelBox] | None = None,
 ) -> np.ndarray:
     """The region ``box`` (pixels in ``image``) split into ``digits`` equal cells, each with
-    ``context`` of a cell on both sides, as the wheel model sees them.
+    ``context`` of a cell on both sides, as the wheel model sees them. A wheel with its own crop
+    (``wheel_boxes``) is cut with it, with ``context`` of its own width on both sides.
 
     The context comes from the picture around the region (beyond the picture's edge, the edge
     is repeated), so a wheel the region cuts is still seen whole. Grey, scale and contrast as

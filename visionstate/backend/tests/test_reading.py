@@ -647,8 +647,21 @@ def test_preview_and_saved_sensor_keep_individual_wheel_crops(settings):
         assert preview.status_code == 200 and preview.json()["text"] == "128825"
         created = client.post("/api/v1/sensors", json={**body, "name": "Water", "kind": "reading"})
         assert created.status_code == 201
-        stored = client.get(f"/api/v1/sensors/{created.json()['id']}").json()
+        sid = created.json()["id"]
+        stored = client.get(f"/api/v1/sensors/{sid}").json()
         assert stored["reading"]["wheel_boxes"] == wheel_boxes
+
+        # A sensor's export carries them to its copy.
+        exported = client.get(f"/api/v1/sensors/{sid}/export")
+        imported = client.post("/api/v1/import", files={"file": ("b.zip", exported.content, "application/zip")})
+        assert imported.status_code == 201, imported.text
+        copy = client.get(f"/api/v1/sensors/{imported.json()['id']}").json()
+        assert copy["reading"]["wheel_boxes"] == wheel_boxes
+
+        # Fewer wheels than a crop's wheel: refused, the stored crops stay as they were.
+        fewer = {**stored["reading"], "digits": 4}
+        assert client.patch(f"/api/v1/sensors/{sid}", json={"reading": fewer}).status_code == 422
+        assert client.get(f"/api/v1/sensors/{sid}").json()["reading"]["wheel_boxes"] == wheel_boxes
 
 
 @requires_reader
