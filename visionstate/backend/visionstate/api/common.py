@@ -395,6 +395,7 @@ class ReadingIn(BaseModel):
     digits: int = Field(default=READING_DEFAULTS["digits"], ge=_dlo["digits"], le=_dhi["digits"])
     counter_reader: str = READING_DEFAULTS["counter_reader"]
     wheel_reader: str = Field(default=READING_DEFAULTS["wheel_reader"], validate_default=True)
+    wheel_boxes: dict[str, readers.WheelBox] = Field(default_factory=dict, max_length=_dhi["digits"])
     straighten: bool = READING_NEW_SENSOR["straighten"]
     dials: list[DialIn] = Field(default=[], max_length=READING["max_dials"])
     max_step: float = Field(default=READING_DEFAULTS["max_step"], ge=_dlo["max_step"], le=_dhi["max_step"])
@@ -453,6 +454,14 @@ class ReadingIn(BaseModel):
         if value not in readers.WHEEL_READERS:
             raise ValueError(f"Unknown wheel reader {value!r}")
         return value
+
+    @model_validator(mode="after")
+    def _wheel_boxes(self) -> ReadingIn:
+        indices = {str(i) for i in range(self.digits)}
+        for index, (left, top, right, bottom) in self.wheel_boxes.items():
+            if not (index in indices and 0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+                raise ValueError("Each wheel crop must have a valid wheel index and ordered edges inside the region")
+        return self
 
     @field_validator("device_class")
     @classmethod

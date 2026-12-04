@@ -6,11 +6,14 @@
   import { untrack } from 'svelte';
   import { app } from '../app.svelte';
   import { decimalsSeen, rateUnit, readingType } from '../reading';
-  import type { ReadingMode, ReadingSettings, ReadingType } from '../types';
+  import type { ReadingMode, ReadingSettings, ReadingType, Roi, WheelBox } from '../types';
   import { COUNTER_READER_INFO, READING_DISPLAY_INFO, READING_MODE_INFO, READING_TYPE_INFO, READING_TYPE_MODES, UNIT_DEVICE_CLASS } from '../ui';
+  import WheelCropPreview from './WheelCropPreview.svelte';
 
   // seen: the text the reader last saw (a test read), to suggest the number of decimals.
-  let { value = $bindable(), seen = null }: { value: ReadingSettings; seen?: string | null } = $props();
+  let {
+    value = $bindable(), seen = null, sourceType, source, roi,
+  }: { value: ReadingSettings; seen?: string | null; sourceType: string; source: string; roi: Roi | null } = $props();
 
   const type = $derived(readingType(value));
   const types = Object.keys(READING_TYPE_INFO) as ReadingType[];
@@ -54,6 +57,33 @@
   // A mechanical counter shows all its wheels, so the example has as many digits as it has wheels.
   const exampleDigits = $derived(type === 'counter' ? '123456789012'.slice(0, Math.max(value.decimals + 1, value.digits)) : '1234567');
   const example = $derived((Number(exampleDigits) / 10 ** value.decimals).toFixed(value.decimals));
+  let wheelIndex = $state(0);
+  let cropsOpen = $state(false);
+  const wheel = $derived(Math.min(wheelIndex, Math.max(0, value.digits - 1)));
+  const edges = ['Left', 'Top', 'Right', 'Bottom'];
+  const wheelCrop = $derived<WheelBox>(value.wheel_boxes?.[wheel] ?? [wheel / value.digits, 0, (wheel + 1) / value.digits, 1]);
+
+  function setDigits(input: HTMLInputElement) {
+    const digits = input.valueAsNumber;
+    if (!Number.isInteger(digits) || digits < digitLimits[0] || digits > digitLimits[1]) return;
+    if (value.digits === digits) return;
+    value.digits = digits;
+    value.wheel_boxes = {};
+  }
+
+  function setWheelEdge(edge: number, input: HTMLInputElement) {
+    const crop: WheelBox = [...wheelCrop];
+    crop[edge] = input.valueAsNumber / 100;
+    if (!(0 <= crop[0] && crop[0] < crop[2] && crop[2] <= 1 && 0 <= crop[1] && crop[1] < crop[3] && crop[3] <= 1)) return;
+    if (crop[edge] === wheelCrop[edge]) return;
+    value.wheel_boxes = { ...value.wheel_boxes, [wheel]: crop };
+  }
+
+  function resetWheelCrop() {
+    const boxes = { ...value.wheel_boxes };
+    delete boxes[wheel];
+    value.wheel_boxes = boxes;
+  }
 
   function setType(next: ReadingType) {
     if (next === type) return;
@@ -105,7 +135,8 @@
   {#if type === 'counter'}
     <label class="field" style="max-width:360px">
       Number of digits
-      <input class="input" type="number" min={digitLimits[0]} max={digitLimits[1]} step="1" bind:value={value.digits} />
+      <input class="input" type="number" min={digitLimits[0]} max={digitLimits[1]} step="1" value={value.digits}
+        oninput={(e) => setDigits(e.currentTarget)} onblur={(e) => (e.currentTarget.value = String(value.digits))} />
       <span class="hint">Count every wheel inside the region, coloured ones too. The region is split into that many equal fields.</span>
     </label>
   {/if}
@@ -238,6 +269,35 @@
       </select>
       <span class="hint">{wheelsChosen ? wheelsChosen.description : 'Reads the wheels as text; a turning wheel can be misread.'}</span>
     </label>
+    {#if value.counter_reader === 'wheels'}
+      <details bind:open={cropsOpen}>
+        <summary>Individual wheel crops</summary>
+        <div class="col" style="gap:var(--space-2); margin-top:var(--space-2)">
+          <label class="field" style="max-width:180px">
+            Wheel (left to right)
+            <select class="input" value={wheel} onchange={(e) => (wheelIndex = Number(e.currentTarget.value))}>
+              {#each { length: value.digits } as _, i (i)}<option value={i}>{i + 1}</option>{/each}
+            </select>
+          </label>
+          <span class="hint">Set the edges as percentages of the reading region, measured from its top left.</span>
+          <div class="crop-edges">
+            {#each edges as edge, i (edge)}
+              <label class="field">
+                {edge} (%)
+                <input class="input" type="number" min="0" max="100" step="any"
+                  value={+(wheelCrop[i] * 100).toFixed(2)}
+                  oninput={(e) => setWheelEdge(i, e.currentTarget)}
+                  onblur={(e) => (e.currentTarget.value = String(+(wheelCrop[i] * 100).toFixed(2)))} />
+              </label>
+            {/each}
+          </div>
+          <div><button type="button" class="btn sm" onclick={resetWheelCrop} disabled={!value.wheel_boxes?.[wheel]}>Reset this wheel</button></div>
+          {#if cropsOpen}
+            <WheelCropPreview {sourceType} {source} {roi} reading={value} {wheel} crop={wheelCrop} />
+          {/if}
+        </div>
+      </details>
+    {/if}
     <p class="small muted">
       A counter that reads lower than before is rejected; under <em>Sensor output</em> you can also limit how much it
       may change at once.
@@ -302,6 +362,16 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-3);
+  }
+  .crop-edges {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+  @media (max-width: 500px) {
+    .crop-edges {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
   @media (max-width: 760px) {
     .modes,

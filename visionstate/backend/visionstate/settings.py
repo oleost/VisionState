@@ -108,6 +108,8 @@ READING_DEFAULTS = {
     # The wheel reader (an id in readers.json) a counter read by "wheels" uses. A new sensor
     # stores the registry's default, so a later default never changes it; "" = that default.
     "wheel_reader": "",
+    # Optional crop overrides by zero-based wheel index, relative to the upright reading region.
+    "wheel_boxes": {},
     # Read the region straightened (imaging.region_image): a four-cornered region, its top edge
     # marked, is turned upright and its perspective undone — a meter the camera sees at an angle or
     # turned. Off for sensors saved before it was offered (they read as they did); a new sensor

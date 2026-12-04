@@ -344,7 +344,7 @@
             light={triggers.light_entity ? { entity: triggers.light_entity, delay: triggers.light_delay_s } : null}
           >
             {#snippet overlay()}
-              {#if readingSensor && reading.display === 'counter'}<DigitCells {roi} digits={reading.digits} whole={reading.counter_reader === 'wheels'} {straightened} />{/if}
+              {#if readingSensor && reading.display === 'counter'}<DigitCells {roi} digits={reading.digits} whole={reading.counter_reader === 'wheels'} wheelBoxes={reading.wheel_boxes} {straightened} />{/if}
             {/snippet}
           </LiveFrame>
         </div>
@@ -355,7 +355,7 @@
       {#if shown === 'detect'}
     {#if readingSensor}
       <section class="card pad col">
-        <ReadingEditor bind:value={reading} seen={sensor.reading?.last?.text} />
+        <ReadingEditor bind:value={reading} seen={sensor.reading?.last?.text} {sourceType} {source} {roi} />
       </section>
     {:else if objectSensor}
       <section class="card pad col">

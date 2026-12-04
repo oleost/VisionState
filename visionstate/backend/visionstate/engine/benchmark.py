@@ -525,7 +525,7 @@ class BenchmarkMixin(ChecksMixin):
                 needles = read_needles(image, cfg.roi, reading, straightened)
                 seen = imaging.region_image(image, cfg.roi, True) if straightened else image
                 box = None if straightened else imaging.pixel_box(seen, imaging.region_box(cfg.roi))
-                wheels.read_counter(seen, int(reading["digits"]), box, needles)
+                wheels.read_counter(seen, int(reading["digits"]), box, needles, reading.get("wheel_boxes"))
 
             return wheels_in
         reader = readers.Reader(spec, path)

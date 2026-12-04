@@ -204,6 +204,7 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
                     int(reading["digits"]),
                     box,
                     needles,
+                    reading.get("wheel_boxes"),
                 )
             return replace(text, details={"reader": wheels.spec.id, **(text.details or {})}), used
         region = await asyncio.to_thread(imaging.region_image, image, roi, straightened)

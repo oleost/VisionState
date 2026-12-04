@@ -20,7 +20,7 @@ import math
 import re
 import threading
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -329,6 +329,7 @@ def load_wheel_registry() -> tuple[str, dict[str, WheelReaderSpec]]:
 
 # A region in a frame in pixels: left, top, right, bottom.
 Pixels = tuple[int, int, int, int]
+WheelBox = tuple[float, float, float, float]
 
 DEFAULT_WHEEL_READER, WHEEL_READERS = load_wheel_registry()
 
@@ -344,8 +345,22 @@ def wheel_reader_of(reading: dict) -> str:
     return chosen if chosen in WHEEL_READERS else DEFAULT_WHEEL_READER
 
 
-def wheel_cells(image: Image.Image, digits: int, width: int, height: int) -> np.ndarray:
-    """The region split into ``digits`` equal cells, each as the wheel model sees it.
+def wheel_box_pixels(region: Pixels, coords: WheelBox) -> Pixels:
+    """A wheel's own crop (``coords``: left, top, right, bottom as parts of the region) in pixels
+    of ``region``, at least one pixel wide and high."""
+    x0, y0, x1, y1 = region
+    left, top, right, bottom = coords
+    width, height = x1 - x0, y1 - y0
+    a = min(x1 - 1, x0 + round(left * width))
+    b = min(y1 - 1, y0 + round(top * height))
+    return a, b, max(a + 1, x0 + round(right * width)), max(b + 1, y0 + round(bottom * height))
+
+
+def wheel_cells(
+    image: Image.Image, digits: int, width: int, height: int, wheel_boxes: Mapping[str, WheelBox] | None = None
+) -> np.ndarray:
+    """The region split into ``digits`` equal cells, each as the wheel model sees it; a wheel
+    in ``wheel_boxes`` (its index as text) is cut with its own crop instead (wheel_box_pixels).
 
     Grey from the darkest colour channel (coloured wheels look like black ones), scaled to
     ``width`` x ``height`` and stretched to full contrast; float32 in 0..1, cells x height x width.
@@ -354,17 +369,30 @@ def wheel_cells(image: Image.Image, digits: int, width: int, height: int) -> np.
     cell = grey.width / max(1, digits)
     out = []
     for i in range(max(1, digits)):
-        part = grey.crop((round(i * cell), 0, max(round(i * cell) + 1, round((i + 1) * cell)), grey.height))
+        custom = wheel_boxes.get(str(i)) if wheel_boxes else None
+        bounds = (
+            wheel_box_pixels((0, 0, *grey.size), custom)
+            if custom is not None
+            else (round(i * cell), 0, max(round(i * cell) + 1, round((i + 1) * cell)), grey.height)
+        )
+        part = grey.crop(bounds)
         part = ImageOps.autocontrast(part.resize((width, height), Image.Resampling.BILINEAR), cutoff=1)
         out.append(np.asarray(part, dtype=np.float32) / 255.0)
     return np.stack(out)
 
 
 def wheel_context_cells(
-    image: Image.Image, box: Pixels, digits: int, width: int, height: int, context: float
+    image: Image.Image,
+    box: Pixels,
+    digits: int,
+    width: int,
+    height: int,
+    context: float,
+    wheel_boxes: Mapping[str, WheelBox] | None = None,
 ) -> np.ndarray:
     """The region ``box`` (pixels in ``image``) split into ``digits`` equal cells, each with
-    ``context`` of a cell on both sides, as the wheel model sees them.
+    ``context`` of a cell on both sides, as the wheel model sees them. A wheel with its own crop
+    (``wheel_boxes``) is cut with it, with ``context`` of its own width on both sides.
 
     The context comes from the picture around the region (beyond the picture's edge, the edge
     is repeated), so a wheel the region cuts is still seen whole. Grey, scale and contrast as
@@ -373,14 +401,25 @@ def wheel_context_cells(
     x0, y0, x1, y1 = box
     count = max(1, digits)
     cell = (x1 - x0) / count
-    pad = math.ceil(cell * context) + 2
+    custom_pixels = {i: wheel_box_pixels(box, coords) for i, coords in (wheel_boxes or {}).items()}
+    default_pad = math.ceil(cell * context) + 2
+    widest = max((right - left for left, _, right, _ in custom_pixels.values()), default=cell)
+    pad = max(default_pad, math.ceil(widest * context) + 2)
     grey = np.pad(np.asarray(image.convert("RGB")).min(axis=2), ((0, 0), (pad, pad)), mode="edge")
     wide = Image.fromarray(grey)
     out = []
     for i in range(count):
-        a = round(x0 + (i - context) * cell + pad)
-        b = max(a + 1, round(x0 + (i + 1 + context) * cell + pad))
-        part = wide.crop((a, y0, b, max(y0 + 1, y1)))
+        if (custom := custom_pixels.get(str(i))) is not None:
+            left, top, right, bottom = custom
+            margin = (right - left) * context
+            own_pad = math.ceil(margin) + 2
+            a = round(left - margin + own_pad) + (pad - own_pad)
+            b = round(right + margin + own_pad) + (pad - own_pad)
+        else:
+            a = round(x0 + (i - context) * cell + default_pad) + (pad - default_pad)
+            b = round(x0 + (i + 1 + context) * cell + default_pad) + (pad - default_pad)
+            top, bottom = y0, y1
+        part = wide.crop((a, top, max(a + 1, b), max(top + 1, bottom)))
         part = ImageOps.autocontrast(part.resize((width, height), Image.Resampling.BILINEAR), cutoff=1)
         out.append(np.asarray(part, dtype=np.float32) / 255.0)
     return np.stack(out)
@@ -514,19 +553,34 @@ class WheelReader:
             raise ValueError(f"Wheel reader {spec.id}: the model takes {len(self.input_names)} inputs")
         self._lock = threading.Lock()
 
-    def inputs(self, image: Image.Image, digits: int, box: Pixels | None = None) -> list[np.ndarray]:
+    def inputs(
+        self,
+        image: Image.Image,
+        digits: int,
+        box: Pixels | None = None,
+        wheel_boxes: Mapping[str, WheelBox] | None = None,
+    ) -> list[np.ndarray]:
         """What the model is given: the cells, and with context the cells with their neighbours
         (each cells x height x width, 0..1)."""
         h = self.spec.cell_height
-        out = [wheel_cells(image.crop(box) if box else image, digits, self.spec.cell_width, h)]
+        out = [wheel_cells(image.crop(box) if box else image, digits, self.spec.cell_width, h, wheel_boxes)]
         if self.spec.context:
             whole = box or (0, 0, *image.size)
-            out.append(wheel_context_cells(image, whole, digits, self.spec.context_width, h, self.spec.context))
+            out.append(
+                wheel_context_cells(image, whole, digits, self.spec.context_width, h, self.spec.context, wheel_boxes)
+            )
         return out
 
-    def probabilities(self, image: Image.Image, digits: int, box: Pixels | None = None) -> np.ndarray:
+    def probabilities(
+        self,
+        image: Image.Image,
+        digits: int,
+        box: Pixels | None = None,
+        wheel_boxes: Mapping[str, WheelBox] | None = None,
+    ) -> np.ndarray:
         """The model's probability of every wheel's position (wheels x bins)."""
-        feed = {name: x[:, None] for name, x in zip(self.input_names, self.inputs(image, digits, box), strict=True)}
+        inputs = self.inputs(image, digits, box, wheel_boxes)
+        feed = {name: x[:, None] for name, x in zip(self.input_names, inputs, strict=True)}
         with self._lock:
             out = self.session.run([self.output_name], feed)
         logits = np.asarray(out[0], dtype=np.float64)
@@ -551,6 +605,7 @@ class WheelReader:
         digits: int,
         box: Pixels | None = None,
         needles: Sequence[dials.Needle] = (),
+        wheel_boxes: Mapping[str, WheelBox] | None = None,
     ) -> tuple[Text, Image.Image]:
         """Read ``digits`` wheels; returns the read and the cells used.
 
@@ -567,7 +622,7 @@ class WheelReader:
         dial is nearly round), so with dials the wheels count as ``dial_wheel_weights`` says and a
         needle is not pulled off its number.
         """
-        probs = self.probabilities(image, digits, box)
+        probs = self.probabilities(image, digits, box, wheel_boxes)
         logp = self.with_slack(probs)
         extra = len(needles)
         bins = probs.shape[1]
@@ -626,7 +681,7 @@ class WheelReader:
                 row["needle"] = min(needle.position, other, key=lambda x: abs((x - b / 10 + 5) % 10 - 5))
             row["certainty"] = needle.certainty
         text = Text(f"{number:0{shown}d}", confidence, {"wheels": details})
-        return text, self.cells_image(image, digits, box, [n.image for n in needles])
+        return text, self.cells_image(image, digits, box, [n.image for n in needles], wheel_boxes)
 
     def wheel_p(self, probs: np.ndarray, logp: np.ndarray, at: list[int], shift: int) -> list[float]:
         """Every wheel's probability at where the value puts it, as the confidence counts it:
@@ -647,14 +702,21 @@ class WheelReader:
         return min(p)
 
     def cells_image(
-        self, image: Image.Image, digits: int, box: Pixels | None = None, dials: Sequence[Image.Image] = ()
+        self,
+        image: Image.Image,
+        digits: int,
+        box: Pixels | None = None,
+        dials: Sequence[Image.Image] = (),
+        wheel_boxes: Mapping[str, WheelBox] | None = None,
     ) -> Image.Image:
         """The cells side by side as the model sees them (for the "what the reader saw" image):
         one wheel per field, so a region that cuts the wheels wrong shows. A model with context
         also sees the neighbours around each cell; they are left out here, as they would look
         like every wheel twice. Pointer dials follow, each with the needle that was found drawn on it."""
         crop = image.crop(box) if box else image
-        cells = (wheel_cells(crop, digits, self.spec.cell_width, self.spec.cell_height) * 255).astype(np.uint8)
+        cells = (wheel_cells(crop, digits, self.spec.cell_width, self.spec.cell_height, wheel_boxes) * 255).astype(
+            np.uint8
+        )
         gap = 2
         h, w = cells.shape[1:]
         line = Image.new("L", (len(cells) * (w + gap) - gap, h), 255)

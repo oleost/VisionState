@@ -14,9 +14,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from visionstate import imaging, readers
+from visionstate.api.common import ReadingIn
 from visionstate.db import Database, Prediction, Sensor, keep_change_step, keep_text_reader, keep_wheel_reader
 from visionstate.main import create_app
 from visionstate.mqtt import SensorDescriptor, discovery_messages
@@ -72,6 +74,34 @@ def test_counter_digit_count():
     assert wrong_digit_count("089932", counter)  # a wheel was missed
     assert wrong_digit_count("00899321", counter)  # a divider read as a digit
     assert not wrong_digit_count("12", cfg(digits=7))  # other displays may show any number of digits
+
+
+def test_individual_wheel_crop_changes_only_its_model_inputs_and_preview():
+    reader = readers.WheelReader.__new__(readers.WheelReader)
+    reader.spec = readers.WHEEL_READERS["wheels-v2"]
+    rng = np.random.default_rng(42)
+    frame = Image.fromarray(rng.integers(0, 256, size=(100, 190, 3), dtype=np.uint8))
+    region = (9, 5, 171, 95)
+    coords = (0.62, 0.14, 0.84, 0.89)
+    settings = ReadingIn(digits=6, wheel_boxes={"4": coords})
+    wheel_boxes = ReadingIn.model_validate_json(settings.model_dump_json()).wheel_boxes
+    default, default_context = reader.inputs(frame, 6, region)
+    cells, context = reader.inputs(frame, 6, region, wheel_boxes)
+    kept = [0, 1, 2, 3, 5]
+    np.testing.assert_array_equal(cells[kept], default[kept])
+    np.testing.assert_array_equal(context[kept], default_context[kept])
+    crop = readers.wheel_box_pixels(region, coords)
+    np.testing.assert_array_equal(cells[4], readers.wheel_cells(frame.crop(crop), 1, 32, 48)[0])
+    np.testing.assert_array_equal(context[4], readers.wheel_context_cells(frame, crop, 1, 64, 48, 0.5)[0])
+    preview = reader.cells_image(frame, 6, region, wheel_boxes=wheel_boxes)
+    left = 2 * 4 * (32 + 2)
+    np.testing.assert_array_equal(np.asarray(preview)[::2, left : left + 64 : 2, 0], (cells[4] * 255).astype(np.uint8))
+
+
+@pytest.mark.parametrize("boxes", [{"6": (0, 0, 1, 1)}, {"4": (0.8, 0, 0.7, 1)}, {"4": (0, -0.1, 1, 1)}])
+def test_invalid_individual_wheel_crops_are_rejected(boxes):
+    with pytest.raises(ValidationError, match="valid wheel index and ordered edges"):
+        ReadingIn(digits=6, wheel_boxes=boxes)
 
 
 def test_counter_line_keeps_the_middle_of_every_cell():
@@ -593,6 +623,45 @@ def settings(tmp_path):
         frontend_dir=tmp_path / "none",
         bundled_models_dir=MODEL_DIR,
     )
+
+
+def test_preview_and_saved_sensor_keep_individual_wheel_crops(settings):
+    wheel_boxes = {"4": [0.7, 0.02, 0.85, 0.98]}
+    reader = SimpleNamespace(spec=readers.WHEEL_READERS["wheels-v2"])
+
+    def read_counter(image, digits, box, needles, crops):
+        assert crops and list(crops["4"]) == wheel_boxes["4"]
+        return readers.Text("128825", 0.9), image
+
+    reader.read_counter = read_counter
+    with TestClient(create_app(settings)) as client:
+        runtime = client.app.state.runtime
+        runtime.grabber = CounterCamera(128825)
+        runtime.wheel_readers[reader.spec.id] = reader
+        body = {
+            "source_type": "http",
+            "source": "http://fake",
+            "reading": {"display": "counter", "digits": 6, "wheel_reader": reader.spec.id, "wheel_boxes": wheel_boxes},
+        }
+        preview = client.post("/api/v1/preview/read", json=body)
+        assert preview.status_code == 200 and preview.json()["text"] == "128825"
+        created = client.post("/api/v1/sensors", json={**body, "name": "Water", "kind": "reading"})
+        assert created.status_code == 201
+        sid = created.json()["id"]
+        stored = client.get(f"/api/v1/sensors/{sid}").json()
+        assert stored["reading"]["wheel_boxes"] == wheel_boxes
+
+        # A sensor's export carries them to its copy.
+        exported = client.get(f"/api/v1/sensors/{sid}/export")
+        imported = client.post("/api/v1/import", files={"file": ("b.zip", exported.content, "application/zip")})
+        assert imported.status_code == 201, imported.text
+        copy = client.get(f"/api/v1/sensors/{imported.json()['id']}").json()
+        assert copy["reading"]["wheel_boxes"] == wheel_boxes
+
+        # Fewer wheels than a crop's wheel: refused, the stored crops stay as they were.
+        fewer = {**stored["reading"], "digits": 4}
+        assert client.patch(f"/api/v1/sensors/{sid}", json={"reading": fewer}).status_code == 422
+        assert client.get(f"/api/v1/sensors/{sid}").json()["reading"]["wheel_boxes"] == wheel_boxes
 
 
 @requires_reader

@@ -34,7 +34,9 @@ What goes wrong, in order of harm:
    (99–100 % as drawn), with the region's right edge half a cell short v1 read 43–69 % right;
    with half a cell more on each side, 0–94 % depending on the training run; 10 % taller added up
    to 9 too-high readings. The maintainer's region cut the last wheel, which caused most of the
-   misreads of 14–18 Oct.
+   misreads of 14–18 Oct. Wheels that are not evenly spaced (decimal wheels in a window of their
+   own) give the same trouble to single wheels whatever the region: a wheel can have its own crop
+   (`docs/SCOPE.md`, "Why a crop per wheel").
 2. **The last (red) wheel half way, on a meter the model has not seen.** On the maintainer's meter
    a red wheel between 5 and 6 was read as 7.8–8.0 (two steps too high) or as 2.0; the
    second-to-last wheel half way between 1 and 2 was read as 5 (734.156 published for about

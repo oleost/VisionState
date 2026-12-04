@@ -132,23 +132,52 @@ async def preview_detect(body: DetectPreviewIn, request: Request) -> dict:
     }
 
 
-class ReadPreviewIn(BaseModel):
+class ReadSourceIn(BaseModel):
     source_type: str
     source: str
     roi: Roi | None = None
+
+
+class ReadingRegionIn(ReadSourceIn):
+    straighten: bool
+
+
+class ReadPreviewIn(ReadSourceIn):
     reading: ReadingIn = ReadingIn()
+
+
+async def reading_frame(body: ReadSourceIn, request: Request) -> bytes:
+    if body.source_type not in SOURCE_TYPES:
+        raise HTTPException(400, "Unknown source type")
+    try:
+        return await runtime(request).grabber.grab(body.source_type, body.source)
+    except SourceError as err:
+        raise HTTPException(502, f"Camera unavailable: {redact(str(err))}") from err
+
+
+@router.post("/preview/reading-region")
+async def preview_reading_region(body: ReadingRegionIn, request: Request) -> dict:
+    """The reading region before splitting it into wheels, for adjusting crops without inference."""
+    data = await reading_frame(body, request)
+    roi = body.roi.normalised() if body.roi else None
+
+    def region_preview() -> dict:
+        region = imaging.region_image(imaging.decode(data), roi, body.straighten)
+        jpeg = imaging.encode_jpeg(region, 85)
+        return {
+            "image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(),
+            "width": region.width,
+            "height": region.height,
+        }
+
+    return await asyncio.to_thread(region_preview)
 
 
 @router.post("/preview/read")
 async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
     """A frame from a source and what the number reader makes of its region (new sensor wizard)."""
     rt = runtime(request)
-    if body.source_type not in SOURCE_TYPES:
-        raise HTTPException(400, "Unknown source type")
-    try:
-        data = await rt.grabber.grab(body.source_type, body.source)
-    except SourceError as err:
-        raise HTTPException(502, f"Camera unavailable: {redact(str(err))}") from err
+    data = await reading_frame(body, request)
     image = await asyncio.to_thread(imaging.decode, data)
     settings = merge_reading(body.reading.model_dump())
     dial = settings["display"] == "dial"

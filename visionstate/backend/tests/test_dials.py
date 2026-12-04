@@ -149,10 +149,10 @@ class StubWheels(readers.WheelReader):
         self.spec = readers.WHEEL_READERS["wheels-v2"]
         self.positions_seen = positions
 
-    def probabilities(self, image, digits, box=None):
+    def probabilities(self, image, digits, box=None, wheel_boxes=None):
         return np.stack([np.exp(peak(p, 0.8)) for p in self.positions_seen])
 
-    def cells_image(self, image, digits, box=None, dials=()):
+    def cells_image(self, image, digits, box=None, dials=(), wheel_boxes=None):
         return image
 
 

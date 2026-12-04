@@ -688,6 +688,46 @@ test('new turning dial sensor through the wizard: a flow from a needle going rou
   await request.delete(`api/v1/sensors/${sensorId}`);
 });
 
+test('individual wheel crop follows unsaved edge edits on the same image', async ({ page, request }, info) => {
+  const roi = await (await request.get(TURNED_COUNTER_REGION(125))).json();
+  const created = await request.post('api/v1/sensors', {
+    data: {
+      name: 'Wheel crop preview', kind: 'reading', source_type: 'http',
+      source: TURNED_COUNTER_URL(45730.4, 125), roi,
+      reading: { mode: 'counter', display: 'counter', digits: 7, straighten: true },
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const { id } = await created.json();
+  try {
+    await page.goto(`#/sensors/${id}/settings/detect`);
+    await pressCentered(page.getByText('Individual wheel crops', { exact: true }), info);
+    const preview = page.getByTestId('wheel-crop-preview');
+    const image = preview.getByRole('img', { name: 'Meter reading region' });
+    const selected = preview.getByTestId('selected-wheel-box');
+    const wheel = preview.getByRole('img', { name: /Enlarged crop of wheel/ });
+    await expect(image).toBeVisible();
+    const frame = await image.getAttribute('src');
+    await page.getByLabel('Wheel (left to right)').selectOption({ label: '5' });
+    await expect(wheel).toHaveAttribute('aria-label', 'Enlarged crop of wheel 5');
+    const original = await wheel.getAttribute('viewBox');
+    const left = page.getByRole('spinbutton', { name: 'Left (%)' });
+    await left.fill('60');
+    await expect(left).toBeFocused();
+    await expect(selected).toHaveAttribute('x', '0.6');
+    await expect(wheel).not.toHaveAttribute('viewBox', original!);
+    await expect(image).toHaveAttribute('src', frame!);
+    await preview.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'wheel-crop.png') });
+    await left.fill('95');
+    await expect(selected).toHaveAttribute('x', '0.6');
+    await pressCentered(page.getByRole('button', { name: 'Reset this wheel' }), info);
+    await expect(wheel).toHaveAttribute('viewBox', original!);
+    await expectNoHorizontalOverflow(page);
+  } finally {
+    await request.delete(`api/v1/sensors/${id}`);
+  }
+});
+
 test('a counter the camera sees turned is read with its region straightened', async ({ page, request }, info) => {
   const errors = watchErrors(page);
   // The camera hangs askew: the counter is turned by 125° (issue #58). The region's four corners sit on the

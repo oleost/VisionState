@@ -219,6 +219,12 @@ export const api = {
   /** What the number reader makes of a fresh frame's region (new sensor wizard). */
   previewRead: (sourceType: string, source: string, roi: Roi | null, reading: ReadingSettings) =>
     request<ReadPreview>('preview/read', send('POST', { source_type: sourceType, source, roi, reading })),
+  /** The upright reading region before it is split into digit wheels. */
+  previewReadingRegion: (sourceType: string, source: string, roi: Roi | null, straighten: boolean, signal: AbortSignal) =>
+    request<{ image: string; width: number; height: number }>('preview/reading-region', {
+      ...send('POST', { source_type: sourceType, source, roi, straighten }),
+      signal,
+    }),
   /** The image the reader saw in the last check; `at` busts the browser cache per check. */
   readingImageUrl: (id: number, at: number) => `${BASE}sensors/${id}/reading/image?${qs({ t: at })}`,
   /** The exact frame a check analysed (while cached); stable URL, so the browser can cache it. */
