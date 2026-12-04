@@ -1,4 +1,7 @@
 fastapi==0.165.0
+# FastAPI's own dependency, not held by it: with opentelemetry-api 1.46.0 every request fails in
+# fastapi/telemetry (get_logger takes other arguments). Only the API: with no SDK nothing is sent.
+opentelemetry-api==1.45.1
 uvicorn[standard]==0.55.0
 python-multipart==0.0.34
 sqlalchemy==2.1.9
