@@ -78,7 +78,9 @@ ESPHome sends a microphone to Home Assistant only for its voice assistant.
   ESP32-S3-BOX that is a voice assistant and hears smoke alarms too). Built for the Home Assistant
   Voice PE and the M5Stack Atom VoiceS3R (the maintainer, 2026-11-05: ready for someone who has one
   to try; [`esphome/README.md`](../esphome/README.md)), as below: one listener, silence while the
-  assistant listens (a switch), the stream on the device's own microphone. On the Voice PE that is
+  assistant listens (a switch), the stream on the device's own microphone. Recognising who speaks
+  to such a satellite would use that pause, or a pause for the answer only
+  ([`SPEAKER_PLAN.md`](SPEAKER_PLAN.md) §4 B, proposed). On the Voice PE that is
   XMOS channel 1, which `voice_kit` sets to echo cancelled, interference cancelled and noise
   suppressed (its default `channel_1_stage`), without automatic gain; the firmware can also give
   the raw microphone or echo cancellation alone, but the wake word hears the same channel, so it is

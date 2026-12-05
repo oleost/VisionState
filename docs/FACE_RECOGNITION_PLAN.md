@@ -311,6 +311,9 @@ asking them to teach.
 
 ### 9.3 Teaching a person
 
+(Proposed, not decided: a person may also get a voice beside their faces, taught on a sound
+sensor — [`SPEAKER_PLAN.md`](SPEAKER_PLAN.md) §7.)
+
 - **Tap a person box** (Live tab or a history frame) → the teach sheet. With faces on, its
   close-up shows **the face**, not the whole body (on a phone the face is a few pixels in the
   frame), and a section comes first:

@@ -210,7 +210,8 @@ listens all day is more sensitive than a camera that takes a picture now and the
   *Speech*), never *what* is said: no transcription, no keywords, no speaker recognition — a
   non-goal in SCOPE §2 (the maintainer's decision, 2026-10-29). The promise stays simple: "it hears
   what kind of sound it is, never what is said". Voice commands belong to Home Assistant's own voice
-  assistant.
+  assistant. Speaker recognition was reopened on 2026-12-05 as an opt-in proposal for voice
+  satellites, keeping the rest of this promise: [`SPEAKER_PLAN.md`](SPEAKER_PLAN.md), not decided.
 - **Norway:** the Penal Code punishes whoever without authorisation *secretly* listens to or records
   communication between others with a technical device (*straffeloven* § 205 a). Classifying a
   window and forgetting it records nothing, but a kept clip of people talking could be such a

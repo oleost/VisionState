@@ -38,7 +38,9 @@ taught from a few clips.
   read as part of its counter: [`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md); a dial that goes
   round is read for how fast it turns, not where it points: [`TURNING_DIAL_PLAN.md`](TURNING_DIAL_PLAN.md).
 - Understanding speech: a sound sensor may know *that* someone speaks, never *what* is said (no
-  transcription, keywords or speaker recognition) — see [`SOUND_PLAN.md`](SOUND_PLAN.md) §6.
+  transcription or keywords) — see [`SOUND_PLAN.md`](SOUND_PLAN.md) §6. Speaker recognition
+  (*who* speaks), a non-goal until now, was reopened by the maintainer on 2026-12-05 as an opt-in
+  proposal for voice satellites: [`SPEAKER_PLAN.md`](SPEAKER_PLAN.md), not decided.
 - Cloud training or cloud inference; telemetry of any kind.
 - armv7 / i386 (deprecated by Home Assistant).
 
@@ -1268,6 +1270,7 @@ is part of backups and needs no restart.
 | **Turning dials** | A reading sensor for one dial going round: the flow (ft³/min, L/min, kW …) and *running*, a black needle with print and a counterweight read (a public-domain US gas meter in the tests), checks every few seconds while it turns. Left: tried on real meters — [`TURNING_DIAL_PLAN.md`](TURNING_DIAL_PLAN.md) §6 | in beta, not released |
 | **Better counter readings** | More shared meters, labels, loss and calibration for the next model, later the last value as an expectation — status per step in [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) | planned |
 | **Sound sensors** ✅ | A fourth sensor kind: sounds in a camera's or a microphone's stream, own sounds taught from clips, clips with the camera's video, review questions — status and what is left in [`SOUND_PLAN.md`](SOUND_PLAN.md) §13 | 0.13.0 (betas 0.13.0b1–b10) |
+| **Who is speaking** | Opt-in speaker identification on a sound sensor, a voice for each person beside their face, for voice satellites and Home Generative Agent (issue #86, proposed by @hruba202) — the plan and its open questions in [`SPEAKER_PLAN.md`](SPEAKER_PLAN.md) | proposed, not decided |
 
 **Open ideas** (not scheduled): more on the History page (export of a filtered selection, a
 summary per hour or day, "seen in the frame" as a filter, saved filters, bulk actions); merge
