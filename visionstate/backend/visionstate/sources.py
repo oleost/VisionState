@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import logging
 import math
+import queue
 import re
 import threading
 import time
@@ -748,6 +750,7 @@ class RtspStream:
         self.lasting = False  # the error will not go away if the stream is opened again soon
         self._asked_at = time.monotonic()
         self._closed = False
+        self._lag: _StreamLag | None = None
         self._thread = threading.Thread(target=self._run, name="rtsp-stream", daemon=True)
         self._thread.start()
 
@@ -895,7 +898,7 @@ class RtspStream:
                 self._decode_feed()
             else:
                 with av.open(self.url, options=STREAM_OPTIONS, timeout=10.0) as container:
-                    self._decode(self._video_packets(container), lambda p: p.decode())
+                    self._read_ahead(self._video_packets(container))
         except FFmpegError as err:
             with self._changed:
                 self._error = SourceError(redact(str(err)))
@@ -907,6 +910,54 @@ class RtspStream:
             with self._changed:
                 self._changed.notify_all()
 
+    def _read_ahead(self, packets: Iterable) -> None:
+        """Read the stream's packets in this thread and decode them in another, so that reading
+        never waits for decoding and a scan: a slow host that decoded and scanned every 5 MP frame
+        of a doorbell in a burst read the stream behind the camera, and the stream broke off dozens
+        of times an hour at night, where the same stream read over WebRTC (frames queued, the old
+        ones dropped) broke off once a day. When more than RUNTIME["rtsp_queue_packets"] wait, the
+        waiting ones are dropped at the next key frame: decoding goes on from there."""
+        waiting: queue.SimpleQueue = queue.SimpleQueue()
+        done = threading.Event()
+        failed: list[BaseException] = []
+
+        def taken() -> Iterable:
+            while (packet := waiting.get()) is not None:
+                yield packet
+
+        def decoding() -> None:
+            try:
+                self._decode(taken(), lambda p: p.decode())
+            except BaseException as err:  # noqa: BLE001 - raised again in the reading thread
+                failed.append(err)
+            finally:
+                done.set()
+
+        decoder = threading.Thread(target=decoding, name="rtsp-decode", daemon=True)
+        decoder.start()
+        try:
+            for packet in packets:
+                if done.is_set():
+                    break
+                if packet.is_keyframe and waiting.qsize() > RUNTIME["rtsp_queue_packets"]:
+                    skipped = 0
+                    with contextlib.suppress(queue.Empty):
+                        while waiting.get_nowait() is not None:
+                            skipped += 1
+                    if self._lag is not None:
+                        self._lag.skipped += skipped
+                waiting.put(packet)
+                if self._lag is not None:
+                    self._lag.waiting = max(self._lag.waiting, waiting.qsize())
+        finally:
+            waiting.put(None)
+            close = getattr(packets, "close", None)
+            if close is not None:
+                close()
+            decoder.join()
+        if failed:
+            raise failed[0]
+
     def _video_packets(self, container) -> Iterable:  # noqa: ANN001 - an av container
         """The video packets of an RTSP stream, read with all its other packets (sound): a doorbell's
         stream stayed open for 14 hours without a frame, as FFmpeg's timeout only notices a stream
@@ -916,7 +967,7 @@ class RtspStream:
         it again."""
         video = container.streams.video[0]
         started = time.monotonic()
-        lag = _StreamLag(redact(self.url)) if log.isEnabledFor(logging.DEBUG) else None
+        lag = self._lag = _StreamLag(redact(self.url)) if log.isEnabledFor(logging.DEBUG) else None
         ended = "closed"
         try:
             for packet in container.demux():
@@ -929,8 +980,6 @@ class RtspStream:
                     if lag is not None:
                         lag.packet(packet, self._every())
                     yield packet
-                    if lag is not None:
-                        lag.handled()
             ended = "the stream ended"
         except Exception as err:
             ended = ended if ended != "closed" else redact(str(err)) or type(err).__name__
@@ -990,19 +1039,17 @@ class RtspStream:
 
 
 class _StreamLag:
-    """For the debug log: how far behind the camera an RTSP stream's thread reads, every
-    RUNTIME["rtsp_lag_log_s"] and when the stream ends. ``behind`` is the time since the first
-    packet less the stream time it carried (pts): growing means the packets wait at the camera or
-    in the network while the thread decodes and scans. ``held`` is the longest the thread spent on
-    one packet (decoding it, and a scan) before reading the next."""
+    """For the debug log, every RUNTIME["rtsp_lag_log_s"] and when the stream ends: how far behind
+    the camera an RTSP stream is read (``behind``: the time since the first packet less the stream
+    time it carried, so growing means the packets wait at the camera or in the network), the most
+    packets waiting to be decoded (RtspStream._read_ahead) and how many were dropped."""
 
     def __init__(self, name: str) -> None:
         self.name = name
         self.opened = self.window = time.monotonic()
         self.first: tuple[float, float] | None = None  # (time.monotonic(), stream seconds) of the first packet
-        self.behind = self.most_behind = self.held = 0.0
-        self.packets = self.keys = self.every = 0
-        self._took = 0.0
+        self.behind = self.most_behind = 0.0
+        self.packets = self.keys = self.every = self.waiting = self.skipped = 0
 
     def packet(self, packet, every: bool) -> None:  # noqa: ANN001 - an av.Packet
         now = time.monotonic()
@@ -1017,17 +1064,13 @@ class _StreamLag:
         self.packets += 1
         self.keys += bool(packet.is_keyframe)
         self.every += every
-        self._took = now
         if now - self.window >= RUNTIME["rtsp_lag_log_s"]:
             self.report("open")
-
-    def handled(self) -> None:
-        self.held = max(self.held, time.monotonic() - self._took)
 
     def report(self, state: str) -> None:
         log.debug(
             "RTSP %s %s after %.0f s: %d packets (%d key, %d decoded in full), %.2f s behind (at most %.2f), "
-            "longest on one packet %.2f s",
+            "at most %d waiting to be decoded, %d dropped",
             self.name,
             state,
             time.monotonic() - self.opened,
@@ -1036,12 +1079,12 @@ class _StreamLag:
             self.every,
             self.behind,
             self.most_behind,
-            self.held,
+            self.waiting,
+            self.skipped,
         )
         self.window = time.monotonic()
-        self.packets = self.keys = self.every = 0
+        self.packets = self.keys = self.every = self.waiting = self.skipped = 0
         self.most_behind = self.behind
-        self.held = 0.0
 
 
 def _step(box: tuple[int, int, int, int]) -> int:

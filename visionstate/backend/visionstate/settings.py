@@ -1212,8 +1212,11 @@ RUNTIME = {
     # (RtspStream._video_packets): a doorbell's stream once stayed open 14 hours without a frame.
     # Above a camera's longest gap between key frames (a stream on standby decodes only those).
     "rtsp_stall_s": 30.0,
-    # At debug level, how far behind the camera an RTSP stream reads is logged this often
-    # (sources._StreamLag), and when the stream ends.
+    # An RTSP stream is read in one thread and decoded in another (RtspStream._read_ahead): when
+    # more than rtsp_queue_packets wait to be decoded (about two seconds of a 20 fps camera), they
+    # are dropped at the next key frame. At debug level how far behind the camera it is read, and
+    # what waited, is logged every rtsp_lag_log_s (sources._StreamLag) and when the stream ends.
+    "rtsp_queue_packets": 40,
     "rtsp_lag_log_s": 60.0,
     # A Home Assistant camera looked at for a face or a plate is read over WebRTC
     # (FrameGrabber._grab_ha_stream, webrtc.WebRtcFeed), with snapshots meanwhile when it cannot be:

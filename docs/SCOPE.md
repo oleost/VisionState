@@ -647,6 +647,20 @@ after it asked) — about 30 ms a frame, for 4–6 % of one core while it is ope
 nobody asked for that long, so a check at the regular interval still connects for one frame and
 nothing decodes in between.
 
+**An RTSP stream is read in one thread and decoded in another** (`RtspStream._read_ahead`,
+2026-12-05). One thread did both until 0.16.0b21: on the maintainer's Home Assistant host, which
+took about 3 s to find the objects in a check, a doorbell's 5 MP `_main` stream read over RTSP
+broke off 4–35 times an hour in the camera's night mode (162 times in one night), while the same
+camera read over WebRTC (frames queued, the old ones dropped) broke off once in a day and night, and
+a faster machine (0.4 s a check) read the same RTSP stream for six hours into the night without a
+break. Made as slow (D-FINE L and two busy cores: 1.2–4 s a check), that machine read the stream up
+to 7.6 s behind the camera in bursts, the camera stopped sending, and the stream broke off as on
+the slow host; with reading apart from decoding, the same 42 minutes of the evening had no break
+and were at most 1.5 s behind. Now reading never waits, and when more than
+`RUNTIME["rtsp_queue_packets"]` packets wait to be decoded, they are dropped at the next key frame
+(decoding needs one to go on from), as frames that old are of a moment already gone. The debug log says every `RUNTIME["rtsp_lag_log_s"]` how far
+behind the camera a stream is read, how many packets waited and how many were dropped.
+
 **A Home Assistant camera for faces and plates: WebRTC** (`webrtc.py`, 2026-12-01). Faces and plates
 need the frames between the checks, as they are filmed: a plate is readable for two or three
 seconds as a car turns in. Home Assistant never gives a camera's stream address (it holds the

@@ -165,36 +165,66 @@ def test_a_stream_that_sends_sound_but_no_picture_is_opened_again(tmp_path, monk
     assert opened == ["rtsp://door/main"] * 2
 
 
-def test_debug_log_says_how_far_behind_an_rtsp_stream_reads(caplog, monkeypatch):
-    """Packets that come out later than the stream time they carry mean the thread reads behind
-    the camera (decoding and scanning held it): the debug log says how far, and the longest it
-    spent on one packet, with the camera's password masked."""
+def test_a_slow_decoder_never_holds_up_reading_an_rtsp_stream(caplog, monkeypatch):
+    """On a slow host, decoding and scanning every 5 MP frame of a burst read a doorbell's stream
+    behind the camera, and the stream broke off dozens of times an hour. The packets are read in
+    a thread of their own: reading never waits for decoding, and when too many wait they are
+    dropped at the next key frame, where decoding goes on. The debug log says how far behind the
+    camera the stream was read and what waited, with the camera's password masked."""
     import logging
     import time
     from fractions import Fraction
     from types import SimpleNamespace
 
-    from visionstate import sources
+    import av
 
-    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_lag_log_s", 3600)
+    from visionstate.sources import RtspStream
+
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_queue_packets", 5)
     caplog.set_level(logging.DEBUG, logger="visionstate.sources")
-    lag = sources._StreamLag(sources.redact("rtsp://admin:hunter2@door/main"))
+    taken: list[float] = []
+    decoded: list[int] = []
 
-    def packet(pts: int) -> SimpleNamespace:
-        return SimpleNamespace(pts=pts, dts=pts, time_base=Fraction(1, 90000), is_keyframe=pts == 0)
+    def packet(n: int) -> SimpleNamespace:
+        def decode() -> list:
+            decoded.append(n)
+            time.sleep(0.25)  # a slow host: five times slower than the camera sends
+            return []
 
-    lag.packet(packet(-9000), every=False)  # a packet sent before opening, given at once
-    lag.packet(packet(0), every=False)
-    time.sleep(0.15)  # decoding the key frame took this long
-    lag.handled()
-    lag.packet(packet(9000), every=True)  # 0.1 s of stream time later
-    lag.report("ended (closed)")
-    line = caplog.records[-1].getMessage()
-    assert "hunter2" not in line and "door/main ended (closed)" in line
-    assert "3 packets (1 key, 1 decoded in full)" in line
+        return SimpleNamespace(
+            stream=SimpleNamespace(index=0), pts=n * 4500, dts=n * 4500, time_base=Fraction(1, 90000),
+            is_keyframe=n % 10 == 0, decode=decode,
+        )  # fmt: skip
+
+    class Camera:
+        streams = SimpleNamespace(video=[SimpleNamespace(index=0)])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> None:
+            return None
+
+        def demux(self):
+            for n in range(60):  # 3 s at 20 frames a second
+                time.sleep(0.05)
+                yield packet(n)
+                taken.append(time.monotonic())
+
+    monkeypatch.setattr(av, "open", lambda url, **kwargs: Camera())
+    stream = RtspStream("rtsp://admin:hunter2@door/main", keep_open=30)
+    stream._thread.join(timeout=20)
+    assert not stream.alive
+    assert taken[-1] - taken[0] < 4.5  # the camera's 3 s of packets were taken as they came (15 s to decode)
+    assert 0 < len(decoded) < 60
+    jumps = [b for a, b in zip(decoded, decoded[1:], strict=False) if b != a + 1]
+    assert jumps and all(n % 10 == 0 for n in jumps)  # dropped up to a key frame
+    line = [r.getMessage() for r in caplog.records if "RTSP " in r.getMessage()][-1]
+    assert "hunter2" not in line and "door/main ended (the stream ended)" in line
+    assert "60 packets (6 key, 60 decoded in full)" in line
+    assert f"{60 - len(decoded)} dropped" in line
     behind = float(line.split(" s behind")[0].rsplit(", ", 1)[1])
-    held = float(line.rsplit("one packet ", 1)[1].split(" s")[0])
-    assert 0.03 <= behind < 1 and 0.14 <= held < 1
+    assert behind < 0.5
 
 
 def test_rtsp_grabs_run_on_their_own_threads(tmp_path, monkeypatch):
