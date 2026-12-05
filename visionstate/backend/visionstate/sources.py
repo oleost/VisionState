@@ -916,13 +916,28 @@ class RtspStream:
         it again."""
         video = container.streams.video[0]
         started = time.monotonic()
-        for packet in container.demux():
-            if self._closed:
-                return
-            if time.monotonic() - max(started, self._frame_at) > RUNTIME["rtsp_stall_s"]:
-                raise SourceError(f"The stream sent no picture for {RUNTIME['rtsp_stall_s']:.0f} s")
-            if packet.stream.index == video.index and packet.dts is not None:
-                yield packet
+        lag = _StreamLag(redact(self.url)) if log.isEnabledFor(logging.DEBUG) else None
+        ended = "closed"
+        try:
+            for packet in container.demux():
+                if self._closed:
+                    return
+                if time.monotonic() - max(started, self._frame_at) > RUNTIME["rtsp_stall_s"]:
+                    ended = f"no picture for {RUNTIME['rtsp_stall_s']:.0f} s"
+                    raise SourceError(f"The stream sent no picture for {RUNTIME['rtsp_stall_s']:.0f} s")
+                if packet.stream.index == video.index and packet.dts is not None:
+                    if lag is not None:
+                        lag.packet(packet, self._every())
+                    yield packet
+                    if lag is not None:
+                        lag.handled()
+            ended = "the stream ended"
+        except Exception as err:
+            ended = ended if ended != "closed" else redact(str(err)) or type(err).__name__
+            raise
+        finally:
+            if lag is not None:
+                lag.report(f"ended ({ended})")
 
     def _decode_feed(self) -> None:
         """Decode the frames of a Home Assistant camera over WebRTC (``feed``) with a decoder of
@@ -972,6 +987,61 @@ class RtspStream:
                 for frame in decode(each):
                     if not self._add(frame):
                         return
+
+
+class _StreamLag:
+    """For the debug log: how far behind the camera an RTSP stream's thread reads, every
+    RUNTIME["rtsp_lag_log_s"] and when the stream ends. ``behind`` is the time since the first
+    packet less the stream time it carried (pts): growing means the packets wait at the camera or
+    in the network while the thread decodes and scans. ``held`` is the longest the thread spent on
+    one packet (decoding it, and a scan) before reading the next."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.opened = self.window = time.monotonic()
+        self.first: tuple[float, float] | None = None  # (time.monotonic(), stream seconds) of the first packet
+        self.behind = self.most_behind = self.held = 0.0
+        self.packets = self.keys = self.every = 0
+        self._took = 0.0
+
+    def packet(self, packet, every: bool) -> None:  # noqa: ANN001 - an av.Packet
+        now = time.monotonic()
+        stamp = packet.pts if packet.pts is not None else packet.dts
+        at = float(stamp * packet.time_base) if packet.time_base else 0.0
+        if self.first is None:
+            self.first = (now, at)
+        self.behind = (now - self.first[0]) - (at - self.first[1])
+        if self.behind < 0:  # the packets of the first second or two come at once: the soonest one counts
+            self.first, self.behind = (now, at), 0.0
+        self.most_behind = max(self.most_behind, self.behind)
+        self.packets += 1
+        self.keys += bool(packet.is_keyframe)
+        self.every += every
+        self._took = now
+        if now - self.window >= RUNTIME["rtsp_lag_log_s"]:
+            self.report("open")
+
+    def handled(self) -> None:
+        self.held = max(self.held, time.monotonic() - self._took)
+
+    def report(self, state: str) -> None:
+        log.debug(
+            "RTSP %s %s after %.0f s: %d packets (%d key, %d decoded in full), %.2f s behind (at most %.2f), "
+            "longest on one packet %.2f s",
+            self.name,
+            state,
+            time.monotonic() - self.opened,
+            self.packets,
+            self.keys,
+            self.every,
+            self.behind,
+            self.most_behind,
+            self.held,
+        )
+        self.window = time.monotonic()
+        self.packets = self.keys = self.every = 0
+        self.most_behind = self.behind
+        self.held = 0.0
 
 
 def _step(box: tuple[int, int, int, int]) -> int:

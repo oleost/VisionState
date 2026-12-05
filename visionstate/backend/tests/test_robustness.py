@@ -165,6 +165,38 @@ def test_a_stream_that_sends_sound_but_no_picture_is_opened_again(tmp_path, monk
     assert opened == ["rtsp://door/main"] * 2
 
 
+def test_debug_log_says_how_far_behind_an_rtsp_stream_reads(caplog, monkeypatch):
+    """Packets that come out later than the stream time they carry mean the thread reads behind
+    the camera (decoding and scanning held it): the debug log says how far, and the longest it
+    spent on one packet, with the camera's password masked."""
+    import logging
+    import time
+    from fractions import Fraction
+    from types import SimpleNamespace
+
+    from visionstate import sources
+
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_lag_log_s", 3600)
+    caplog.set_level(logging.DEBUG, logger="visionstate.sources")
+    lag = sources._StreamLag(sources.redact("rtsp://admin:hunter2@door/main"))
+
+    def packet(pts: int) -> SimpleNamespace:
+        return SimpleNamespace(pts=pts, dts=pts, time_base=Fraction(1, 90000), is_keyframe=pts == 0)
+
+    lag.packet(packet(-9000), every=False)  # a packet sent before opening, given at once
+    lag.packet(packet(0), every=False)
+    time.sleep(0.15)  # decoding the key frame took this long
+    lag.handled()
+    lag.packet(packet(9000), every=True)  # 0.1 s of stream time later
+    lag.report("ended (closed)")
+    line = caplog.records[-1].getMessage()
+    assert "hunter2" not in line and "door/main ended (closed)" in line
+    assert "3 packets (1 key, 1 decoded in full)" in line
+    behind = float(line.split(" s behind")[0].rsplit(", ", 1)[1])
+    held = float(line.rsplit("one packet ", 1)[1].split(" s")[0])
+    assert 0.03 <= behind < 1 and 0.14 <= held < 1
+
+
 def test_rtsp_grabs_run_on_their_own_threads(tmp_path, monkeypatch):
     """A camera that hangs holds an RTSP thread, never one of the default executor's (database,
     models); FFmpeg's socket timeout has its current name."""
