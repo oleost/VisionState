@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.16.0b21
+
+**A pale pointer dial is read under infrared too.**
+
+### Fixed
+
+- **A pale pointer on a water meter's dial was never found by an infrared camera** (#96, thanks to
+  @grandalos for the readings he shared). A wide grey pointer only a little darker than the dial's
+  face, with the light falling off to one side, was taken for no needle at all, and every reading
+  was held as unsure. In a picture without colour, when no needle is found otherwise, the pointer
+  is now found by its shape: darker than the face beside it all along its length. A reading is as
+  sure as the pointer stands out; when it hardly does, the reading is held and the value stays.
+  Dials read before are read as before.
+
 ## 0.16.0b20
 
 **A wheel on a meter can get its own crop, for meters whose wheels are not evenly spaced.**
