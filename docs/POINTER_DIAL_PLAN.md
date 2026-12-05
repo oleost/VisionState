@@ -114,7 +114,8 @@ and a direction (`ccw`, clockwise by default); the order gives the factor (×0.1
    sees grey), the pixels darker than half way between the darkest and the face that are joined to
    the middle (`dials._dark_needle`): print inside the dial is not joined to it, and a needle that
    touches print or the circle is read again with thin lines taken away
-   ([`TURNING_DIAL_PLAN.md`](TURNING_DIAL_PLAN.md) §2: black needles with a counterweight).
+   ([`TURNING_DIAL_PLAN.md`](TURNING_DIAL_PLAN.md) §2: black needles with a counterweight). In an
+   infrared picture where that finds none, a pale pointer by its shape (`dials._pale_pointer`, §10).
 3. Its hub (`dials._hub`): the middle of the needle's thick part, what is left with
    `dial_hub_erode` peeled off its edges — a hub, or a drop's round body. The needle is looked for
    again round it, so a circle placed up to half a radius beside the dial reads the same; a thin
@@ -201,7 +202,8 @@ like the wheel readers (`readers.json`). The decode and the interface stay the s
 
 - **Small dials.** About 60 pixels across in the issue's picture: enough for a needle, not for much
   less. DOCS.md says how close the camera should be.
-- **Night.** A red needle under infrared is grey; the dark-needle path has to carry it, or phase 3.
+- **Night.** A red needle under infrared is grey; the dark-needle path has to carry it, a pale one
+  the shape (§10), or phase 3.
 - **How a meter's last wheel moves.** Both kinds are read (§5). In the last tenth of a digit they
   look alike, and a standing wheel may be read one too low there.
 - **More to set up.** Every dial is a circle to place; the defaults (size, direction) must make the
@@ -216,7 +218,7 @@ like the wheel readers (`readers.json`). The decode and the interface stay the s
 | 1 | The last wheel's fraction, `floor` instead of rounding (§4) | taken out |
 | 2 | Drawn dials in the tests, the needle reader, the decode with *smooth* links (§5) | **built** (in the betas) |
 | 3 | Dials in the settings, the editor (*Edit: Counter \| Dials*, *Add dial*), Live, History, export (§5) | **built** (in the betas) |
-| 4 | Tried on more real meters, by day and at night, and on a phone (§10) | started: real meters by day |
+| 4 | Tried on more real meters, by day and at night, and on a phone (§10) | started: real meters by day, one under infrared |
 | 5 | A dial model, only if step 4 shows the needle reader is not good enough (§6) | if needed |
 
 ## 9. References
@@ -251,8 +253,9 @@ Left (for whoever takes it on):
   hubs, not CC0: tried locally only) reads right too. More exports, by day and by night, from other meters: are the needles found under glass with glare, is the
   confidence sensible, does the last wheel agree with the ×0.1 dial?
 - **Night pictures.** The dark-needle path is tested on a drawn dial made grey, on drawn black needles
-  and on a real US gas meter's black test dials (`tests/assets/gas_test_dials.jpg`); a real infrared
-  picture has glare and a dark rim. If it fails, that is the case for phase 3 (§6).
+  and on a real US gas meter's black test dials (`tests/assets/gas_test_dials.jpg`); one real
+  infrared meter, with a pale pointer, glare and a dark rim, is read by its shape (below). Red needles
+  under infrared are not yet seen on a real meter; if they fail, that is the case for phase 3 (§6).
 - **A pink picture hides the needle, and the reader is still sure** (issue #86, an export of
   2026-11-16: an ESP32-CAM with its flash, about 5 % of its pictures pink). When the dial's face is
   itself reddish (its median redness 16–24 where a normal picture has 0–5), the needle's thin part
