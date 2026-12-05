@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.16.0b22
+
+**An RTSP camera stream no longer breaks off on a slow Home Assistant host.**
+
+### Fixed
+
+- **An RTSP stream broke off again and again on a busy host, most of all at night.** A sensor that
+  looks for faces or plates decodes every frame of its stream during a burst; on a slow host that
+  held up reading the stream, the camera stopped sending, and the sensor showed *The stream stopped
+  sending frames* (on a doorbell's main stream, 162 times in one night). The stream is now read
+  without waiting for that work; when it cannot keep up, it skips ahead to the camera's next full
+  frame, a second or two later.
+
 ## 0.16.0b21
 
 **A pale pointer dial is read under infrared too.**
