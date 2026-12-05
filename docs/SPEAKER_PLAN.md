@@ -56,7 +56,9 @@ Two ways to get the voice, because a satellite and any other stream differ:
 **A. Any sound sensor** (a camera, an ESP32 microphone without an assistant):
 1. The sound sensor already scores *Speech* in every loud window (SOUND_PLAN §4).
 2. While *Speech* is above its threshold, the windows are kept **in memory only** as one
-   *utterance*, up to `SPEAKER["max_utterance_s"]` (proposed 6 s).
+   *utterance*, up to `SPEAKER["max_utterance_s"]` (proposed 6 s). The audio is already there:
+   the stream's thread keeps the last `SOUND["buffer_s"]` in memory, and a window of
+   `SOUND["window_s"]` is analysed every `SOUND["hop_s"]` while it is loud enough.
 3. The utterance ends after `SPEAKER["gap_s"]` (proposed 0.8 s) without speech, or at the maximum.
    It is embedded once (a mean of window embeddings, or the whole utterance: phase 0) and forgotten.
 4. Shorter than `SPEAKER["min_speech_s"]` (proposed 1 s): no name, `unknown`. A wrong name is
@@ -69,31 +71,40 @@ Two ways to get the voice, because a satellite and any other stream differ:
 
 **B. A voice satellite made with VisionState's firmware.** Today the firmware *pauses
 VisionState's stream from the wake word* until the answer has played (ESP32_PLAN §4: "a spoken
-command and the box's own answers are not VisionState's business"). So VisionState never hears the
-command. Two steps:
+command and the box's own answers are not VisionState's business"), while the device's switch
+*VisionState pauses for the assistant* is on (`esphome/packages/voice-assistant.yaml`, on by
+default). A pause does not stop the stream: it carries digital silence, samples that are exactly
+zero (`visionstate_stream.cpp`), so the stream keeps its pace. VisionState can tell that from a
+quiet room, whose microphone always gives some noise: a run of exact zeros is the pause. So
+VisionState never hears the command. Two steps:
 
 - **B1. The wake word only (no firmware change).** The pause starts at the wake word, so the wake
   word itself is in VisionState's ring buffer (the last seconds of the stream) just before the
-  pause. A pause that starts is the signal: the second or so before it is embedded at once. The
+  pause. A pause that starts (the first window of exact zeros) is the signal: the second or so
+  before it is embedded at once. The
   name is then ready **before the command is even spoken**, long before speech-to-text ends and
   HGA reads the sensor. A fixed phrase ("Okay Nabu") is also the easier case for a speaker model
   (text-dependent). *To measure:* how much of the wake word is in the buffer before the pause, with
   the wake word in Home Assistant (`use_wake_word`, the pause comes later) and on the device
   (`micro_wake_word`, the pause comes at once); accuracy on ~1 s.
-- **B2. The command too (opt-in, a firmware change).** A switch on the device, *Send the command to
-  VisionState for voice recognition* (off by default): the stream is not paused while the
-  assistant listens, and is marked as such, so VisionState uses those windows **only** for the
-  voice embedding, never for sound classes, clips, history or review. The answer the speaker plays
-  stays paused, as now (it is not a person of the house). The device already knows the phase
+- **B2. The command too (opt-in, a firmware change).** Turning *VisionState pauses for the
+  assistant* off already sends the command to VisionState today, but unmarked, so it would be
+  classified, clipped and kept in history like any sound, and the answer would be heard too. What
+  B2 adds: a choice to pause only for the answer (the pause is one flag now, set from the start of
+  listening to the end of the answer: `voice-assistant-ha-wake-word.yaml` `on_listening` /
+  `on_end`), and a mark on the windows while the assistant listens, so VisionState uses them
+  **only** for the voice embedding, never for sound classes, clips, history or review. The answer
+  the speaker plays stays paused, as now (it is not a person of the house). The device already knows the phase
   (`voice_assistant` start, end of speech, answer played); how the mark travels is a firmware
   question (§11, 4): a flag in the stream, or the phase read from Home Assistant's
   `assist_satellite.*` state through `ha_events.py`. More audio than B1, so more accurate, but the
   name comes only after the end of the command.
 
 **Timing on a satellite** (the maintainer's question):
-- **A new command resets the name.** When the pause starts (B1) or the assistant starts listening
-  (B2), the sensor goes to `unknown` at once, so a request can never carry the previous speaker's
-  name. This matters more than how soon the name goes back to `unknown` afterwards.
+- **A new command resets the name (required).** When the pause starts (B1) or the assistant starts
+  listening (B2), the sensor goes to `unknown` at once, so a request can never carry the previous
+  speaker's name: HGA takes whatever the state is as the current speaker (§9). This matters more
+  than how soon the name goes back to `unknown` afterwards.
 - **The name comes early.** B1: target under 0.5 s after the wake word. B2: target under 0.3 s
   after the end of speech; speech-to-text needs that long or longer (a local Whisper about 0.5–2 s,
   *to measure* on the P4 and the WROOM-32), so HGA should see the name when it reads the sensor.
@@ -116,7 +127,9 @@ The maintainer's choice (2026-12-05): **WeSpeaker ResNet34-LM**.
 
 What follows for the code:
 - **The features are ours.** WeSpeaker's ONNX takes 80-dimension log-mel filterbank features
-  (Kaldi style, 25 ms frames every 10 ms, with mean normalisation), not the waveform as CED does
+  (as WeSpeaker's recipe makes them, Kaldi style, 25 ms frames every 10 ms, with mean
+  normalisation; the model card does not say, so phase 0 reads them from the repository's
+  `config.yaml` and the reference code), not the waveform as CED does
   (SOUND_PLAN §5). The app computes them in NumPy; a test compares them with the reference
   implementation's features on a real recording, and the embedding of a known speaker with the one
   WeSpeaker's own code gives (the registry rule: tested on real inputs). A small mismatch here
@@ -165,10 +178,10 @@ Design rules (the maintainer's, 2026-12-05, and FACE_RECOGNITION_PLAN §5 applie
   of usable speech.
 - **On a satellite (B1):** teaching from the wake word: *Say the wake word five times* — the pause
   marks each one, so the right second is embedded.
-- **Linking to a Home Assistant person (proposed):** a person may be linked to a `person.*` entity;
-  the sensor then also gives it as an attribute, so an integration matches exactly instead of by
-  name. HGA "names a voice that matches a Home Assistant person with that person entity" — how it
-  matches is to check in its code (§9).
+- **Linking to a Home Assistant person (proposed):** a person may be linked to a `person.*` entity.
+  HGA reads only the sensor's state and matches it to a person's name (case ignored), id or entity
+  id (§9), so a linked person's state is that Home Assistant person's name, exact by construction;
+  the entity is also an attribute for other integrations.
 - **Review:** there is no clip to play (rule 2), so "Was this Kari?" has nothing to show. Proposed:
   no review questions for voices in the first release; the Quality tab (§8) shows look-alikes.
   (§11, 3.)
@@ -182,20 +195,21 @@ Following the existing structure (names are proposals):
 - `speakers.json` next to `faces.json` and `sounds.json` (the model, its features, thresholds,
   licence and training data), never bundled; loaded in `engine/models.py` on first use, released
   when no sensor uses it.
-- `speakers.py` next to `faces.py`: filterbank features, embedding, comparison (pure logic in
+- a new speakers.py next to `faces.py`: filterbank features, embedding, comparison (pure logic in
   `logic.py` where it can be).
 - The utterance collector (§4 A) and the pause signal (§4 B1) in the sound sensor's listening loop,
   which must survive anything as it does now.
 - Data: a voice is a row of embeddings per person and source sensor (no file); a new database
-  version with its kept backup in `tests/assets/backups/`; the `samples` part of
-  `settings.BACKUP_PARTS`.
-- API: `api/faces.py` (people) gains voices, or a `api/voices.py` beside it.
+  version with its kept backup in `tests/assets/backups/`; the `faces` part of
+  `settings.BACKUP_PARTS`, beside the people and their faces (a voice belongs to a person, and
+  a restore that leaves faces out leaves voices out too).
+- API: `api/faces.py` (people) gains voices, or a new api/voices.py beside it.
 - Settings: a `SPEAKER` block in `settings.py`, `recognise_voices` in the sound defaults, exposed
   through `GET /api/v1/config`.
 - Entities (MQTT discovery, new unique IDs that never change):
-  - `sensor.<sensor>_speaker`: state the person's name or `unknown`; attributes `person`
-    (`person.*`, when linked), `heard_at`, `utterance`, and `confidence` rounded to a step (SCOPE §8:
-    publish only changes, no score at every window).
+  - `sensor.<sensor>_speaker`: state the person's name (a linked person's Home Assistant name,
+    §7) or `unknown`; attributes `person` (`person.*`, when linked), `heard_at`, `utterance`, and
+    `confidence` rounded to a step (SCOPE §8: publish only changes, no score at every window).
   - Later, as faces: *<name> heard by* and *<name> last heard*.
 - **On a satellite** (the maintainer, 2026-12-05): the speaker sensor's discovery `device` is
   `{"connections": [["mac", "<mac>"]]}` with the MAC the firmware reports, so Home Assistant
@@ -219,11 +233,16 @@ from, picked under *Speaker recognition sensors*. When the voice matches a Home 
 that person's memories are used, and each voice has its own conversation history; a voice never
 authorises (a Critical Action PIN belongs to the voice that asked).
 
-So VisionState needs: the device attachment (§8), the name or `unknown` (any other state, such as
-`unavailable`, must also read as "not recognised" — to check in HGA), and a name early enough (§4).
-Proposed for HGA, separately: ignore a name whose `heard_at` is older than the request's start, and
-match a person by the `person` attribute when present. hruba202 contributes to HGA and can propose
-both there.
+Its configuration docs (*Speaker Recognition on Voice Satellites*, v3.46.0) add: only the sensor
+on the device the request came from counts; the **state** is matched to a person's name (case
+ignored), id or entity id (`person.alex`), and a name two people share matches neither; `unknown`,
+an empty state and `unavailable` all read as "not recognised"; and there is **no freshness check**:
+"a value left over from an earlier utterance is taken as the current speaker".
+
+So VisionState needs: the device attachment (§8), the name or `unknown`, and, above all, the reset
+at the start of a new command (§4), since HGA cannot tell an old name from a new one. Proposed for
+HGA, separately: ignore a name whose `heard_at` is older than the request's start. hruba202
+contributes to HGA and can propose it there.
 
 ## 10. Plan
 

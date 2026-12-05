@@ -65,6 +65,7 @@ PLANS = {
     REPO / "docs" / "WHEEL_READER_PLAN.md",
     REPO / "docs" / "POINTER_DIAL_PLAN.md",
     REPO / "docs" / "SOUND_PLAN.md",
+    REPO / "docs" / "SPEAKER_PLAN.md",
 }
 
 

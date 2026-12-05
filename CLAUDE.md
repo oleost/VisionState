@@ -33,6 +33,7 @@ Every fact has **one** home; other files link to it instead of repeating it.
 | Face recognition: models, licences, privacy, the plan and the decisions made building it | [`docs/FACE_RECOGNITION_PLAN.md`](docs/FACE_RECOGNITION_PLAN.md) |
 | Licence plates: models, licences, privacy, the plan and its status | [`docs/PLATE_RECOGNITION_PLAN.md`](docs/PLATE_RECOGNITION_PLAN.md) |
 | Sound sensors: models, licences, privacy, measurements, the decisions, status and what is left | [`docs/SOUND_PLAN.md`](docs/SOUND_PLAN.md) |
+| Speaker identification (who is speaking, on a sound sensor): the proposal, model, privacy, open questions | [`docs/SPEAKER_PLAN.md`](docs/SPEAKER_PLAN.md) |
 | ESP32 microphones and cameras of our own: the plan, the decisions, what is checked | [`docs/ESP32_PLAN.md`](docs/ESP32_PLAN.md) |
 | The ESPHome firmware: boards, wiring, how to install it | [`esphome/README.md`](esphome/README.md) |
 | The sound model: how it is made and published | [`tools/soundmodel/README.md`](tools/soundmodel/README.md) |
