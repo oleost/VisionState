@@ -642,7 +642,7 @@ own (`RUNTIME["rtsp_workers"]`): cameras that do not answer never hold up the da
 models, which share the default thread pool. Connecting for one frame took 1–2.8 s with a real camera (an iPhone
 camera app, 2026-10-26: connecting, waiting for a key frame), so a stream grabbed again within
 `RUNTIME["rtsp_keep_open_s"]` (a burst of checks, the live view) is kept open
-(`sources.RtspStream`: a thread decodes it and keeps the newest frame; a grab takes a frame decoded
+(`sources.RtspStream`: threads of its own read and decode it and keep the newest frame; a grab takes a frame decoded
 after it asked) — about 30 ms a frame, for 4–6 % of one core while it is open. It closes once
 nobody asked for that long, so a check at the regular interval still connects for one frame and
 nothing decodes in between.
