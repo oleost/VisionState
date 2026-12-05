@@ -261,6 +261,37 @@ def test_a_dim_red_needle_is_found_whole(name, seen):
     assert needle.certainty > 0.5
 
 
+@pytest.mark.parametrize(("name", "seen"), [("0001", 7.6), ("0013", 4.7), ("0016", 2.6), ("0018", 1.5), ("0020", 4.6)])
+def test_a_pale_pointer_under_infrared_is_found(name, seen):
+    # Real infrared pictures (discussion #92): a wide grey drop only a little darker than the face,
+    # the light falling off to one side, and the print far darker — found by neither colour nor
+    # darkness. Only in a picture without colour: in one with colour there is no pale pointer.
+    picture = Image.open(ASSETS / "meter_readings" / f"grandalos-{name}-dial1.jpg").convert("RGB")
+    needle = dials.read_needle(picture, night=True)
+    assert needle.position is not None and abs((needle.position - seen + 5) % 10 - 5) < 0.3, needle.position
+    assert needle.ends == 1 and needle.certainty > 0.5
+    assert dials.read_needle(picture).position is None
+
+
+def test_a_pale_pointer_turning_anticlockwise():
+    picture = Image.open(ASSETS / "meter_readings" / "grandalos-0013-dial1.jpg").convert("RGB")
+    needle = dials.read_needle(picture.transpose(Image.Transpose.FLIP_LEFT_RIGHT), ccw=True, night=True)
+    assert needle.position is not None and abs(needle.position - 4.7) < 0.3, needle.position
+
+
+def test_a_grey_face_without_a_pointer_has_none():
+    # Print and a glare are no pale pointer: nothing at night is no needle, never a guess.
+    face = Image.new("RGB", (96, 96), (180, 180, 180))
+    draw = ImageDraw.Draw(face)
+    draw.ellipse((6, 6, 90, 90), outline=(60, 60, 60), width=2)
+    for k in range(10):
+        angle = k / 10 * 2 * np.pi
+        x, y = 48 + 28 * np.sin(angle), 48 - 28 * np.cos(angle)
+        draw.text((x - 3, y - 5), str(k), fill=(70, 70, 70))
+    draw.ellipse((52, 60, 70, 74), fill=(235, 235, 235))
+    assert dials.read_needle(face, night=True).position is None
+
+
 def test_a_needle_seen_whole_is_not_grown():
     # A clear needle reaches out by itself: what is only a little redder round it is never added.
     face = Image.new("RGB", (96, 96), (200, 200, 200))
@@ -371,16 +402,18 @@ def test_a_real_meter_with_pale_needles(settings, off):
 
 @requires_reader
 def test_real_meters_read_as_by_eye():
-    """Frames of three real meters (tests/assets/meter_readings, values read by eye): wheels that lag
-    the one needle, four dials of which one has a wide pointer, and a last wheel that stands on its
-    digit until the ×0.1 dial is nearly round, with dark needles full of holes."""
+    """Frames of four real meters (tests/assets/meter_readings, values read by eye): wheels that lag
+    the one needle, four dials of which one has a wide pointer, a last wheel that stands on its
+    digit until the ×0.1 dial is nearly round, with dark needles full of holes, and a pale pointer
+    under infrared ("night", with a crop of its own for each decimal wheel)."""
     folder = ASSETS / "meter_readings"
     spec = readers.WHEEL_READERS["wheels-v2"]
     reader = readers.WheelReader(spec, MODEL_DIR / "wheels-v2.onnx")
     for frame in json.loads((folder / "readings.json").read_text(encoding="utf-8")):
-        needles = [dials.read_needle(Image.open(folder / name).convert("RGB")) for name in frame["dials"]]
+        night = frame.get("night", False)
+        needles = [dials.read_needle(Image.open(folder / name).convert("RGB"), night=night) for name in frame["dials"]]
         image = Image.open(folder / frame["image"]).convert("RGB")
-        text, _ = reader.read_counter(image, frame["digits"], tuple(frame["box"]), needles)
+        text, _ = reader.read_counter(image, frame["digits"], tuple(frame["box"]), needles, frame.get("wheel_boxes"))
         places = frame["decimals"] + len(needles)
         assert f"{int(text.text) / 10**places:.{places}f}" == frame["value"], frame["image"]
 

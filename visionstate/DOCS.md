@@ -555,7 +555,9 @@ coming is read right. A wide pointer across a whole dial is read too: the dial b
 which of its ends counts. The needle is found by being redder than the dial's face — pale needles and
 pictures with a colour cast too — or, without colour (a black needle, or a red one seen by an
 infrared camera at night), as the dark part of the dial joined to its middle, so print inside the
-dial and a long needle's counterweight are not taken for its tip. Its direction is taken from its own hub, so a circle placed
+dial and a long needle's counterweight are not taken for its tip. In an infrared picture a pale
+pointer only a little darker than the face is found too, by its shape; such a reading is less sure
+when the pointer hardly stands out, and the wheels then count for more. Its direction is taken from its own hub, so a circle placed
 a little beside the dial still reads right. *What the reader sees* shows
 each dial after the wheels with the needle it found drawn on it; the list of dials says where
 each needle was found, or *No needle found*. The review queue and the Quality tab show the same
@@ -708,7 +710,7 @@ objects the region stays a border.
 - Works best on LCD and LED displays, printed signs and mechanical counters. The wheel reader
   has been tried on three kinds of real water meter and a public set of 2,400 meter photos;
   other meters may need a tighter region. Pointer dials are read without a model (by the needle's
-  colour or darkness): drawn dials and the first real meters are read to about a tenth of a
+  colour, darkness or, at night, shape): drawn dials and the first real meters are read to about a tenth of a
   number; glare, dirt on the glass or a needle as dark as the numbers can still fool it — an
   export of such readings helps.
 - Feedback on reading helps a lot, above all from meters and displays it has not seen yet: what

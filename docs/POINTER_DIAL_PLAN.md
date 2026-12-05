@@ -282,45 +282,43 @@ Left (for whoever takes it on):
   found, but more of them sure and wrong) — and the reach alone as a safety net (it turned 10
   needles read right into none). Neither the pink pictures' needles (the same mechanism) nor the
   reason for the dim pictures (asked in #86) are settled by it.
-- **A pale pointer under infrared is never found** (discussion #92, an export of 2026-12-03:
-  IR all the time, a wide grey drop-shaped ×0.1 pointer on a white face). The pointer is only about
-  30 grey levels darker than the face (about 150 against 185), the numerals about 90, so
-  `_dark_needle`'s line half way between the darkest pixels and the face (about 133) finds only
-  print: no needle in any of its 16 dial pictures, and every reading is held as *unsure*, though by
-  eye the pointer agrees with the last wheel. Of the 2,328 exported dial pictures we have (this
-  export, pedromfa's of 2026-11-18, tolbag's), only these and one of tolbag's find no needle, so a
-  fallback that acts only there changes nothing else. Tried on single pictures, none of them good
-  enough:
-  - *A lower line when the middle is not dark* (as dark as the hub): the hub has glare and is as
-    light as the face.
-  - *The picture divided by the face's own brightness round it* (to take away the light falling
-    off to one side), then what is joined to the middle: the shadowed side of the hub's glass and the
-    ring round the glare become needle too.
-  - *The darkest direction* in a ring between hub and numerals, also with thin print closed away
-    and in polar coordinates with each radius's own level and the light's fall-off taken away: the
-    numerals stand at about 0.67 of the radius (the dial is a little off-centre and oval in the
-    cut), inside the ring the pointer must be looked for in; the 9 won again and again.
+- **A pale pointer under infrared** (discussion #92, issue #96, an export of 2026-12-03: IR all the
+  time, a wide grey drop-shaped ×0.1 pointer on a white face). The pointer is only about 30 grey
+  levels darker than the face (about 150 against 185), the numerals about 90, and the light falls off
+  to one side, so no grey level parts pointer and face: `_dark_needle` found only print, no needle in
+  any of its 17 dial pictures, and every reading was held as *unsure*. Tried on single pictures first
+  and not good enough: a lower line when the middle is not dark (the hub has glare and is as light as
+  the face); the picture divided by the face's brightness round it, or with a fitted plane of light
+  taken away, then what is joined to the middle (the shadowed side of the hub's glass and the ring
+  round the glare become needle, the pointer's outer half fades into the face); the darkest
+  direction in one ring between hub and numerals (the numerals win).
 
-  What worked: print, glare and shading stand still while the needle moves, so the median of many
-  pictures of the same dial is the dial without its needle, and a picture minus it leaves only the
-  needle's outer half. On the 13 pictures taken with the same region, the direction from there
-  agreed with the pointer by eye; the four from an older region do not fit the median.
-  **Proposal (not decided):** keep such an empty dial per dial, from the sensor's own history frames
-  (one is kept whenever the value changes or a frame goes to review, so the needle stands in many
-  places), cut with the current region; in memory only, rebuilt after a restart and when the region
-  or the dials change (no new backup part). Used only when the reader finds no needle; a needle that
-  stood still in all of them leaves the difference empty: no needle, as now, never a guess. First a
-  dial benchmark in `tools/wheelreader` (read every exported dial picture, compare with the run
-  before) to show nothing else moves.
+  Built (`dials._pale_pointer`, the `dial_pale_*` settings): the darkest drop-shaped wedge, each
+  band of distances from the centre compared with the face beside it at the same distance, so the
+  light's fall-off cancels; thin print is closed away first, and the median of the bands counts, so
+  print or glare at one distance does not make a pointer. Only where the picture has no colour
+  (`imaging.is_night` of the camera picture, passed as `read_needle(night=...)`) and no needle was
+  found otherwise: in a picture with colour a glare or a camera turned away passes for one (tolbag's
+  only dial without a needle, a glare, did), and a pointer there is red. How sure: how much the wedge
+  stands out over the darkest direction away from it. Measured with the dial benchmark (every
+  exported dial picture of grandalos, pedromfa 2026-11-18 and tolbag, 2,328): only grandalos's 17
+  change, all read as by eye within about 0.2; on the 1,892 needles the reader finds by colour the
+  wedge alone is within half a digit for 91-96 % of those that stand out by half and more than a
+  digit off for 0.6 % at any certainty, which set `dial_pale_sure`. Read with the wheels, his 17
+  readings give a value that only goes up (1288.257 to .275, the last wheel agreeing), 9 of them
+  over the default threshold; the 8 others stand out less and stay *unsure*.
+
+  Not built, an alternative if single pictures are not enough on another meter: an *empty dial*,
+  the median of the sensor's history frames of a dial (print, glare and shading stand still, the
+  needle moves), a picture minus it leaving the needle's outer half (on the 13 pictures with the
+  same region it agreed with the pointer by eye).
 
   Not proposed: the last wheel's fraction (§4) in place of a dial without a needle. Measured against
   needles read with certainty 0.8 or more, the wheel lags the needle by its own amount on each meter
   — pedromfa's by a median 1.8 tenths (p10–p90 −2.4 to −0.6, 827 pictures), tolbag's by 0.5 (−1.0 to
   +0.1, 363) — and zapadee's stands on its digit until about 9.8, so the tenth would be wrong in a way
   each meter has its own, and on a meter where the needle is only sometimes missing the value would
-  move between the two. The reporter's two decimal wheels also sit in a window of their own, so
-  equal fields do not fit them; a pull request for wheel areas was announced (the wheels, not the
-  dials).
+  move between the two.
 - **By hand on a phone** (the UI routine in CLAUDE.md): placing four dials on a real meter face at
   390 px, and how small the face gets when the region is small in the picture.
 - **A meter whose last wheel snaps** instead of turning with the ×0.1 dial (§7): the *smooth* link

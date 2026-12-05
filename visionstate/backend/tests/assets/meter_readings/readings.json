@@ -259,5 +259,125 @@
    "zapadee-0086-dial4.jpg"
   ],
   "value": "979.9810"
+ },
+ {
+  "image": "grandalos-0001.jpg",
+  "box": [
+   63,
+   15,
+   482,
+   112
+  ],
+  "digits": 6,
+  "decimals": 2,
+  "wheel_boxes": {
+   "4": [
+    0.72,
+    0.02,
+    0.8,
+    0.98
+   ],
+   "5": [
+    0.85,
+    0.02,
+    0.93,
+    0.98
+   ]
+  },
+  "night": true,
+  "dials": [
+   "grandalos-0001-dial1.jpg"
+  ],
+  "value": "1288.257"
+ },
+ {
+  "image": "grandalos-0013.jpg",
+  "box": [
+   63,
+   15,
+   482,
+   112
+  ],
+  "digits": 6,
+  "decimals": 2,
+  "wheel_boxes": {
+   "4": [
+    0.72,
+    0.02,
+    0.8,
+    0.98
+   ],
+   "5": [
+    0.85,
+    0.02,
+    0.93,
+    0.98
+   ]
+  },
+  "night": true,
+  "dials": [
+   "grandalos-0013-dial1.jpg"
+  ],
+  "value": "1288.274"
+ },
+ {
+  "image": "grandalos-0019.jpg",
+  "box": [
+   63,
+   15,
+   482,
+   112
+  ],
+  "digits": 6,
+  "decimals": 2,
+  "wheel_boxes": {
+   "4": [
+    0.72,
+    0.02,
+    0.8,
+    0.98
+   ],
+   "5": [
+    0.85,
+    0.02,
+    0.93,
+    0.98
+   ]
+  },
+  "night": true,
+  "dials": [
+   "grandalos-0019-dial1.jpg"
+  ],
+  "value": "1288.271"
+ },
+ {
+  "image": "grandalos-0021.jpg",
+  "box": [
+   63,
+   15,
+   482,
+   112
+  ],
+  "digits": 6,
+  "decimals": 2,
+  "wheel_boxes": {
+   "4": [
+    0.72,
+    0.02,
+    0.8,
+    0.98
+   ],
+   "5": [
+    0.85,
+    0.02,
+    0.93,
+    0.98
+   ]
+  },
+  "night": true,
+  "dials": [
+   "grandalos-0021-dial1.jpg"
+  ],
+  "value": "1288.263"
  }
 ]

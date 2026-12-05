@@ -40,7 +40,10 @@ users exported from VisionState and shared in
 [issue #59](https://github.com/oleost/VisionState/issues/59) under CC0 (the exports' LICENSE.txt),
 as exported. `pedro-0442-dial1.jpg` and `pedro-1005-dial1.jpg` (dim pictures, needles by eye at
 1.75 and 2.4) come from the same user's export in
-[issue #86](https://github.com/oleost/VisionState/issues/86), also under CC0. `readings.json` lists each frame's region and its value as read by eye, not the
+[issue #86](https://github.com/oleost/VisionState/issues/86), also under CC0. The `grandalos-*` frames and
+dials (a pale grey pointer under infrared, by eye at 7.6, 4.7, 2.6, 1.5 and 4.6 for 0001, 0013, 0016,
+0018 and 0020) come from the readings exported in
+[discussion #92](https://github.com/oleost/VisionState/discussions/92), also under CC0. `readings.json` lists each frame's region and its value as read by eye, not the
 reader's or the user's answer (two answers in the export contradict the needles).
 
 `gas_test_dials.jpg` is the index of a US gas meter: four wheels with "00" painted after them and
