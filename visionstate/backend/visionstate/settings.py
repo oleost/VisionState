@@ -155,14 +155,18 @@ READING_LIMITS = {
 }
 # Counting a turning dial's turns (turns.py). Between two readings it may turn at most max_turn of a
 # turn: as a new position counts only once the next reading agrees with it, two moves in a row must
-# stay under one turn. A move smaller than deadband is none, a move back that small is jitter. After
+# stay under one turn. A move smaller than deadband is none; a reading up to jitter behind the
+# counted position (or short of a waiting one) is the same position read a little off. Both stand
+# above how much a still needle's reading varies on a blurred camera picture (a real ½ ft³ dial,
+# issue #88: ±0.03 of a turn, now and then 0.07 back), so a still dial never runs. After
 # max_gap_s without a reading, or longer than the last speed allows, the count starts again. No flow
 # until its readings span min_span_s. Any move (one too far to count too) and the first reading start
 # a burst of checks (the sensor's trigger settings: burst_interval_s for burst_duration_s), so the
 # dial is read often while it turns.
 TURNING = {
     "max_turn": 0.45,
-    "deadband": 0.02,
+    "deadband": 0.05,
+    "jitter": 0.1,
     "max_gap_s": 300.0,
     "min_span_s": 10.0,
 }

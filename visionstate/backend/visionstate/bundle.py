@@ -129,14 +129,14 @@ def export_sensor(db: Database, storage: Storage, sensor_id: int, target: Path, 
         return f"visionstate-{sensor.slug}.zip"
 
 
-READINGS_FORMAT = 8  # readings.json; 2 added per-reading reader details, "meter", unchecked readings;
+READINGS_FORMAT = 9  # readings.json; 2 added per-reading reader details, "meter", unchecked readings;
 # 3: unchecked rejected readings too, the camera picture's size; 4: where the region is in the image;
 # 5: the wheels' "confidence_rule" ("p" as the confidence counts it; readings without it: the decoder's);
 # 6: "straightened" (the region read upright, its perspective undone, and so is the image);
 # 7: pointer dials (each dial's picture, its needle in "wheels"), "dials" in "settings" ("fraction" in
 # 0.12.0b1 only: the last wheel's tenth as one more digit); 8: "seconds" since the sensor was made (was:
 # since the export's oldest reading), "only_new", the rejected ones before the accepted ones, these spread
-# over their time when not all fit)
+# over their time when not all fit); 9: a turning dial's "per_turn", "ccw" and "flow_window_s" in "settings"
 
 READINGS_README = """Readings from a VisionState reading sensor
 ==========================================
@@ -172,6 +172,11 @@ by it, the readings are in the order they were made, also across several exports
 (a reading in two exports has the same "seconds" in both). VisionState
 keeps only the readings that changed the value, the rejected ones and spot checks, so a reading
 that only repeated the last value is not in it.
+
+A turning dial ("mode": "flow") is read as its needle's position: "read" is 0.0-9.9 in the way
+it turns ("ccw" in "settings": anticlockwise), "value" the flow then, over about
+"flow_window_s", in the flow unit VisionState gives "unit" (ft³ → ft³/min, m³ → m³/h, kWh → kW);
+one turn is "per_turn" of "unit". A reading is kept when the dial starts or stops running ("0").
 
 The file stays under 24 MB (GitHub takes files up to 25 MB): the readings that did not fit
 are counted in "left_out" — an export of the new readings later holds them.
@@ -401,6 +406,7 @@ def export_readings(
                     "max_step",
                     "change_limit",
                     "max_rate",
+                    *(("per_turn", "ccw", "flow_window_s") if settings["mode"] == "flow" else ()),
                 )
             },
             "only_new": only_new,

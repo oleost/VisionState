@@ -1,6 +1,8 @@
 """Turning dials: counting turns between checks and the sensor that gives a flow (docs/TURNING_DIAL_PLAN.md)."""
 
 import io
+import json
+import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -35,6 +37,29 @@ def test_a_dial_that_turns_is_counted_a_reading_late():
 def test_a_dial_that_stands_still_or_jitters_adds_nothing():
     tracker, seen = counted([5.0, 5.1, 4.9, 5.05, 4.95, 5.0])
     assert tracker.total == 0.0 and set(seen[1:]) == {turns.STILL}
+
+
+@pytest.mark.parametrize(
+    "positions",
+    [
+        # A real ½ ft³ dial standing still on a blurred camera picture (issue #88, anticlockwise):
+        # the needle read 9.3-9.6 and 2.8-3.4. Counted, that ran the dial on and off for an hour.
+        [9.5, 9.5, 9.5, 9.4, 9.5, 9.3, 9.6, 9.3, 9.6, 9.6, 9.5, 9.5],
+        [3.0, 2.8, 3.0, 3.3, 3.4, 3.3, 3.3, 3.2, 3.2, 3.0, 3.1, 3.1, 3.0, 2.9, 3.1, 3.1],
+        # Now and then read further off, either way.
+        [5.0, 5.4, 5.0, 4.3, 5.0, 5.3, 4.6, 5.0],
+    ],
+)
+def test_a_still_needle_read_a_little_differently_adds_nothing(positions):
+    tracker, seen = counted(positions, every=5.0)
+    assert tracker.total == 0.0
+    assert turns.MOVED not in seen and turns.TOO_FAST not in seen and turns.JUMPED not in seen
+
+
+def test_a_move_counts_as_far_as_both_readings_agree():
+    # Read 0.2 of a turn on, then a little short of it: the shorter counts, the rest is not guessed.
+    tracker, seen = counted([1.0, 3.0, 2.6, 2.6])
+    assert seen[1:3] == [turns.WAITING, turns.MOVED] and tracker.total == pytest.approx(0.16)
 
 
 def test_a_slow_leak_still_adds_up():
@@ -166,3 +191,10 @@ def test_a_turning_dial_sensor(tmp_path, monkeypatch):
         assert wait_for(lambda: view()["reading"]["value"] == "0", timeout=30), view()["reading"]
         assert wait_for(lambda: sent.get(f"{base}/running") == "OFF", timeout=10)
         assert sent[f"{base}/state"] == "0"
+        # An export says what a turn is, so the flows in it can be checked against the needle.
+        export = client.get(f"/api/v1/sensors/{sid}/reading-export")
+        assert export.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(export.content)) as archive:
+            manifest = json.loads(archive.read("readings.json"))
+        kept = manifest["settings"]
+        assert (kept["mode"], kept["per_turn"], kept["ccw"], kept["flow_window_s"]) == ("flow", 2, False, 10)

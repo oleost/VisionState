@@ -580,7 +580,10 @@ example to warn of water running for hours. While the dial turns it is read ever
 turns half a round between two checks unseen; standing still it is read at the sensor's interval,
 and the first turn after a long stillness may be counted short. A move it cannot count for sure — more than about half a turn between two checks, a needle
 that jumps and is not where the next reading puts it, a gap in the checks — is left out (*problem*
-`too_fast` or `jumped`): the flow may be too low for a moment, but never more than flowed. The flow
+`too_fast` or `jumped`): the flow may be too low for a moment, but never more than flowed. A move
+counts once the needle has gone about a twentieth of a turn: a needle that stands still is read a
+little differently in every picture, more so in a blurred one, and that is no flow. A very slow
+flow therefore shows in steps. The flow
 is not a meter reading: for the meter's total, read its wheels with a mechanical counter (a second
 sensor on the same camera). Without a light at night no needle is found, and the flow stays as it
 was until the dial is seen again; *problem* says why. A dial needs a few dozen pixels across in the

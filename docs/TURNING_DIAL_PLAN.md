@@ -73,10 +73,16 @@ part joined to the middle kept (the needle with its hub; print is not joined to 
 - **Turns are counted between checks** (`turns.py`, pure logic): the direction is known, so a move of
   up to `TURNING["max_turn"]` of a turn between two checks is counted; more, or a gap in the checks,
   starts the count again and nothing is guessed. A move smaller than `TURNING["deadband"]` is no move
-  (the last position stays, so a slow leak still adds up), a move back within it is jitter. A new
-  position counts once the next reading agrees with it (it lies between the last counted one and the
-  next): one misread needle never adds a turn. As two moves in a row are then judged together,
+  (the last position stays, so a slow leak still adds up); a reading up to `TURNING["jitter"]` behind
+  is the same position read a little off. A new position counts once the next reading agrees with it
+  (it is ahead of the last counted one too, at most `jitter` short of the new one; the shorter move
+  counts): one misread needle never adds a turn. As two moves in a row are then judged together,
   `max_turn` is under half a turn.
+- **A still needle never runs** (2026-12-06, from the first export of a real meter, issue #88: a ½ ft³
+  dial under a dome, a blurred 1600×1200 picture). Its needle was read right in its direction, but a
+  still needle varied about ±0.03 of a turn from picture to picture and now and then 0.07 back. With
+  a deadband of 0.02 that was counted: *running* went on and off every minute or two at a still dial,
+  and each time added a little. `deadband` and `jitter` now stand above that.
 - **Outputs:** the state is the flow now, over `flow_window_s`, in the flow unit of the dial's unit
   (`settings.READING_RATE_UNITS`, the table the counter's rate uses, which gains ft³, gal, CCF and
   MCF); `0` when it stands still. *Running* is a binary sensor (`running` device class). The needle's
@@ -102,7 +108,7 @@ In the reading settings (`settings.READING_DEFAULTS`, export, import and backup 
 - `unit` and `device_class` as for every reading: the flow's unit and class come from the unit
   (`mqtt.rate_unit`).
 
-Tunables in `settings.TURNING`: `max_turn`, `deadband`, `max_gap_s`, `min_span_s`. The needle
+Tunables in `settings.TURNING`: `max_turn`, `deadband`, `jitter`, `max_gap_s`, `min_span_s`. The needle
 reader's own (`settings.READING["dial_dark_face"]` and the others beside it) are shared with a
 counter's pointer dials.
 
@@ -124,7 +130,7 @@ counter's pointer dials.
 | 1 | The dark path of the needle reader (§2), the public-domain gas meter in the tests | built |
 | 2 | Counting turns (`turns.py`), the flow, *running*, the engine, MQTT, Review | built |
 | 3 | The UI: the type, its settings, the wizard; the fake camera's turning dial; e2e | built |
-| 4 | Tried on real meters (the forum's, an export by day) | not started |
+| 4 | Tried on real meters (the forum's, an export by day) | first export (issue #88): needle read right, a still needle no longer runs; the flow not yet compared with the meter's counter |
 
 ## 7. Risks and open questions
 

@@ -4,9 +4,11 @@ A turning dial is read as a position (0.0-9.9, the needle's direction; ``dials.r
 its direction is known, so where it is now against where it was says how far it turned — as long as
 it turned less than ``TURNING["max_turn"]`` of a turn between two checks. More, or too long without
 a reading, and the count starts again: nothing is guessed. A move smaller than ``deadband`` is no
-move (the counted position stays, so a slow leak still adds up), and a move back is jitter. A new
-position counts once the next reading agrees with it — it lies between the counted one and the next —
-so one misread needle never adds a turn.
+move (the counted position stays, so a slow leak still adds up), and a reading up to ``jitter``
+behind is the same position read a little off. A new position counts once the next reading agrees
+with it — it is ahead of the counted one too, and at most ``jitter`` short of it; the shorter of the
+two counts — so one misread needle never adds a turn, and a needle read a little differently from
+picture to picture while it stands still adds nothing.
 """
 
 from __future__ import annotations
@@ -60,7 +62,7 @@ def observe(turns: Turns, position: float, now: float, window_s: float) -> str:
     (``MOVED``, ``STILL``, ``WAITING``, ``JUMPED``, ``TOO_FAST``, ``STARTED``); ``turns.total`` holds the
     turns counted and ``turns.samples`` the times they were counted at."""
     pos = (position / 10) % 1.0
-    max_turn, deadband = TURNING["max_turn"], TURNING["deadband"]
+    max_turn, deadband, jitter = TURNING["max_turn"], TURNING["deadband"], TURNING["jitter"]
     if turns.counted is None or turns.seen_at is None:
         _restart(turns, pos, now)
         return STARTED
@@ -71,27 +73,27 @@ def observe(turns: Turns, position: float, now: float, window_s: float) -> str:
         return STARTED
     turns.seen_at = now
     counted = turns.counted
+    step = _ahead(counted, pos)
+    still = step < deadband or step > 1 - jitter
     if turns.pending is not None:
-        before, after = _ahead(counted, turns.pending), _ahead(counted, pos)
-        if after + deadband >= before and after <= 2 * max_turn:
-            # It went on from the waiting position (or stays there): that move counts.
-            turns.total += before
-            turns.counted, turns.pending = turns.pending, None
+        before = _ahead(counted, turns.pending)
+        if not still and step + jitter >= before and step <= 2 * max_turn:
+            # It went on from the waiting position, or stays about there: the shorter move counts.
+            moved = min(before, step)
+            turns.total += moved
+            turns.counted, turns.pending = (counted + moved) % 1.0, None
             turns.samples.append((now, turns.total))
-            rest = _ahead(turns.counted, pos)
-            if deadband <= rest <= 1 - deadband:
+            if step - moved >= deadband:
                 turns.pending = pos
             return MOVED
-        # Back to where it was, or somewhere else: the waiting position was a misread.
-        turns.pending = None
-        step = _ahead(counted, pos)
-        if deadband <= step <= max_turn:
-            turns.pending = pos
+        # Back to where it was, or somewhere else: the waiting position was a misread — or, when it
+        # was only a little ahead and this one is back, the same position read a little off.
+        noise = still and before <= jitter
+        turns.pending = pos if deadband <= step <= max_turn else None
         turns.samples.append((now, turns.total))
-        return JUMPED
-    step = _ahead(counted, pos)
+        return STILL if noise else JUMPED
     turns.samples.append((now, turns.total))
-    if step < deadband or step > 1 - deadband:
+    if still:
         return STILL
     if step > max_turn:
         _restart(turns, pos, now)
