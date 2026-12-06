@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.16.0b25
+
+**US units for counters: gal, ft³, CCF and MCF.**
+
+### Changed
+
+- **The unit field of a counter suggests gal, ft³, CCF and MCF** (#97, thanks to @fileman44), and
+  for gal and MCF the Home Assistant type (water, gas). ft³ and CCF are used for water and gas
+  alike, so their type is yours to choose.
+- **The rate of a counter in these units goes to the Energy dashboard as a flow** (device class
+  *volume_flow_rate*): gal gives gal/min, ft³, CCF and MCF give ft³/min (Home Assistant takes no
+  ft³/h). This came with the turning dials in 0.16.0b1; before, such a rate was sent as *unit*/h
+  without a device class. For the rate's history in the old unit, Home Assistant may then offer a
+  fix under Developer tools → Statistics.
+
 ## 0.16.0b24
 
 **A water meter whose last wheel runs a little ahead of its dial is read right near the end of a digit.**
