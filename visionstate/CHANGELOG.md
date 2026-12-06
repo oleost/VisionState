@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.16.0b24
+
+**A water meter whose last wheel runs a little ahead of its dial is read right near the end of a digit.**
+
+### Fixed
+
+- **Readings a digit too high near the end of a digit, on some meters with pointer dials** (#96,
+  thanks to @grandalos for the readings shared). Meters differ in where the last wheel stands
+  against the ×0.1 dial: on some it gets to the next digit early. Those readings were taken for a
+  wheel standing on the next digit, read a digit too high and held as unsure. Each sensor
+  now learns from the values it accepts how far its own wheel runs ahead, and after a few dozen it
+  reads them right; after a restart it picks that up again from History.
+- **With pointer dials, one unclear wheel could hide among the clear ones** with the v1 wheel
+  reader: a last wheel the reader took for 6 rather than 0 could be accepted as sure, too high, and the
+  right readings after it were held as lower. With dials, a reading is now unsure when any one wheel
+  is unclear, whichever reader the sensor uses.
+- **A meter's last wheel seen at 1.9, 2.9 or 3.9** was not always settled by the last value.
+- **A dark dial with only thin lines on it** (a pale needle in an infrared picture) could lose the check
+  or read the lines as a needle pointing the other way.
+
+### Changed
+
+- **The readings export says how far the sensor takes its last wheel to run ahead** of its dial
+  (`"ahead"`).
+
 ## 0.16.0b23
 
 **A turning dial that stands still no longer shows as running.**
