@@ -282,7 +282,7 @@ export const READING_MODE_INFO: Record<ReadingMode, { title: string; text: strin
   counter: {
     title: 'Counter',
     text: 'Only goes up — power, water or gas meters. Works in the Energy dashboard.',
-    units: ['kWh', 'm³', 'L', 'Wh'],
+    units: ['kWh', 'm³', 'L', 'Wh', 'gal', 'ft³', 'CCF', 'MCF'],
   },
   value: { title: 'Value', text: 'Any number that can go up and down — prices, readouts.', units: ['kr', 'NOK', 'kr/L', '€', '°C'] },
   time_left: { title: 'Time left', text: 'A countdown like 1:25 on an appliance. Reported in minutes.', units: [] },
@@ -332,12 +332,15 @@ export const READING_TYPE_MODES: Record<ReadingType, ReadingMode[]> = {
  * beside the last dial it is put (in its radii). */
 export const DIAL_NEW = { radius: 0.6, gap: 2.4 };
 
-/** Default Home Assistant device class for a unit (the user can change it). */
+/** Default Home Assistant device class for a unit (the user can change it). ft³ and CCF have none: in the US they are
+ * used for water and gas alike. */
 export const UNIT_DEVICE_CLASS: Record<string, string> = {
   kWh: 'energy',
   Wh: 'energy',
   'm³': 'water',
   L: 'water',
+  gal: 'water',
+  MCF: 'gas',
   kr: 'monetary',
   NOK: 'monetary',
   '€': 'monetary',

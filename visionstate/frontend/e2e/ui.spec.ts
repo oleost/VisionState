@@ -592,6 +592,12 @@ test('new mechanical counter sensor through the wizard', async ({ page, request 
   const cells = (await preview.getByTestId('digit-cells').boundingBox())!;
   expect(Math.abs(cells.width - box.width * COUNTER_BOX.w)).toBeLessThan(box.width * 0.03);
   await page.getByLabel('Digits after the decimal point').fill('3');
+  // A unit suggests its Home Assistant type, unless it is used for water and gas alike (US units, #97).
+  const haType = page.getByLabel('Home Assistant type');
+  await page.getByLabel('Unit').fill('ft³');
+  await expect(haType).toHaveValue('');
+  await page.getByLabel('Unit').fill('gal');
+  await expect(haType).toHaveValue('water');
   await page.getByLabel('Unit').fill('m³');
   await expect(page.getByText('45.730 m³')).toBeVisible({ timeout: 30_000 });
   // Read by the wheel reader (the default), which reads every field; the text reader instead

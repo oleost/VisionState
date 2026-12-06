@@ -617,7 +617,9 @@ objects the region stays a border.
 - **Unit** and **Home Assistant type**: Home Assistant only takes certain units for a type
   (water: m³, L, gal, ft³, CCF, MCF). VisionState sends `m3` as `m³` and `kwh` as `kWh`; a unit
   the type does not take at all is sent without the type, so the entity still appears, only not
-  in the Energy dashboard (the app's log says so).
+  in the Energy dashboard (the app's log says so). The unit field suggests the usual ones and, for
+  most, the type: `gal` water, `MCF` gas. `ft³` and `CCF` are used for water and gas alike, so
+  choose the type yourself.
 
 - **Digits after the decimal point** decide where the decimal point is. Dots and commas on the
   display are ignored, because a stray dot is the most common misread. When the test read shows
