@@ -656,7 +656,9 @@ a faster machine (0.4 s a check) read the same RTSP stream for six hours into th
 break. Made as slow (D-FINE L and two busy cores: 1.2–4 s a check), that machine read the stream up
 to 7.6 s behind the camera in bursts, the camera stopped sending, and the stream broke off as on
 the slow host; with reading apart from decoding, the same 42 minutes of the evening had no break
-and were at most 1.5 s behind. Now reading never waits, and when more than
+and were at most 1.5 s behind. Back on the slow host over RTSP, a whole night in night mode
+(2026-12-05/06, 10 hours) had no break of ours, at most 0.9 s behind: the camera ended the stream
+itself once, at 02:00, and it was opened again within a minute. Now reading never waits, and when more than
 `RUNTIME["rtsp_queue_packets"]` packets wait to be decoded, they are dropped at the next key frame
 (decoding needs one to go on from), as frames that old are of a moment already gone. The debug log says every `RUNTIME["rtsp_lag_log_s"]` how far
 behind the camera a stream is read, how many packets waited and how many were dropped.
