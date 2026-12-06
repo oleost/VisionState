@@ -554,7 +554,9 @@ dial after it — the way a person reads a meter — so a last wheel that alread
 coming is read right. Meters differ in how far their last wheel runs ahead of or behind the ×0.1
 dial: each sensor learns how far its own runs ahead from the values it accepts, so on a meter whose
 wheel gets to the next digit early, readings near the end of a digit become surer after a few dozen
-new values (it starts again after a restart from what History kept). A wide pointer across a whole dial is read too: the dial before it settles
+new values (it starts again after a restart from what History kept). With dials a reading is unsure
+when any one wheel is unclear, whichever wheel reader the sensor uses (the needle shows the last
+wheel's tenth, not which digit it is on). A wide pointer across a whole dial is read too: the dial before it settles
 which of its ends counts. The needle is found by being redder than the dial's face — pale needles and
 pictures with a colour cast too — or, without colour (a black needle, or a red one seen by an
 infrared camera at night), as the dark part of the dial joined to its middle, so print inside the

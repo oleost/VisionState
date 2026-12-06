@@ -185,6 +185,31 @@ def test_a_last_wheel_that_runs_ahead_of_its_needle():
     assert text.details["wheels"]["ahead"] == [2, 1]
 
 
+class TornWheels(StubWheels):
+    """Wheels the model sees clearly, the last one torn between two digits (6 of 10 on the first)."""
+
+    def __init__(self, spec: str, positions: list[float], other: float):
+        super().__init__(positions)
+        self.spec = readers.WHEEL_READERS[spec]
+        self.other = other
+
+    def probabilities(self, image, digits, box=None, wheel_boxes=None):
+        probs = super().probabilities(image, digits, box, wheel_boxes)
+        probs[-1] = 0.6 * probs[-1] + 0.4 * np.exp(peak(self.other, 0.8))
+        return probs
+
+
+def test_a_last_wheel_torn_between_two_digits_is_unsure_with_any_reader():
+    # Issue #96 on the dev test: a 0 the model read 6 of 10 as a 6 (the needle on 1 fits either).
+    # wheels-v1's confidence is the mean over the wheels, where the clear ones hid it (0.84).
+    picture = Image.new("RGB", (64, 32))
+    for spec in readers.WHEEL_READERS:
+        text, _ = TornWheels(spec, [8, 9, 4, 6.1], 0.1).read_counter(picture, 4, None, [needle_at(1.0)])
+        assert text.text == "89461" and text.score < 0.7, spec
+        text, _ = TornWheels(spec, [8, 9, 4, 6.1], 6.2).read_counter(picture, 4, None, [needle_at(1.0)])
+        assert text.text == "89461" and text.score >= 0.7, spec  # torn within its digit: sure
+
+
 def test_how_far_a_wheel_runs_ahead_is_learned_from_its_readings():
     def sample(seen: float, text: str = "0018", certainty: float = 1.0):
         rows = [{"top": [[0.0, 1.0]]}, {"top": [[0.0, 1.0]]}, {"top": [[seen, 0.8]]}]

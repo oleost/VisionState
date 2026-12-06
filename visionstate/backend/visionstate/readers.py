@@ -718,6 +718,10 @@ class WheelReader:
         wheel_score = sum(float(logp[k, (b + shift) % bins]) for k, b in enumerate(at[:digits]))
         wheel_score -= READING["wheel_shift_penalty"] * abs(shift)
         confidence = self.confidence(wheel_score, p) * min(dial_p, default=1.0)
+        if extra:
+            # A needle says the last wheel's tenth, not its digit: one wheel torn between two digits
+            # (a 0 that looks like a 6) is never hidden by the clear ones, whatever the reader's rule.
+            confidence = min(confidence, *p)
         p += dial_p
         all_probs = np.concatenate([probs, dial_probs])
         details = wheel_details(all_probs, p, self.spec.confidence, value, score, at, shift, digits)

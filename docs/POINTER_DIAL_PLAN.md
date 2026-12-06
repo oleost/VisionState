@@ -167,7 +167,9 @@ the guard is only lifted where the meter's own readings show it. The engine keep
 `dial_wheel_lead_samples` (`LiveState.wheel_leads`) and takes them from the history after a restart
 (`engine/reading.py`); nothing new is stored. How far the region is off
 is found from the wheels before the last, not by fitting the last one to the needle. The confidence
-counts the share of each wheel that fits.
+counts the share of each wheel that fits, and is never more than the least clear wheel's share,
+whatever the reader's rule: a needle says the last wheel's tenth, not its digit, and wheels-v1's
+"mean" let five clear wheels hide a last one torn between 0 and 6 (issue #96, below).
 
 One picture can still not tell two of these meters apart: a last wheel on a clean 8 with the ×0.1 dial
 at 9.9 is 7.99 where the wheel gets there early and 8.99 where it stands on its digit (issue #59: 188.99
@@ -344,15 +346,23 @@ Left (for whoever takes it on):
   (§5). Replayed in time order on every reading with dials of the three meters, each learning from
   its own accepted values: grandalos's learns (2, 1) after a few dozen and its wrong readings go from
   11 to 1 (one answer in the export is a slip: 1289.368 where the readings before and after say
-  .357–.360), 131 to 139 accepted, none of them wrong; pedromfa's and tolbag's keep the default and read
+  .357–.360), 131 to 141 accepted, none of them wrong; pedromfa's and tolbag's keep the default and read
   as before. Tried and not built: `dial_wheel_exact_from` 9 for every meter (as good for grandalos,
   but 2 of pedromfa's 865 then read a digit low and accepted); the last wheel's confidence from all of
   it that fits instead of its probability where the value puts it (with wheels-v1's "mean" rule 4
   wrong readings became sure). Fixed with it: `settle_turning_wheel` missed a wheel seen at 1.9, 2.9
   or 3.9 (in floats 3 − 2.9 is more than 0.1), and a dark dial whose only dark parts were thin lines
   crashed the search for a wide pointer (6 of his dial pictures) — the lines alone now are no
-  needle, and the pale pointer is looked for. Still left on that meter: about 35 readings held because
-  the pale pointer stands out too little.
+  needle, and the pale pointer is looked for. Then on a running app (the dev app on a test Home
+  Assistant): his 203 pictures put back at their place in a camera picture and shown one after
+  another as a snapshot camera. The sensor learned (2, 1) after about 40, kept it over a restart, and
+  its value only went up. One picture there (his 0163, re-encoded) read its last wheel's 0 as a 6 with
+  wheels-v1 (6 of 10 against 0's 3 — the needle on 1 fits either) and was accepted as sure (0.84,
+  the "mean" over the wheels), 0.06 m³ too high, so the next 30 right readings were held as lower.
+  Since then the least clear wheel caps the confidence of a counter with dials (§5); none of the
+  1,400 exported readings of the three meters changes, and those pictures in a row give 144 accepted,
+  none wrong, where they gave 119 and one wrong. Still left on that meter: about 35 readings held
+  because the pale pointer stands out too little.
 - **By hand on a phone** (the UI routine in CLAUDE.md): placing four dials on a real meter face at
   390 px, and how small the face gets when the region is small in the picture.
 - **A meter whose last wheel snaps** instead of turning with the ×0.1 dial (§7): the *smooth* link
