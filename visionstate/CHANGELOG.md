@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.16.0b26
+
+**Fixes found by going through the camera streams and the sensors' loops.**
+
+### Fixed
+
+- **A sensor with faces or plates on a stream missed them when another sensor used the same
+  camera.** Sharing the camera's picture, it no longer looked between its checks: a passing car's
+  plate could be missed. Such a sensor now takes its pictures by itself.
+- **An RTSP stream could hand a check a frame a second or more old** on a slow host, where decoding
+  runs behind reading: a burst could see the porch before the person arrived. A check now always
+  gets a frame read from the camera after it asked.
+- **An RTSP stream could take more and more memory** with a camera that sends no key frames (or one a
+  minute) on a host too slow to decode every frame: the packets waiting to be decoded now have a limit.
+- **A working RTSP stream could be closed and opened again** while a slow look for faces or plates
+  (a model loaded the first time, a host short of memory) held up decoding for over 30 s; the log
+  then blamed the camera. A decoder that never comes back no longer keeps a stream open for good.
+- **Two checks of one RTSP camera at the same moment could open two streams**, one of them never
+  closed for minutes.
+- **A counter with pointer dials kept what it had learned about its last wheel** after its digits or
+  dials were changed, until the next restart.
+- **"Camera unavailable" could stay on a sensor's page** after one failed look for changes in the
+  picture, while the camera answered again.
+- **An entity chosen on a sensor's Home Assistant tab could take minutes to be switched on** when it
+  was chosen while VisionState was reading Home Assistant's entity list.
+- **Deleting a sensor during a check** could leave a history frame of it behind.
+- **The lights of closed views could stay on** after one failed attempt to let go of them.
+
+### Changed
+
+- **The `last_trigger` attribute no longer holds the time of the trigger, nor how much of the region
+  changed**, so a trigger alone no longer makes Home Assistant store the entity again. The sensor's
+  page still shows both.
+- Object checks no longer read the database when the image model could not be loaded, and the
+  other sensors no longer look up the people and cars at every check.
+- The debug log of an RTSP stream counts the frames decoded, not only read, and says when decoding
+  ended a stream.
+
 ## 0.16.0b25
 
 **US units for counters: gal, ft³, CCF and MCF.**
