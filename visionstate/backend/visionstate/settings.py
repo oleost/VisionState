@@ -300,6 +300,16 @@ READING = {
     "dial_wheel_ahead_bins": 1,
     "dial_wheel_exact_from": 8,
     "dial_wheel_stand_weight": 0.3,
+    # A meter's last wheel may be further ahead of its ×0.1 dial than dial_wheel_ahead_bins (and from
+    # dial_wheel_exact_from on, than none): each counter learns how far from its last
+    # dial_wheel_lead_samples accepted readings whose dial's needle was found with at least
+    # dial_wheel_lead_certainty, once there are dial_wheel_lead_min: the fewest bins that leave at
+    # most dial_wheel_lead_outside of them further ahead, at most dial_wheel_lead_max (readers.wheel_lead).
+    "dial_wheel_lead_samples": 300,
+    "dial_wheel_lead_certainty": 0.8,
+    "dial_wheel_lead_min": 20,
+    "dial_wheel_lead_outside": 0.03,
+    "dial_wheel_lead_max": 3,
     "max_dials": 6,
     "dial_radius": (0.1, 4.0),
     "dial_reach": 6.0,

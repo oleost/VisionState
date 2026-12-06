@@ -153,7 +153,19 @@ the last wheel stands on its digit until the ×0.1 dial is at about 9.8. A place
 therefore accepts a wheel within `dial_wheel_slack_bins` behind it and `dial_wheel_ahead_bins` ahead,
 or standing on its digit at `dial_wheel_stand_weight` (`readers.dial_wheel_weights`), so that a
 wheel that could be either follows. From `dial_wheel_exact_from` of a digit on it may not be ahead:
-there a wheel standing on the next digit would pass for one nearly there. How far the region is off
+there a wheel standing on the next digit would pass for one nearly there. On some meters the last
+wheel runs ahead of the needle instead (issue #96: by up to 0.17 of a digit before 8, and at x.9
+with the needle at 7.7–8.5), and those limits read it a digit too high. So each counter learns how
+far its own runs ahead (`readers.wheel_lead`, `dial_wheel_lead_*`): every accepted new value says
+how many bins further ahead than the default allows there the wheel was seen (`readers.lead_sample`,
+when the ×0.1 needle was clear; before and from `dial_wheel_exact_from` alike, so they add up), and
+from `dial_wheel_lead_min` of them on, the default grows by the fewest bins that leave at most
+`dial_wheel_lead_outside` of them further ahead, never less than the default. (A first try counted
+the bins ahead without the default: a wheel one bin ahead from 0.8 on — his main case — then counted
+as much as one in the middle of the digit, and on the dev test's frames it never learned.) A wheel that is seen ahead is no wheel that stands on its digit, so
+the guard is only lifted where the meter's own readings show it. The engine keeps the last
+`dial_wheel_lead_samples` (`LiveState.wheel_leads`) and takes them from the history after a restart
+(`engine/reading.py`); nothing new is stored. How far the region is off
 is found from the wheels before the last, not by fitting the last one to the needle. The confidence
 counts the share of each wheel that fits.
 
@@ -322,6 +334,25 @@ Left (for whoever takes it on):
   +0.1, 363) — and zapadee's stands on its digit until about 9.8, so the tenth would be wrong in a way
   each meter has its own, and on a meter where the needle is only sometimes missing the value would
   move between the two.
+- **A last wheel that runs ahead of its needle** (issue #96, grandalos's second export of
+  2026-12-06: 204 readings under infrared, 126 accepted and none of them wrong, 77 held, about 12 of
+  those wrong). The wrong ones were a digit too high: his wheel shows x.9 with the needle at 7.7–8.5,
+  which the default limits take for a wheel standing on the next digit (in many the wheel model had
+  read the wheel right). Measured against needles read with certainty 0.8 or more, his wheel is
+  ahead of the needle by up to 0.17 of a digit, pedromfa's lags (median −0.18, standing as far as −0.9
+  at needle 6–9) and tolbag's lags a little. Built: each counter learns how far its wheel runs ahead
+  (§5). Replayed in time order on every reading with dials of the three meters, each learning from
+  its own accepted values: grandalos's learns (2, 1) after a few dozen and its wrong readings go from
+  11 to 1 (one answer in the export is a slip: 1289.368 where the readings before and after say
+  .357–.360), 131 to 139 accepted, none of them wrong; pedromfa's and tolbag's keep the default and read
+  as before. Tried and not built: `dial_wheel_exact_from` 9 for every meter (as good for grandalos,
+  but 2 of pedromfa's 865 then read a digit low and accepted); the last wheel's confidence from all of
+  it that fits instead of its probability where the value puts it (with wheels-v1's "mean" rule 4
+  wrong readings became sure). Fixed with it: `settle_turning_wheel` missed a wheel seen at 1.9, 2.9
+  or 3.9 (in floats 3 − 2.9 is more than 0.1), and a dark dial whose only dark parts were thin lines
+  crashed the search for a wide pointer (6 of his dial pictures) — the lines alone now are no
+  needle, and the pale pointer is looked for. Still left on that meter: about 35 readings held because
+  the pale pointer stands out too little.
 - **By hand on a phone** (the UI routine in CLAUDE.md): placing four dials on a real meter face at
   390 px, and how small the face gets when the region is small in the picture.
 - **A meter whose last wheel snaps** instead of turning with the ×0.1 dial (§7): the *smooth* link

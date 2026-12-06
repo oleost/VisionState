@@ -8,8 +8,10 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
+from sqlalchemy import select
 
 from visionstate import bundle, dials, imaging, readers
+from visionstate.db import Prediction
 from visionstate.main import create_app
 from visionstate.settings import READING, extra_digits, merge_reading, value_decimals
 
@@ -171,6 +173,38 @@ def test_a_wheel_that_lags_does_not_pull_a_needle_off_its_number():
     assert text.text == "06470400"
 
 
+def test_a_last_wheel_that_runs_ahead_of_its_needle():
+    # Issue #96: a meter whose last wheel is a little ahead of the ×0.1 needle: at 1.85 the wheel is
+    # seen nearly on 2. By default that is a wheel standing on 2 (2.85); a meter that learned how
+    # far its wheel runs ahead (readers.wheel_lead) reads 1.85.
+    picture = Image.new("RGB", (64, 32))
+    wheels = StubWheels([0, 0, 1.95])
+    assert wheels.read_counter(picture, 3, None, [needle_at(8.5)])[0].text == "0028"
+    text, _ = wheels.read_counter(picture, 3, None, [needle_at(8.5)], ahead=(2, 1))
+    assert text.text == "0018" and text.score >= 0.7
+    assert text.details["wheels"]["ahead"] == [2, 1]
+
+
+def test_how_far_a_wheel_runs_ahead_is_learned_from_its_readings():
+    def sample(seen: float, text: str = "0018", certainty: float = 1.0):
+        rows = [{"top": [[0.0, 1.0]]}, {"top": [[0.0, 1.0]]}, {"top": [[seen, 0.8]]}]
+        rows.append({"needle": 8.5, "certainty": certainty, "top": [[8.5, 0.2]]})
+        return readers.lead_sample(text, {"shift": 0.0, "per_wheel": rows}, 3)
+
+    # How much further ahead than the default allows: none from 0.8 of a digit on, one bin before it.
+    assert sample(1.9) == 1 and sample(1.6) == -2 and sample(2.0) == 2
+    assert sample(1.6, text="0015") == 0 and sample(1.7, text="0015") == 1
+    assert sample(1.9, certainty=0.3) is None  # an unclear needle says nothing
+    assert sample(1.9, text="001") is None  # read without the dial
+    default = readers.default_lead()
+    lead = readers.wheel_lead
+    assert lead([2] * (READING["dial_wheel_lead_min"] - 1)) == default  # too few yet
+    assert lead([-2] * 50) == default  # a wheel that lags: never less than the default
+    assert lead([-1] * 60 + [0] * 30 + [1] * 10) == (2, 1)  # a few further ahead than the default count
+    assert lead([0] * 98 + [2] * 2) == default  # a misread or two do not
+    assert lead([9] * 50) == (READING["dial_wheel_lead_max"], READING["dial_wheel_lead_max"] - 1)
+
+
 def _turning(number: str, wheel: float, shift: float = 0.0) -> readers.Text:
     """A reading of five wheels and two dials, with the last wheel seen at ``wheel``."""
     rows = [{"at": 0.0, "p": 1.0, "top": [[0.0, 1.0]]} for _ in range(4)]
@@ -207,6 +241,8 @@ def test_the_last_value_decides_a_wheel_on_its_digit_with_the_dial_nearly_round(
     assert settle(_turning("0018899", 8.1, shift=0.1), 187.98, TWO_DIALS).text == "0018799"
     # Never down to below the last value, even when that is closer (a last value held back by its limit).
     assert settle(_turning("0018899", 8.0), 188.2, TWO_DIALS).text == "0018899"
+    # A wheel seen at 2.9 (3 - 2.9 is a little more than 0.1 in floats: it was missed).
+    assert settle(_turning("0000399", 2.9), 2.98, TWO_DIALS).text == "0000299"
     # No last value: the reading stays, unsure.
     undecided = settle(_turning("0018899", 8.0), None, TWO_DIALS)
     assert (undecided.text, undecided.score) == ("0018899", READING["dial_wheel_undecided_score"])
@@ -270,6 +306,16 @@ def test_a_pale_pointer_under_infrared_is_found(name, seen):
     needle = dials.read_needle(picture, night=True)
     assert needle.position is not None and abs((needle.position - seen + 5) % 10 - 5) < 0.3, needle.position
     assert needle.ends == 1 and needle.certainty > 0.5
+    assert dials.read_needle(picture).position is None
+
+
+def test_print_alone_is_no_dark_needle():
+    # Issue #96: in this infrared picture only thin lines (print, the circle) were dark. Taken away,
+    # nothing was left: that crashed the search for a wide pointer, and the lines alone passed for a
+    # needle pointing the other way. It is the pale pointer, by eye at 0.95.
+    picture = Image.open(ASSETS / "meter_readings" / "grandalos-b-0140-dial1.jpg").convert("RGB")
+    needle = dials.read_needle(picture, night=True)
+    assert needle.position is not None and abs((needle.position - 0.95 + 5) % 10 - 5) < 0.4, needle.position
     assert dials.read_needle(picture).position is None
 
 
@@ -405,15 +451,23 @@ def test_real_meters_read_as_by_eye():
     """Frames of four real meters (tests/assets/meter_readings, values read by eye): wheels that lag
     the one needle, four dials of which one has a wide pointer, a last wheel that stands on its
     digit until the ×0.1 dial is nearly round, with dark needles full of holes, and a pale pointer
-    under infrared ("night", with a crop of its own for each decimal wheel)."""
+    under infrared ("night", with a crop of its own for each decimal wheel) whose last wheel runs ahead
+    of the needle (issue #96: read with the lead its readings teach, "ahead"; some with the reader
+    that meter's sensor used, "reader")."""
     folder = ASSETS / "meter_readings"
-    spec = readers.WHEEL_READERS["wheels-v2"]
-    reader = readers.WheelReader(spec, MODEL_DIR / "wheels-v2.onnx")
+    wheel_readers = {}
     for frame in json.loads((folder / "readings.json").read_text(encoding="utf-8")):
+        spec = readers.WHEEL_READERS[frame.get("reader", "wheels-v2")]
+        if spec.id not in wheel_readers:
+            wheel_readers[spec.id] = readers.WheelReader(spec, MODEL_DIR / spec.filename)
+        reader = wheel_readers[spec.id]
         night = frame.get("night", False)
         needles = [dials.read_needle(Image.open(folder / name).convert("RGB"), night=night) for name in frame["dials"]]
         image = Image.open(folder / frame["image"]).convert("RGB")
-        text, _ = reader.read_counter(image, frame["digits"], tuple(frame["box"]), needles, frame.get("wheel_boxes"))
+        ahead = tuple(frame["ahead"]) if "ahead" in frame else None
+        text, _ = reader.read_counter(
+            image, frame["digits"], tuple(frame["box"]), needles, frame.get("wheel_boxes"), ahead
+        )
         places = frame["decimals"] + len(needles)
         assert f"{int(text.text) / 10**places:.{places}f}" == frame["value"], frame["image"]
 
@@ -511,6 +565,66 @@ def test_a_wheel_on_its_digit_does_not_make_a_meter_jump(settings):
             reading()["limit"],
         )
         assert reading()["value"] == "187.9921"
+
+
+@requires_reader
+def test_a_counter_learns_how_far_its_wheel_runs_ahead_and_keeps_it(settings):
+    """Issue #96: every accepted new value says how far the last wheel was from where the ×0.1 dial
+    puts it; the sensor reads with what they say (readers.wheel_lead), also after a restart."""
+
+    class Camera:
+        jpeg = b""
+
+        def show(self, value: float) -> None:
+            buf = io.BytesIO()
+            render_meter(value)[0].save(buf, format="JPEG", quality=92)
+            self.jpeg = buf.getvalue()
+
+        async def grab(self, source_type, source, camera=None):
+            return self.jpeg
+
+        async def close(self):
+            pass
+
+    _, roi, placed = render_meter(187.79)
+    camera = Camera()
+    camera.show(187.79)
+    reading = {"mode": "counter", "display": "counter", "digits": 5, "decimals": 0, "dials": placed}
+    reading |= {"change_limit": "fixed", "max_rate": 1000}
+    body = {"name": "Water", "kind": "reading", "source_type": "http", "source": "http://fake", "roi": roi}
+    with TestClient(create_app(settings)) as client:
+        runtime = client.app.state.runtime
+        runtime.grabber = camera
+        sid = client.post("/api/v1/sensors", json=body | {"interval_s": 1, "debounce": 1, "reading": reading}).json()[
+            "id"
+        ]
+        value = lambda: client.get(f"/api/v1/sensors/{sid}").json()["reading"]["value"]  # noqa: E731
+        live = runtime.live_state(sid)
+        for shown in (187.79, 187.81, 187.83):
+            camera.show(shown)
+            assert wait_for(lambda shown=shown: value() == f"{shown:.4f}", timeout=20), value()
+        assert wait_for(lambda: len(live.wheel_leads) == 3)
+        assert all(abs(lead) <= 1 for lead in live.wheel_leads)  # a drawn wheel follows its dial
+        learned = list(live.wheel_leads)
+        live.wheel_leads.extend([1] * READING["dial_wheel_lead_min"])  # as if it had seen a wheel ahead
+        camera.show(187.85)
+        assert wait_for(lambda: value() == "187.8500", timeout=20), value()
+
+        def newest() -> dict:
+            with runtime.db.session() as s:
+                return s.scalars(
+                    select(Prediction.probs)
+                    .where(Prediction.sensor_id == sid, Prediction.published_key.is_not(None))
+                    .order_by(Prediction.created_at.desc())
+                ).first()
+
+        assert wait_for(lambda: newest()["text"] == "001878500")
+        assert newest()["wheels"]["ahead"] == [2, 1]
+        learned.append(live.wheel_leads[-1])  # what the history keeps
+    with TestClient(create_app(settings)) as client:
+        client.app.state.runtime.grabber = camera
+        live = client.app.state.runtime.live_state(sid)
+        assert wait_for(lambda: list(live.wheel_leads) == learned, timeout=20), (list(live.wheel_leads), learned)
 
 
 def test_a_value_of_another_precision_is_no_measure_for_the_limit():

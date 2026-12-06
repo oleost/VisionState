@@ -52,6 +52,8 @@ def _wide_pointer(mask: np.ndarray, dx: np.ndarray, dy: np.ndarray, radius: floa
     pointer's end, but the needle reaches much farther. Its outline is what is red; its middle may
     be any colour. None for anything else."""
     reach, long, even = READING["dial_wide_pointer"]
+    if mask.sum() < 2:
+        return None
     points = np.stack([dx[mask], dy[mask]], axis=1)
     _, spread, axes = np.linalg.svd(points - points.mean(axis=0), full_matrices=False)
     along = points @ axes[0]
@@ -242,6 +244,8 @@ def read_needle(dial: Image.Image, ccw: bool = False, night: bool = False) -> Ne
     # A needle without colour may lie on print or touch the dial's circle: it is also read with thin
     # lines taken away (which loses a thin tip, though). A wide pointer is looked for in that one.
     thin = _needle_mask(rgb, dist, radius, thin=True)[0] if dark else mask
+    if not thin.any():  # only thin lines were dark (print, the dial's circle): no needle
+        return _pale(dial, ccw, picture) if night else nothing
     pointer = _wide_pointer(thin, dx, dy, radius)
     if pointer:
         vx, vy = pointer

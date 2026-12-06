@@ -16,7 +16,7 @@ from .. import change_limit, imaging, readers, timing, turns
 from ..db import Prediction, ReadingStat, ReadingWatch, Sensor
 from ..mqtt import rate_unit, topics
 from ..redact import redact
-from ..settings import COUNTER_LIMIT, READING, REMINDER, TURNING, VERSION
+from ..settings import COUNTER_LIMIT, READING, REMINDER, TURNING, VERSION, extra_digits
 from .base import RuntimeBase
 from .logic import percent, reading_verdict
 from .models import ModelsMixin
@@ -53,11 +53,15 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             restored = await asyncio.to_thread(self._restore_reading, cfg.id, live.watch)
             if live.debouncer.published is None:
                 live.debouncer.published = restored
+            if counter and settings.get("dials"):
+                leads = await asyncio.to_thread(self._restore_wheel_leads, cfg.id, settings)
+                live.wheel_leads.extend(leads)
         if await self._camera_changed(cfg, image, lit):
             return
         try:
             with timing.step("read"):
-                text, used = await self.read_number(image, cfg.roi, settings)
+                ahead = readers.wheel_lead(live.wheel_leads) if counter and settings.get("dials") else None
+                text, used = await self.read_number(image, cfg.roi, settings, ahead)
         except Exception as err:  # noqa: BLE001 - reader missing or failed to load
             live.error = f"Number reader unavailable: {redact(str(err))}"
             return
@@ -95,6 +99,10 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             changed = live.debouncer.update(shown, cfg.debounce)
         if changed:
             live.changes.append(now)
+            if counter and (wheels := (text.details or {}).get("wheels")):
+                lead = readers.lead_sample(text.text, wheels, int(settings["digits"]))
+                if lead is not None:
+                    live.wheel_leads.append(lead)
         # The limit starts again when a reading confirms the published value — not with one that
         # still waits for its debounce: until then the published value is the older one.
         learned = None
@@ -397,6 +405,26 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             days = [(row.peak or 0.0, row.total or 0.0) for row in rows]
         watch.learned, watch.days = change_limit.learn(days), len(days)
         watch.learned_at, watch.learned_day = now, today.isoformat()
+
+    def _restore_wheel_leads(self, sensor_id: int, settings: dict) -> list[int]:
+        """After a restart: what a counter's last accepted new values with pointer dials said about how
+        far its last wheel runs ahead of the ×0.1 dial (readers.lead_sample), oldest first — those read
+        with as many digits and dials as it has now."""
+        digits = int(settings["digits"])
+        length = digits + extra_digits(settings)
+        with self.db.session() as s:
+            rows = s.scalars(
+                select(Prediction.probs)
+                .where(Prediction.sensor_id == sensor_id, Prediction.published_key.is_not(None))
+                .order_by(Prediction.created_at.desc())
+                .limit(READING["dial_wheel_lead_samples"])
+            ).all()
+        leads = []
+        for probs in reversed(rows):
+            text, wheels = (probs or {}).get("text") or "", (probs or {}).get("wheels")
+            if len(text) == length and wheels and (lead := readers.lead_sample(text, wheels, digits)) is not None:
+                leads.append(lead)
+        return leads
 
     def _restore_reading(self, sensor_id: int, watch: change_limit.Watch) -> str | None:
         """After a restart: the last published value (so the checks go on from it) and a counter's

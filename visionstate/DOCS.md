@@ -551,7 +551,10 @@ dial whose numbers go the other way (on some gas and electricity meters every se
 Each dial is one more digit after the counter's own decimals, and the wheels and dials are read
 together: the last wheel's digit is settled by the ×0.1 dial, a needle standing on a number by the
 dial after it — the way a person reads a meter — so a last wheel that already shows the next digit
-coming is read right. A wide pointer across a whole dial is read too: the dial before it settles
+coming is read right. Meters differ in how far their last wheel runs ahead of or behind the ×0.1
+dial: each sensor learns how far its own runs ahead from the values it accepts, so on a meter whose
+wheel gets to the next digit early, readings near the end of a digit become surer after a few dozen
+new values (it starts again after a restart from what History kept). A wide pointer across a whole dial is read too: the dial before it settles
 which of its ends counts. The needle is found by being redder than the dial's face — pale needles and
 pictures with a colour cast too — or, without colour (a black needle, or a red one seen by an
 infrared camera at night), as the dark part of the dial joined to its middle, so print inside the

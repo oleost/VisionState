@@ -629,7 +629,7 @@ def test_preview_and_saved_sensor_keep_individual_wheel_crops(settings):
     wheel_boxes = {"4": [0.7, 0.02, 0.85, 0.98]}
     reader = SimpleNamespace(spec=readers.WHEEL_READERS["wheels-v2"])
 
-    def read_counter(image, digits, box, needles, crops):
+    def read_counter(image, digits, box, needles, crops, ahead=None):
         assert crops and list(crops["4"]) == wheel_boxes["4"]
         return readers.Text("128825", 0.9), image
 
@@ -1232,7 +1232,7 @@ def test_wheel_counter_sensor_flow(settings):
                 return manifest
 
         manifest = export()
-        assert manifest["format"] == 9 and manifest["meter"] is None and manifest["left_out"] == 0
+        assert manifest["format"] == 10 and manifest["meter"] is None and manifest["left_out"] == 0
         assert manifest["only_new"] is False
         assert manifest["reader"] == readers.DEFAULT_WHEEL_READER
         assert manifest["settings"]["counter_reader"] == "wheels"

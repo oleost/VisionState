@@ -1141,7 +1141,7 @@ as a busy database would otherwise stop every sensor, MQTT and the API with it.
   memory for 20,000 readings, too much beside Home Assistant on a Raspberry Pi
   (`tests/test_reading_export.py` checks it). The images are the time it takes (about 5 ms each on a
   PC, several times that on a Pi), so an export of the new ones is also the quick one.
-  `readings.json` (`"format": 8`; 7 had `"seconds"` from the export's oldest reading, so two exports could not be put together, and no `"only_new"`; 6 had no pointer dials, 5 no `"straightened"`, 4 no `"confidence_rule"`, 3 no `"box"`, 2 left out
+  `readings.json` (`"format": 10`; 9 had no `"ahead"` in a reading with pointer dials, 8 no turning dial's settings, 7 had `"seconds"` from the export's oldest reading, so two exports could not be put together, and no `"only_new"`; 6 had no pointer dials, 5 no `"straightened"`, 4 no `"confidence_rule"`, 3 no `"box"`, 2 left out
   the rejected readings nobody answered, so a sensor's checks could not be replayed: read text, value, rejection reason, confidence, answer, right value, day only and
   seconds since the sensor was made (the same in every export); per reading the reader id and app version (kept with every
   stored reading since 0.7.1b5, null before), whether the picture was greyscale (IR), whether

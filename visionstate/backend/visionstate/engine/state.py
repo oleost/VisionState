@@ -23,6 +23,7 @@ from ..settings import (
     KIND_READING,
     KIND_SOUND,
     KIND_STATES,
+    READING,
     RUNTIME,
     SOUND,
     TEACH,
@@ -422,6 +423,9 @@ class LiveState:
     reads: deque = field(default_factory=deque)
     rate_samples: deque = field(default_factory=deque)
     watch: Watch = field(default_factory=Watch)  # counters: how much the value may go up next
+    # Counters with pointer dials: how far the last wheel was seen ahead of the ×0.1 dial in the
+    # last accepted new values (readers.lead_sample), restored from the history after a restart.
+    wheel_leads: deque = field(default_factory=lambda: deque(maxlen=READING["dial_wheel_lead_samples"]))
     turns: Turns = field(default_factory=Turns)  # turning dials: the turns counted (turns.py)
     # Reading sensors: the camera's picture has another size than the region was drawn on
     # ({"from": [w, h], "to": [w, h], "since": epoch seconds}); readings are held until it is
