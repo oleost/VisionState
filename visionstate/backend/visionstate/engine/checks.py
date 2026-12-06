@@ -19,7 +19,7 @@ from ..settings import ESPHOME, PLATES, RUNTIME, UNKNOWN_STATE, VEHICLE_CLASSES,
 from ..shared_frames import SharedFrame
 from ..sources import Scan, SourceError
 from .base import RuntimeBase
-from .logic import in_burst, next_check_at, percent, review_reason
+from .logic import in_burst, next_check_at, percent, review_reason, trigger_for_ha
 from .objects import ObjectChecksMixin
 from .reading import ReadingChecksMixin
 from .sound import SoundMixin
@@ -96,10 +96,12 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
 
     def _note_camera(self, cfg: SensorConfig, live: LiveState) -> None:
         """Whether this sensor shares its camera with another, at every pass. A sensor with a light
-        does not: its frames are taken in the light, a frame without it would be no baseline. One
-        alone on its camera takes its frames and keeps its moments as if nothing was shared."""
+        does not: its frames are taken in the light, a frame without it would be no baseline. Nor
+        does one that keeps its stream open (keeps_stream: faces or plates): its own grabs look
+        between the checks, a shared frame would leave its looks out. One alone on its camera takes
+        its frames and keeps its moments as if nothing was shared."""
         key = (cfg.source_type, cfg.source)
-        if cfg.enabled and not cfg.triggers["light_entity"]:
+        if cfg.enabled and not cfg.triggers["light_entity"] and not self.keeps_stream(cfg):
             self._camera_of[cfg.id] = key
         else:
             self._camera_of.pop(cfg.id, None)
@@ -226,9 +228,19 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         live.light_off_task = self._spawn(off())
 
     async def _light_sweep_loop(self) -> None:
+        last_error = ""
         while True:
             await asyncio.sleep(RUNTIME["light_sweep_s"])
-            await self.lights.sweep()
+            try:
+                await self.lights.sweep()
+                last_error = ""
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001 - the leases of closed views must still end
+                error = redact(str(err)) or type(err).__name__
+                if error != last_error:
+                    log.exception("Letting go of the lights of closed views failed")
+                last_error = error
 
     def frame_for_view(self, sensor_id: int) -> tuple[str, bytes] | None:
         """For a sensor with a light: the frame of its last check, unless the light is on right now.
@@ -237,12 +249,12 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         get bright), it shows fresh frames like any other sensor.
         """
         cfg = self.load_sensor(sensor_id)
-        live = self.live_state(sensor_id)
         if cfg is None or not cfg.triggers["light_entity"]:
             return None
         if self.lights.wait_s(cfg.triggers["light_entity"], cfg.triggers["light_delay_s"]) == 0.0:
             return None
-        return live.frames[-1] if live.frames else None
+        live = self.live.get(sensor_id)
+        return live.frames[-1] if live is not None and live.frames else None
 
     async def probe(self, cfg: SensorConfig) -> None:
         """Cheap check: compare the region with the last classified frame; classify only if it changed."""
@@ -264,7 +276,11 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
                 small = await asyncio.to_thread(imaging.decode_for_signature, data, cfg.roi)
         except (SourceError, OSError) as err:
             live.available, live.error = False, redact(str(err))
+            live.probe_failed = True
             return
+        if live.probe_failed:  # the camera answers again: no check may follow to say so
+            live.probe_failed = False
+            live.available, live.error = True, ""
         # With a light, the probe frame (taken without it) is only for comparing: the check
         # itself takes a new frame in the light.
         lit = bool(cfg.triggers["light_entity"])
@@ -528,7 +544,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
                 "probabilities": {k: round(v, 2) for k, v in probs.items()},
                 "top_state": top,
                 "trained": bool(probs),
-                "last_trigger": live.last_trigger,
+                "last_trigger": trigger_for_ha(live.last_trigger),
             },
             retain=True,
         )

@@ -114,6 +114,9 @@ class RuntimeBase:
         self.sound_room: dict[int, np.ndarray] = {}
         self.sound_recordings: dict[int, SoundRecording] = {}  # an own sound being recorded, per sensor
         self.heads: dict[int, classifier.Head] = {}
+        # The backbone chosen (load_embedder), also while it could not be loaded: backbone_id is read
+        # in async code, so not from the database.
+        self.backbone_chosen = backbones.DEFAULT_BACKBONE
         self.taught: dict[int, teach.TaughtIndex] = {}  # object sensors; built on use, dropped on change
         self._taught_generation: dict[int, int] = {}  # counts changes to each sensor's taught boxes
         self.live: dict[int, LiveState] = {}
@@ -145,7 +148,10 @@ class RuntimeBase:
             return SensorConfig.from_row(row) if row else None
 
     def live_state(self, sensor_id: int) -> LiveState:
-        return self.live.setdefault(sensor_id, LiveState())
+        live = self.live.get(sensor_id)
+        if live is None:  # not setdefault: a LiveState is a lot to make on every call
+            live = self.live[sensor_id] = LiveState()
+        return live
 
     def _on_loop(self, func: Callable[..., object], *args: object) -> bool:
         """Run ``func`` on the event loop. Returns True when called from another thread (deferred).
@@ -180,7 +186,7 @@ class RuntimeBase:
     @property
     def backbone_id(self) -> str:
         """The backbone in use (or chosen, while it loads)."""
-        return self.embedder.spec.id if self.embedder else self.db.get_text("backbone", backbones.DEFAULT_BACKBONE)
+        return self.embedder.spec.id if self.embedder else self.backbone_chosen
 
     def teach_limits(self, cfg: SensorConfig) -> dict:
         """An object sensor's teaching limits: the backbone's defaults < global < the sensor's own."""

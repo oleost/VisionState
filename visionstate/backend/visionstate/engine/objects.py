@@ -17,7 +17,7 @@ from ..redact import redact
 from ..settings import DETECTION, FACE_UNKNOWN_KEY, FACES, KIND_OBJECTS, TEACH
 from .base import RuntimeBase
 from .faces import FacesMixin
-from .logic import follow_plate_burst, steer_face_burst, update_tracks
+from .logic import follow_plate_burst, steer_face_burst, trigger_for_ha, update_tracks
 from .plates import PlatesMixin, identified_by
 from .publishing import PublishingMixin
 from .state import FaceBurst, ObjectTrack, SensorConfig
@@ -99,7 +99,7 @@ class ObjectChecksMixin(FacesMixin, PlatesMixin, TeachingMixin, PublishingMixin,
                 "confidence": round(track.score, 2),
                 "boxes": [d["box"] for d in found if teach.counts_for(d, key)],
                 "last_seen": datetime.fromtimestamp(track.last_seen, UTC).isoformat() if track.last_seen else None,
-                "last_trigger": live.last_trigger,
+                "last_trigger": trigger_for_ha(live.last_trigger),
             }
             if index is not None:
                 attributes["filtered"] = sum(1 for d in found if d.get("filtered") and d["key"] == key)
@@ -119,7 +119,7 @@ class ObjectChecksMixin(FacesMixin, PlatesMixin, TeachingMixin, PublishingMixin,
             shows = (
                 track.on,
                 track.count,
-                live.last_trigger,
+                attributes["last_trigger"],
                 attributes.get("filtered"),
                 attributes.get("identified_by"),
             )

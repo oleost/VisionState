@@ -330,6 +330,16 @@ def reading_verdict(
     return reason, False
 
 
+def trigger_for_ha(trigger: dict | None) -> dict | None:
+    """What started the last check (LiveState.last_trigger) as Home Assistant gets it: without its
+    time, and a change without how much of the region changed. Home Assistant stores every change of
+    an entity's attributes as a new row; these would change at every trigger (docs/SCOPE.md §8)."""
+    if trigger is None:
+        return None
+    detail = "the region changed" if trigger["source"] == "change" else trigger["detail"]
+    return {"source": trigger["source"], "detail": detail}
+
+
 def percent(share: float) -> str:
     """A confidence for Home Assistant, in whole percent: a value that changes at every check
     makes Home Assistant store the entity's state again each time."""

@@ -1228,9 +1228,14 @@ RUNTIME = {
     "rtsp_stall_s": 30.0,
     # An RTSP stream is read in one thread and decoded in another (RtspStream._read_ahead): when
     # more than rtsp_queue_packets wait to be decoded (about two seconds of a 20 fps camera), they
-    # are dropped at the next key frame. At debug level how far behind the camera it is read, and
-    # what waited, is logged every rtsp_lag_log_s (sources._StreamLag) and when the stream ends.
+    # are dropped at the next key frame; beyond rtsp_queue_max_packets (no key frame comes, or the
+    # decoder hangs) at once. A decoder busy with one packet (a scan on a slow host) does not count as
+    # a stall (rtsp_stall_s) for up to rtsp_decode_hang_s. At debug level how far behind the camera it
+    # is read, and what waited, is logged every rtsp_lag_log_s (sources._StreamLag) and when the
+    # stream ends.
     "rtsp_queue_packets": 40,
+    "rtsp_queue_max_packets": 200,
+    "rtsp_decode_hang_s": 120.0,
     "rtsp_lag_log_s": 60.0,
     # A Home Assistant camera looked at for a face or a plate is read over WebRTC
     # (FrameGrabber._grab_ha_stream, webrtc.WebRtcFeed), with snapshots meanwhile when it cannot be:
@@ -1265,6 +1270,9 @@ RUNTIME = {
     "stream_standby_max_packets": 600,
     "max_image_megapixels": 60,
     "loop_retry_s": 30.0,  # a sensor's loop failed unexpectedly (database busy): try again after this
+    # A sensor deleted while a check of it runs: its loop is waited for this long at most
+    # (Runtime.sensor_deleted), so that the check does not write history after it is gone.
+    "delete_wait_s": 10.0,
     "night_colorfulness": 4.0,  # mean channel difference below this = greyscale/IR image
     "ha_reconnect_delay_s": 10.0,  # wait before reconnecting to the Home Assistant event stream
     # The entity IDs Home Assistant gave our entities (its entity registry): read again this often,

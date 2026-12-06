@@ -361,11 +361,16 @@ class FrameGrabber:
         self._rtsp = ThreadPoolExecutor(max_workers=RUNTIME["rtsp_workers"], thread_name_prefix="rtsp")
         self._streams: dict[str, RtspStream] = {}  # streams kept open while frames come often
         self._last_grab: dict[str, float] = {}  # when each stream address was last grabbed
+        # _streams and _last_grab are used by up to RUNTIME["rtsp_workers"] threads at once: two grabs
+        # of one address must not each open a stream (the first one would never be closed).
+        self._streams_lock = threading.Lock()
         self._no_stream: dict[str, float] = {}  # Home Assistant cameras that could not stream: until when not asked
 
     async def close(self) -> None:
         await self._http.aclose()
-        for stream in self._streams.values():
+        with self._streams_lock:
+            streams = list(self._streams.values())
+        for stream in streams:
             stream.close()
         self._rtsp.shutdown(wait=False, cancel_futures=True)
 
@@ -391,18 +396,23 @@ class FrameGrabber:
         (RtspStream), and every frame while ``burst`` (a burst of checks) or a focus asks for it.
         """
         keep_open = RUNTIME["rtsp_keep_open_s"]
-        now = time.monotonic()
-        last, self._last_grab[url] = self._last_grab.get(url), now
-        stream = self._streams.get(url)
-        if stream is not None and not stream.alive:
-            stream = self._streams.pop(url)
-            stream.close()
-            stream = None
-        if stream is None and not (focus or standby) and (keep_open <= 0 or last is None or now - last > keep_open):
-            return grab_rtsp(url)
+        with self._streams_lock:
+            now = time.monotonic()
+            last, self._last_grab[url] = self._last_grab.get(url), now
+            stream = self._streams.get(url)
+            if stream is not None and not stream.alive:
+                stream = self._streams.pop(url)
+                stream.close()
+                stream = None
+            once = stream is None and not (focus or standby)
+            if once and (keep_open <= 0 or last is None or now - last > keep_open):
+                stream = None
+            elif stream is None:
+                stream = self._streams[url] = RtspStream(url, self._keep(standby), standby=standby)
+            if stream is not None:
+                self._steer(stream, standby, burst or bool(focus))
         if stream is None:
-            stream = self._streams[url] = RtspStream(url, self._keep(standby), standby=standby)
-        self._steer(stream, standby, burst or bool(focus))
+            return grab_rtsp(url)
         return stream.grab(focus, scan)
 
     @staticmethod
@@ -734,11 +744,14 @@ class RtspStream:
         self.standby = standby
         self.standby_until = 0.0  # FrameGrabber._steer: on standby until then (time.monotonic())
         self._every_until = 0.0  # standby: every frame is decoded until then (time.monotonic())
-        self._given_at = 0.0  # when the frame the last grab gave was decoded
+        self._given_at = 0.0  # when the packet of the frame the last grab gave was read
         self._feed = feed
         self._changed = threading.Condition()
         self._frame = None
-        self._frame_at = 0.0
+        self._frame_at = 0.0  # when the newest frame was decoded
+        self._frame_read_at = 0.0  # when its packet was read from the camera (decoding may lag behind)
+        self._decoding_since: float | None = None  # _read_ahead: the decoder took a packet then (None: waiting)
+        self._end_reason = ""  # _read_ahead: why reading stopped, when not the stream's own end
         self._focus: list[list[float]] | None = None
         self._scan: Scan | None = None
         self._scanned_at = 0.0
@@ -786,7 +799,8 @@ class RtspStream:
             self._changed.notify_all()
 
     def grab(self, focus: Sequence[Sequence[float]] | None = None, scan: Scan | None = None) -> bytes:
-        """A frame decoded after this call (never an old one), or the stream's error. With ``focus``
+        """A frame read from the camera after this call (never an old one: decoding may run seconds
+        behind reading, RtspStream._read_ahead), or the stream's error. With ``focus``
         and a ``scan`` given at the last grab too: the frame of the best look there since that grab
         (up to FACES["scan_window_s"] old), and ``looks`` all of them. A standby
         stream decoding only its key frames gives the newest key frame not given before (waiting
@@ -796,11 +810,11 @@ class RtspStream:
             self._asked_at = asked
             since = asked if self._every() else self._given_at
             ready = self._changed.wait_for(
-                lambda: self._frame_at > since or self._error is not None or not self.alive,
+                lambda: self._frame_read_at > since or self._error is not None or not self.alive,
                 timeout=RUNTIME["http_timeout_s"],
             )
-            if self._frame_at > since:
-                self._given_at = self._frame_at
+            if self._frame_read_at > since:
+                self._given_at = self._frame_read_at
                 frame = self._frame
                 window = FACES["scan_window_s"]
                 looks = [look for look in self._slots.values() if asked - look.at <= window]
@@ -826,9 +840,11 @@ class RtspStream:
         if focus and scan is not None and time.monotonic() - self._scanned_at >= FACES["scan_interval_s"]:
             self._scanned_at = time.monotonic()
             looks = self._look(frame, focus, scan)
+        read_at = getattr(frame, "opaque", None)  # set on its packet by _video_packets
         with self._changed:
             now = time.monotonic()
             self._frame, self._frame_at = frame, now
+            self._frame_read_at = read_at if isinstance(read_at, float) else now
             if looks and self._focus is focus:
                 slot = int(now / FACES["scan_slot_s"])
                 for look in looks:
@@ -916,14 +932,33 @@ class RtspStream:
         of a doorbell in a burst read the stream behind the camera, and the stream broke off dozens
         of times an hour at night, where the same stream read over WebRTC (frames queued, the old
         ones dropped) broke off once a day. When more than RUNTIME["rtsp_queue_packets"] wait, the
-        waiting ones are dropped at the next key frame: decoding goes on from there."""
+        waiting ones are dropped at the next key frame: decoding goes on from there. Beyond
+        RUNTIME["rtsp_queue_max_packets"] (a camera that sends no key frames, or a decoder that hangs)
+        they are dropped at once, and the packets after them up to the next key frame (at most as
+        many again). When reading breaks off or the stream is closed, what still waits is dropped (a
+        stream that ended by itself is decoded to its end)."""
         waiting: queue.SimpleQueue = queue.SimpleQueue()
         done = threading.Event()
         failed: list[BaseException] = []
+        skipping = 0  # packets still to drop until a key frame, after the queue was emptied at once
+        ended = False  # the stream ended by itself (not broken off, not closed)
 
         def taken() -> Iterable:
-            while (packet := waiting.get()) is not None:
+            while True:
+                self._decoding_since = None
+                packet = waiting.get()
+                if packet is None:
+                    return
+                self._decoding_since = time.monotonic()
                 yield packet
+
+        def drop() -> None:
+            skipped = 0
+            with contextlib.suppress(queue.Empty):
+                while waiting.get_nowait() is not None:
+                    skipped += 1
+            if self._lag is not None:
+                self._lag.skipped += skipped
 
         def decoding() -> None:
             try:
@@ -939,22 +974,41 @@ class RtspStream:
             for packet in packets:
                 if done.is_set():
                     break
-                if packet.is_keyframe and waiting.qsize() > RUNTIME["rtsp_queue_packets"]:
-                    skipped = 0
-                    with contextlib.suppress(queue.Empty):
-                        while waiting.get_nowait() is not None:
-                            skipped += 1
+                if packet.is_keyframe:
+                    skipping = 0
+                    if waiting.qsize() > RUNTIME["rtsp_queue_packets"]:
+                        drop()
+                elif skipping:
+                    skipping -= 1
                     if self._lag is not None:
-                        self._lag.skipped += skipped
+                        self._lag.skipped += 1
+                    continue
+                elif waiting.qsize() >= RUNTIME["rtsp_queue_max_packets"]:
+                    drop()
+                    skipping = RUNTIME["rtsp_queue_max_packets"] - 1
+                    if self._lag is not None:
+                        self._lag.skipped += 1
+                    continue
                 waiting.put(packet)
                 if self._lag is not None:
                     self._lag.waiting = max(self._lag.waiting, waiting.qsize())
+            else:
+                ended = not self._closed
         finally:
+            if failed:
+                self._end_reason = f"decoding failed: {redact(str(failed[0])) or type(failed[0]).__name__}"
+            if not ended:
+                drop()
             waiting.put(None)
             close = getattr(packets, "close", None)
             if close is not None:
                 close()
-            decoder.join()
+            decoder.join(timeout=RUNTIME["rtsp_decode_hang_s"])
+            if decoder.is_alive():
+                hang = RUNTIME["rtsp_decode_hang_s"]
+                log.warning("%s: decoding a frame took over %.0f s, left behind", redact(self.url), hang)
+            if self._lag is not None:
+                self._lag.report(f"ended ({self._end_reason or 'closed'})")
         if failed:
             raise failed[0]
 
@@ -964,8 +1018,16 @@ class RtspStream:
         that sends nothing, and PyAV skips the packets not asked for out of sight. So every packet
         ends the stream when it was closed meanwhile, or when no frame was decoded for
         RUNTIME["rtsp_stall_s"] (no video, or video that does not decode); FrameGrabber then opens
-        it again."""
+        it again. The decoder may be busy with a frame meanwhile (a scan on a slow host): that time does
+        not count, up to RUNTIME["rtsp_decode_hang_s"] on one packet. Each packet carries the time it
+        was read (``opaque``, copied to its frame), so that a grab never gets a frame read before it
+        asked."""
+        from av.codec.context import Flags
+
         video = container.streams.video[0]
+        context = getattr(video, "codec_context", None)
+        if context is not None:
+            context.flags |= Flags.copy_opaque
         started = time.monotonic()
         lag = self._lag = _StreamLag(redact(self.url)) if log.isEnabledFor(logging.DEBUG) else None
         ended = "closed"
@@ -973,20 +1035,24 @@ class RtspStream:
             for packet in container.demux():
                 if self._closed:
                     return
-                if time.monotonic() - max(started, self._frame_at) > RUNTIME["rtsp_stall_s"]:
-                    ended = f"no picture for {RUNTIME['rtsp_stall_s']:.0f} s"
-                    raise SourceError(f"The stream sent no picture for {RUNTIME['rtsp_stall_s']:.0f} s")
+                now, busy = time.monotonic(), self._decoding_since
+                if busy is None or now - busy > RUNTIME["rtsp_decode_hang_s"]:
+                    if now - max(started, self._frame_at) > RUNTIME["rtsp_stall_s"]:
+                        ended = f"no picture for {RUNTIME['rtsp_stall_s']:.0f} s"
+                        raise SourceError(f"The stream sent no picture for {RUNTIME['rtsp_stall_s']:.0f} s")
+                elif now - max(started, self._frame_at) > RUNTIME["rtsp_stall_s"]:
+                    started = now - RUNTIME["rtsp_stall_s"] / 2  # waiting for the decoder is not a stall
                 if packet.stream.index == video.index and packet.dts is not None:
+                    packet.opaque = now
                     if lag is not None:
-                        lag.packet(packet, self._every())
+                        lag.packet(packet)
                     yield packet
             ended = "the stream ended"
         except Exception as err:
             ended = ended if ended != "closed" else redact(str(err)) or type(err).__name__
             raise
         finally:
-            if lag is not None:
-                lag.report(f"ended ({ended})")
+            self._end_reason = self._end_reason or ended  # logged by _read_ahead once decoding stopped
 
     def _decode_feed(self) -> None:
         """Decode the frames of a Home Assistant camera over WebRTC (``feed``) with a decoder of
@@ -1023,6 +1089,8 @@ class RtspStream:
                 since_key = []
             if self._every():
                 todo, since_key = [*since_key, packet], []
+                if self._lag is not None:
+                    self._lag.every += len(todo)
             elif packet.is_keyframe:
                 todo = [packet]  # decoded alone: the packets after it wait in since_key
             else:
@@ -1041,8 +1109,9 @@ class RtspStream:
 class _StreamLag:
     """For the debug log, every RUNTIME["rtsp_lag_log_s"] and when the stream ends: how far behind
     the camera an RTSP stream is read (``behind``: the time since the first packet less the stream
-    time it carried, so growing means the packets wait at the camera or in the network), the most
-    packets waiting to be decoded (RtspStream._read_ahead) and how many were dropped."""
+    time it carried, so growing means the packets wait at the camera or in the network), how many
+    were decoded in full (``every``, counted by the decoder: not standby's key frames alone), the
+    most packets waiting to be decoded (RtspStream._read_ahead) and how many were dropped."""
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -1051,7 +1120,7 @@ class _StreamLag:
         self.behind = self.most_behind = 0.0
         self.packets = self.keys = self.every = self.waiting = self.skipped = 0
 
-    def packet(self, packet, every: bool) -> None:  # noqa: ANN001 - an av.Packet
+    def packet(self, packet) -> None:  # noqa: ANN001 - an av.Packet
         now = time.monotonic()
         stamp = packet.pts if packet.pts is not None else packet.dts
         at = float(stamp * packet.time_base) if packet.time_base else 0.0
@@ -1063,7 +1132,6 @@ class _StreamLag:
         self.most_behind = max(self.most_behind, self.behind)
         self.packets += 1
         self.keys += bool(packet.is_keyframe)
-        self.every += every
         if now - self.window >= RUNTIME["rtsp_lag_log_s"]:
             self.report("open")
 

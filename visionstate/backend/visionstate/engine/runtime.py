@@ -129,6 +129,8 @@ class Runtime(BenchmarkMixin, HistoryMixin, RemindersMixin):
         """Keeps ha_entity_ids up to date: now and then, and shortly after discovery was published."""
         last_error = ""
         while True:
+            # Cleared before reading, not after: discovery published while it is read asks again.
+            self._registry_wanted.clear()
             try:
                 registry = await fetch_registry(self.ha_events.url, self.ha_events.token)
                 self.ha_entity_ids = our_entity_ids(registry)
@@ -142,7 +144,6 @@ class Runtime(BenchmarkMixin, HistoryMixin, RemindersMixin):
                 if error != last_error:
                     log.warning("Could not read the entity IDs from Home Assistant: %s", error)
                 last_error = error
-            self._registry_wanted.clear()
             try:
                 await asyncio.wait_for(self._registry_wanted.wait(), timeout=RUNTIME["entity_registry_refresh_s"])
             except TimeoutError:
@@ -192,18 +193,42 @@ class Runtime(BenchmarkMixin, HistoryMixin, RemindersMixin):
             await self.plates_settled()
         if cfg.kind == KIND_READING:
             await self.release_wheel_readers()  # a counter may read with another one now
+            await self._relearn_wheel_leads(cfg)
         if cfg.is_sound:
             await self.train_sound_head(cfg)  # own sounds, or learning the room, may have changed
         self.wake(sensor_id)
 
+    async def _relearn_wheel_leads(self, cfg: SensorConfig) -> None:
+        """A counter's settings changed: how far its last wheel runs ahead of its dial is learned
+        again from the values it accepted with as many digits and dials as it has now (as after a
+        restart: _restore_wheel_leads), not kept from what it had before (another meter, other dials)."""
+        live = self.live.get(cfg.id)
+        if live is None or not live.reading_restored:
+            return  # restored at its next check
+        settings = cfg.reading
+        leads: list[int] = []
+        if settings["mode"] == "counter" and settings.get("dials"):
+            leads = await asyncio.to_thread(self._restore_wheel_leads, cfg.id, settings)
+        live.wheel_leads.clear()
+        live.wheel_leads.extend(leads)
+
     async def sensor_deleted(self, sensor_id: int, descriptor: SensorDescriptor) -> None:
         """Stop a deleted sensor and remove everything of it: entities, files, its head; free
-        the detector or reader when no sensor uses it any more."""
+        the detector or reader when no sensor uses it any more. Its loop is waited for (up to
+        RUNTIME["delete_wait_s"]), so that a check under way does not leave anything behind."""
         task = self._tasks.pop(sensor_id, None)
         if task:
             task.cancel()
+            await asyncio.wait({task}, timeout=RUNTIME["delete_wait_s"])
+        handle = self._retrain_handles.pop(sensor_id, None)
+        if handle:
+            handle.cancel()
+        self.training.discard(sensor_id)
+        self._wake.pop(sensor_id, None)
         self.stop_listening(sensor_id)
-        self.live.pop(sensor_id, None)
+        self.sound_recordings.pop(sensor_id, None)
+        self._taught_generation.pop(sensor_id, None)
+        self.live.pop(sensor_id, None)  # after its loop ended: a check's last step lets go of its light
         self._camera_of.pop(sensor_id, None)
         self.sound_heads.pop(sensor_id, None)
         self.sound_room.pop(sensor_id, None)

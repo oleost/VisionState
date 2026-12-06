@@ -33,6 +33,7 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
 
     async def load_embedder(self, backbone_id: str) -> None:
         spec = backbones.BACKBONES.get(backbone_id) or backbones.BACKBONES[backbones.DEFAULT_BACKBONE]
+        self.backbone_chosen = spec.id
         path = self.model_path(spec)
         if path is None:
             path = await asyncio.to_thread(backbones.download, spec, self.settings.models_dir)

@@ -179,7 +179,11 @@ class SensorConfig:
             triggers=merge_triggers(row.triggers),
             review=dict(row.review or {}),
             kind=row.kind or KIND_STATES,
-            objects=with_shared(merge_objects(row.objects), object_session(row), row.id),
+            objects=(
+                with_shared(merge_objects(row.objects), object_session(row), row.id)
+                if row.kind == KIND_OBJECTS
+                else merge_objects(row.objects)
+            ),
             reading=merge_reading(row.reading),
             sound=merge_sound(row.sound),
             entity_prefix=bool(row.entity_prefix),
@@ -386,6 +390,7 @@ class LiveState:
     change_score: float | None = None  # last measured difference, shown in the UI for tuning
     last_trigger: dict | None = None  # {"source": ..., "detail": ..., "at": epoch seconds}
     light_off_task: asyncio.Task | None = None  # lets go of the light after a burst of checks
+    probe_failed: bool = False  # the last cheap check (ChecksMixin.probe) could not take a frame
     light_error: str = ""  # why the light could not be switched (shown in the sensor's settings)
     light_error_entity: str = ""  # the light that error was about (a light chosen since: not shown)
     frame_id: str | None = None  # the frame the last check analysed (still in ``frames`` for a while)

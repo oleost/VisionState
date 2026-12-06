@@ -642,8 +642,8 @@ own (`RUNTIME["rtsp_workers"]`): cameras that do not answer never hold up the da
 models, which share the default thread pool. Connecting for one frame took 1–2.8 s with a real camera (an iPhone
 camera app, 2026-10-26: connecting, waiting for a key frame), so a stream grabbed again within
 `RUNTIME["rtsp_keep_open_s"]` (a burst of checks, the live view) is kept open
-(`sources.RtspStream`: threads of its own read and decode it and keep the newest frame; a grab takes a frame decoded
-after it asked) — about 30 ms a frame, for 4–6 % of one core while it is open. It closes once
+(`sources.RtspStream`: threads of its own read and decode it and keep the newest frame; a grab takes a frame read
+from the camera after it asked) — about 30 ms a frame, for 4–6 % of one core while it is open. It closes once
 nobody asked for that long, so a check at the regular interval still connects for one frame and
 nothing decodes in between.
 
@@ -660,7 +660,14 @@ and were at most 1.5 s behind. Back on the slow host over RTSP, a whole night in
 (2026-12-05/06, 10 hours) had no break of ours, at most 0.9 s behind: the camera ended the stream
 itself once, at 02:00, and it was opened again within a minute. Now reading never waits, and when more than
 `RUNTIME["rtsp_queue_packets"]` packets wait to be decoded, they are dropped at the next key frame
-(decoding needs one to go on from), as frames that old are of a moment already gone. The debug log says every `RUNTIME["rtsp_lag_log_s"]` how far
+(decoding needs one to go on from), as frames that old are of a moment already gone. Beyond
+`RUNTIME["rtsp_queue_max_packets"]` (a camera that sends no key frames, or a decoder that hangs)
+they are dropped at once, with the packets after them up to the next key frame: the queue never
+grows without end. Each packet carries the time it was read (FFmpeg's `opaque`, copied to its
+frame), so a grab waits for a frame read after it asked, not only decoded after: decoding may be
+seconds behind, and a check of an old frame would see a moment gone. A decoder busy with one frame
+(a scan on a slow host, a model loaded the first time) is not a stream without picture
+(`RUNTIME["rtsp_stall_s"]`) until `RUNTIME["rtsp_decode_hang_s"]`. The debug log says every `RUNTIME["rtsp_lag_log_s"]` how far
 behind the camera a stream is read, how many packets waited and how many were dropped.
 
 **A Home Assistant camera for faces and plates: WebRTC** (`webrtc.py`, 2026-12-01). Faces and plates
@@ -841,7 +848,9 @@ Plus one app-wide **VisionState** device with `sensor.visionstate_review_queue` 
 for review; attributes: per-sensor breakdown, `oldest_waiting_since`). The review reminder (§7)
 uses Home Assistant's REST API (`persistent_notification`, `notify`), not MQTT.
 
-Attributes on the state entity: `probabilities`, `top_state`, `trained`, `last_trigger`.
+Attributes on the state entity: `probabilities`, `top_state`, `trained`, `last_trigger`
+(`engine.logic.trigger_for_ha`: what started the last check, without its time or how much of the
+region changed, so that a trigger alone does not make Home Assistant store a new row).
 
 **Sound sensors** have one `binary_sensor` per sound (`mqtt.sound_topics`, unique ID
 `visionstate_<slug>_<sound key>`): `device_class: smoke` for smoke and fire alarms (decided

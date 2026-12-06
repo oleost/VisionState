@@ -18,7 +18,7 @@ from ..mqtt import rate_unit, topics
 from ..redact import redact
 from ..settings import COUNTER_LIMIT, READING, REMINDER, TURNING, VERSION, extra_digits
 from .base import RuntimeBase
-from .logic import percent, reading_verdict
+from .logic import percent, reading_verdict, trigger_for_ha
 from .models import ModelsMixin
 from .publishing import PublishingMixin
 from .state import SensorConfig
@@ -278,7 +278,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             {
                 "read_text": text.text,
                 "rejected": reason,
-                "last_trigger": live.last_trigger,
+                "last_trigger": trigger_for_ha(live.last_trigger),
             },
             retain=True,
         )

@@ -937,8 +937,9 @@ Set up per sensor under **Settings → When to check**:
 Sensors on the exact same camera or address take their pictures together: their regular checks
 fall on the same moments (a sensor every 30 s and one every 60 s meet every minute), and they share
 one fresh picture, each checking its own region with its own model. A check can therefore come a
-little sooner than its interval after a trigger, never later. A sensor with a light, or alone on its
-camera, takes its pictures by itself.
+little sooner than its interval after a trigger, never later. A sensor with a light, one that looks
+for faces or plates in a stream (it keeps the stream open to look between its checks), or one alone
+on its camera, takes its pictures by itself.
 
 A typical garage setup: regular check every 300 s, the garage motion sensor and the opener as
 trigger entities, and change detection on for cameras without a motion sensor.

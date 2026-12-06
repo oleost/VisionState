@@ -221,10 +221,227 @@ def test_a_slow_decoder_never_holds_up_reading_an_rtsp_stream(caplog, monkeypatc
     assert jumps and all(n % 10 == 0 for n in jumps)  # dropped up to a key frame
     line = [r.getMessage() for r in caplog.records if "RTSP " in r.getMessage()][-1]
     assert "hunter2" not in line and "door/main ended (the stream ended)" in line
-    assert "60 packets (6 key, 60 decoded in full)" in line
+    assert f"60 packets (6 key, {len(decoded)} decoded in full)" in line
     assert f"{60 - len(decoded)} dropped" in line
     behind = float(line.split(" s behind")[0].rsplit(", ", 1)[1])
     assert behind < 0.5
+
+
+class _Camera:
+    """A fake RTSP camera for RtspStream: ``count`` video packets ``every`` seconds apart, a key frame
+    every ``key`` packets (0: none), each decoded by ``decode(n, packet)``."""
+
+    def __init__(self, count: int, every: float, key: int, decode) -> None:  # noqa: ANN001
+        from types import SimpleNamespace
+
+        self.streams = SimpleNamespace(video=[SimpleNamespace(index=0)])
+        self.count, self.every, self.key, self.decode = count, every, key, decode
+        self.read: list[float] = []  # when each packet was read
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        return None
+
+    def demux(self):
+        import time
+        from fractions import Fraction
+        from types import SimpleNamespace
+
+        for n in range(self.count):
+            time.sleep(self.every)
+            packet = SimpleNamespace(
+                stream=SimpleNamespace(index=0), pts=n * 4500, dts=n * 4500, time_base=Fraction(1, 90000),
+                is_keyframe=bool(self.key) and n % self.key == 0,
+            )  # fmt: skip
+            packet.decode = lambda n=n, packet=packet: self.decode(n, packet)
+            self.read.append(time.monotonic())
+            yield packet
+
+
+def test_an_rtsp_stream_without_key_frames_never_queues_without_end(caplog, monkeypatch):
+    """Waiting packets were only dropped at a key frame: with a camera that sends none (or a key
+    frame a minute), a decoder slower than the camera let the queue grow as long as the stream was
+    open. Beyond RUNTIME["rtsp_queue_max_packets"] they are dropped at once."""
+    import time
+
+    import av
+
+    from visionstate.sources import RtspStream
+
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_queue_packets", 5)
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_queue_max_packets", 10)
+    caplog.set_level(logging.DEBUG, logger="visionstate.sources")
+    decoded: list[int] = []
+
+    def decode(n: int, packet) -> list:  # noqa: ANN001
+        decoded.append(n)
+        time.sleep(0.05)  # five times slower than the camera
+        return []
+
+    camera = _Camera(100, 0.01, 0, decode)
+    monkeypatch.setattr(av, "open", lambda url, **kwargs: camera)
+    stream = RtspStream("rtsp://door/main", keep_open=30)
+    stream._thread.join(timeout=20)
+    assert not stream.alive
+    line = [r.getMessage() for r in caplog.records if "RTSP " in r.getMessage()][-1]
+    assert "ended (the stream ended)" in line
+    most = int(line.split("at most ")[2].split(" waiting")[0])
+    assert most <= 10
+    assert f"{100 - len(decoded)} dropped" in line
+    assert 0 < len(decoded) < 40
+
+
+def test_an_rtsp_decoder_busy_with_one_frame_is_not_a_stream_without_picture(monkeypatch):
+    """Reading no longer waits for decoding, so a scan that takes longer than RUNTIME["rtsp_stall_s"]
+    (a model loaded the first time, a host swapping) let the reader take a working stream for one
+    that sends no picture, close it and blame the camera."""
+    import time
+    from types import SimpleNamespace
+
+    import av
+
+    from visionstate.sources import RtspStream
+
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_stall_s", 0.3)
+
+    def decode(n: int, packet) -> list:  # noqa: ANN001
+        if n == 5:
+            time.sleep(1.0)  # one long scan
+        return [SimpleNamespace(opaque=packet.opaque)]
+
+    monkeypatch.setattr(av, "open", lambda url, **kwargs: _Camera(80, 0.02, 10, decode))
+    stream = RtspStream("rtsp://door/main", keep_open=30)
+    stream._thread.join(timeout=20)
+    assert not stream.alive
+    assert stream.error == ""
+
+
+def test_an_rtsp_decoder_that_hangs_is_left_behind(caplog, monkeypatch):
+    """A decoder that never comes back did hold the stream's thread for good: the stream never
+    ended, so it was never opened again. After RUNTIME["rtsp_decode_hang_s"] on one packet the
+    stream counts as without picture, and the hung decoder is left behind."""
+    import threading
+    import time
+
+    import av
+
+    from visionstate.sources import RtspStream
+
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_stall_s", 0.2)
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_decode_hang_s", 0.5)
+    release = threading.Event()
+
+    def decode(n: int, packet) -> list:  # noqa: ANN001
+        release.wait(10)
+        return []
+
+    monkeypatch.setattr(av, "open", lambda url, **kwargs: _Camera(1000, 0.01, 10, decode))
+    started = time.monotonic()
+    stream = RtspStream("rtsp://door/main", keep_open=30)
+    stream._thread.join(timeout=5)
+    try:
+        assert not stream.alive
+        assert time.monotonic() - started < 3
+        assert "no picture" in stream.error
+        assert any("left behind" in r.getMessage() for r in caplog.records)
+    finally:
+        release.set()
+
+
+def test_the_debug_log_says_when_decoding_ended_an_rtsp_stream(caplog, monkeypatch):
+    """A decoder that failed was logged as a stream "closed"."""
+    import av
+
+    from visionstate.sources import RtspStream
+
+    caplog.set_level(logging.DEBUG, logger="visionstate.sources")
+
+    def decode(n: int, packet) -> list:  # noqa: ANN001
+        if n == 3:
+            raise av.error.InvalidDataError(1094995529, "Invalid data found when processing input")
+        return []
+
+    monkeypatch.setattr(av, "open", lambda url, **kwargs: _Camera(50, 0.01, 10, decode))
+    stream = RtspStream("rtsp://door/main", keep_open=30)
+    stream._thread.join(timeout=10)
+    assert "Invalid data" in stream.error
+    line = [r.getMessage() for r in caplog.records if "RTSP " in r.getMessage()][-1]
+    assert "ended (decoding failed: " in line
+
+
+def test_a_grab_never_gets_a_frame_read_before_it_asked(monkeypatch):
+    """Decoding runs behind reading: a grab took the first frame decoded after it asked, which on a
+    slow host was read a second or more before (a burst saw an empty porch). Each packet carries
+    the time it was read, and a grab waits for a frame read after it asked."""
+    import io
+    import time
+
+    import av
+
+    from visionstate.sources import RtspStream
+
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_queue_packets", 1000)
+
+    def decode(n: int, packet) -> list:  # noqa: ANN001
+        time.sleep(0.03)  # three times slower than the camera
+        frame = av.VideoFrame.from_ndarray(np.full((16, 16, 3), n, np.uint8), format="rgb24")
+        frame.opaque = packet.opaque
+        return [frame]
+
+    camera = _Camera(200, 0.01, 0, decode)
+    monkeypatch.setattr(av, "open", lambda url, **kwargs: camera)
+    stream = RtspStream("rtsp://door/main", keep_open=30)
+    try:
+        time.sleep(0.6)  # the decoder falls behind
+        asked = time.monotonic()
+        data = stream.grab()
+        n = round(float(np.asarray(Image.open(io.BytesIO(data)).convert("L")).mean()))
+        assert camera.read[n] >= asked - 0.02  # JPEG rounds a grey a little
+    finally:
+        stream.close()
+        stream._thread.join(timeout=10)
+
+
+def test_two_grabs_of_one_rtsp_address_at_once_open_one_stream(tmp_path, monkeypatch):
+    """Grabs run on several threads: two at once of one address each opened a stream, and the
+    first was never closed (it held a camera connection, decoding, for minutes)."""
+    import threading
+    import time
+
+    from visionstate import sources
+
+    made: list[str] = []
+
+    class SlowStream:
+        alive = True
+
+        def __init__(self, url: str, keep_open: float, standby: bool = False) -> None:
+            made.append(url)
+            time.sleep(0.2)  # opening takes time
+            self.standby_until = 0.0
+            self.standby, self.keep_open = standby, keep_open
+
+        def every_frame(self, seconds: float) -> None:
+            pass
+
+        def grab(self, focus=None, scan=None) -> bytes:  # noqa: ANN001
+            return b"jpeg"
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(sources, "RtspStream", SlowStream)
+    grabber = FrameGrabber(HomeAssistant(make_settings(tmp_path)))
+    threads = [threading.Thread(target=grabber._grab_stream, args=("rtsp://door/main",), kwargs={"standby": True})]
+    threads.append(threading.Thread(target=grabber._grab_stream, args=("rtsp://door/main",), kwargs={"standby": True}))
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+    assert made == ["rtsp://door/main"]
+    asyncio.run(grabber.close())
 
 
 def test_rtsp_grabs_run_on_their_own_threads(tmp_path, monkeypatch):
