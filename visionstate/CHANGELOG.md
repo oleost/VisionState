@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.16.0b23
+
+**A turning dial that stands still no longer shows as running.**
+
+### Fixed
+
+- **A turning dial went on and off running while its needle stood still** (#88, thanks to
+  @dharp1935 for the readings he shared). On a blurred picture a still needle is read a little
+  differently every time, and those small differences were counted as turns: *Running* came on for
+  a minute now and then, with a small flow. A move now counts once the needle has gone about a
+  twentieth of a turn, and a reading a little behind is the same position. A very slow flow shows
+  in steps.
+
+### Changed
+
+- **An export of a turning dial's readings says what one turn is**, which way it turns and the
+  flow's window, so the flows in it can be checked against the needle.
+
 ## 0.16.0b22
 
 **An RTSP camera stream no longer breaks off on a slow Home Assistant host.**
