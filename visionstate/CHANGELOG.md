@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.16.0b27
+
+**Fixes found by going through the readings, Home Assistant, backups, the API and settings, and by
+checking the fixes in 0.16.0b26 again.**
+
+### Fixed
+
+- **A reading sensor given another mode (counter or value) went on with what it had learned in the
+  old one**, also when a check in the old mode was under way or the app restarted. It now starts
+  over, also when the mode is changed and back before the next check.
+- **A value confirmed in Review while a check was under way could be overwritten** by that check.
+- **A counter with the wheels-v1 reader and pointer dials could reject right readings.**
+- **The settings preview of a counter read without its learned last wheel**, or with the one of
+  the saved digits and dials while others were chosen in the form.
+- **A check dropped as implausible could still show a verdict** on the sensor's page.
+- **Deleting a sensor during a check could leave a history frame of it behind** (0.16.0b26 fixed this
+  only in part).
+- **A camera that stopped answering to a look for changes stayed available in Home Assistant**
+  until the next full check.
+- **An RTSP stream on a slow host could hand checks smeared pictures** after too many packets had
+  waited to be decoded: decoding now goes on from the next key frame.
+- **The first picture of a burst on a stream on standby could take seconds** on a slow host.
+- **A stream whose decoder hung was opened again every few minutes**, leaving one more thread behind
+  each time; single pictures are taken until it comes back.
+- **A failed change of the AI model left the settings page naming the new one.**
+- **Taking a sensor out of Home Assistant sent it empty commands**, and a restore left values on
+  entities it turned off.
+- **The connection to Home Assistant's MQTT broker could stop for good** after an unexpected error
+  while finding it.
+- **One unreadable frame failed a reading sensor's export.**
+- **An encrypted, unknown or damaged ZIP gave a server error** when restored or imported, instead of
+  saying the file cannot be read.
+- **After a plate model without a stated licence was accepted, or with a backup from a machine with
+  more CPUs, every later save of the AI model settings was refused.**
+- **Global teaching and face limits could be saved that broke a sensor's own**; they are now checked
+  against every sensor that has its own (face limits only against sensors that recognise faces).
+- **A review reminder turned off stayed up** until the next regular look.
+- **The status page could hold up the app** while it counted sensors in the database.
+
 ## 0.16.0b26
 
 **Fixes found by going through the camera streams and the sensors' loops.**
