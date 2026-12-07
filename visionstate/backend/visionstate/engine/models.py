@@ -42,7 +42,14 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
         log.info("Backbone %s loaded", spec.id)
 
     async def set_backbone(self, backbone_id: str) -> None:
-        await self.load_embedder(backbone_id)
+        before = self.backbone_chosen
+        try:
+            await self.load_embedder(backbone_id)
+        except BaseException:
+            # Not chosen: the database keeps the one before, and so do the limits judged by it
+            # (backbone_id) when no backbone is loaded.
+            self.backbone_chosen = before
+            raise
         await asyncio.to_thread(backbones.release_memory)
         await asyncio.to_thread(self.db.set_setting, "backbone", backbone_id)
         for sensor_id in await asyncio.to_thread(self._sensor_ids, KIND_STATES):

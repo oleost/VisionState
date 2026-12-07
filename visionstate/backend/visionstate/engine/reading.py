@@ -16,7 +16,7 @@ from .. import change_limit, imaging, readers, timing, turns
 from ..db import Prediction, ReadingStat, ReadingWatch, Sensor
 from ..mqtt import rate_unit, topics
 from ..redact import redact
-from ..settings import COUNTER_LIMIT, READING, REMINDER, TURNING, VERSION, extra_digits
+from ..settings import COUNTER_LIMIT, READING, REMINDER, TURNING, VERSION, extra_digits, merge_reading
 from .base import RuntimeBase
 from .logic import percent, reading_verdict, trigger_for_ha
 from .models import ModelsMixin
@@ -88,6 +88,9 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         if counter and reason in change_limit.IMPLAUSIBLE and value is not None and last is not None:
             change_limit.hold(watch)
         shown = readers.format_value(value, settings)
+        reader_jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
+        if live.anchors != anchors:
+            return  # its verdict, judged by the value before, is not shown either
         live.reading = {
             "text": text.text,
             "score": round(text.score, 4),
@@ -96,9 +99,6 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             "settling": settling,
             "at": now,
         }
-        reader_jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
-        if live.anchors != anchors:
-            return
         live.reading_image = reader_jpeg
         live.top, live.confidence = shown, text.score
 
@@ -186,8 +186,9 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         """A sensor checked in another mode than its last check (a counter made a value, a turning dial
         a counter) starts over: what it published, its limit, rate and turns say nothing about the new
         readings. Seen here, not when the settings are saved: a check may have started with them
-        already. The value is forgotten in the database again (api.sensors did it with the change),
-        as a check in the old mode may have stored its own since (_count_reading)."""
+        already (reading_mode_changed makes the next check start over, also in the same mode). The
+        value is forgotten in the database again, as api.sensors did with the change: what is stored
+        then is no value to judge by."""
         live = self.live_state(cfg.id)
         mode = cfg.reading["mode"]
         if live.reading_mode is not None and live.reading_mode != mode:
@@ -197,6 +198,15 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             live.reading_restored = False
             await asyncio.to_thread(self._forget_published, cfg.id)
         live.reading_mode = mode
+
+    def reading_mode_changed(self, sensor_id: int) -> None:
+        """The mode was changed in the settings (and the value forgotten: api.sensors). The next
+        check starts over, also when the mode is changed back before it (_start_mode sees no other
+        mode then), and a check under way is dropped as for a value confirmed in Review."""
+        live = self.live.get(sensor_id)
+        if live is not None:
+            live.reading_mode = ""  # none: the next check's mode differs
+            live.anchors += 1
 
     def _forget_published(self, sensor_id: int) -> None:
         with self.db.session() as s:
@@ -347,7 +357,8 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         adds to the day's limit (change_limit.observe), and their Watch is stored."""
         live = self.live_state(cfg.id)
         watch = live.watch if cfg.reading["mode"] == "counter" else None
-        await asyncio.to_thread(self._count_reading, cfg.id, reason, learned, watch, live.debouncer.published)
+        mode = cfg.reading["mode"]
+        await asyncio.to_thread(self._count_reading, cfg.id, reason, learned, watch, live.debouncer.published, mode)
         spot = reason is None and not changed and random.random() < float(cfg.reading["spot_rate"])
         if changed or reason is not None or spot:
             published = live.debouncer.published if reason is None else None
@@ -368,7 +379,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             if reason is not None and await asyncio.to_thread(self._repeat_rejected, cfg.id, reason, shown):
                 return
             await asyncio.to_thread(
-                self._record_reading, cfg.id, image, published, text.score, details, changed, review
+                self._record_reading, cfg.id, image, published, text.score, details, changed, review, mode
             )
             if review:
                 await self.publish_review_count()
@@ -403,7 +414,10 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         learned: tuple[float, float] | None = None,
         watch: change_limit.Watch | None = None,
         published: str | None = None,
+        mode: str | None = None,
     ) -> None:
+        """``mode``: the mode the check ran in; its Watch is not stored when the sensor has another one
+        now (_still_in_mode)."""
         day = datetime.now().date().isoformat()  # local time: "today" as the user sees it
         with self.db.session() as s:
             row = s.get(ReadingStat, (sensor_id, day))
@@ -418,7 +432,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             if learned is not None:
                 row.peak = max(row.peak or 0.0, learned[0])
                 row.total = (row.total or 0.0) + learned[1]
-            if watch is not None:
+            if watch is not None and _still_in_mode(s, sensor_id, mode):
                 _store_watch(s, sensor_id, watch, published)
 
     def _learn_limit(self, sensor_id: int, watch: change_limit.Watch, now: float) -> None:
@@ -546,10 +560,14 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         details: dict,
         changed: bool,
         review: str | None = None,
+        mode: str | None = None,
     ) -> None:
-        """A history row of a reading sensor; ``review`` ("rejected", "spot_check") queues it."""
+        """A history row of a reading sensor; ``review`` ("rejected", "spot_check") queues it.
+        Read in another ``mode`` than the sensor has now, its value is no published one."""
         frame = self.storage.save_history(sensor_id, image)
         with self.db.session() as s:
+            if not _still_in_mode(s, sensor_id, mode):
+                published = None
             s.add(
                 Prediction(
                     sensor_id=sensor_id,
@@ -563,6 +581,16 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
                     reviewed=review is None,
                 )
             )
+
+
+def _still_in_mode(s: Session, sensor_id: int, mode: str | None) -> bool:
+    """Whether a sensor has ``mode`` now (None: not asked). A check that started in another one
+    stores nothing of its value: the mode was changed and the value forgotten (forget_published) in
+    one transaction, before or after this one, and after a restart the old value would come back."""
+    if mode is None:
+        return True
+    sensor = s.get(Sensor, sensor_id)
+    return sensor is not None and merge_reading(sensor.reading)["mode"] == mode
 
 
 def _store_watch(s: Session, sensor_id: int, watch: change_limit.Watch, value: str | None) -> None:

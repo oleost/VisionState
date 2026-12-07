@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import zipfile
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -438,7 +439,7 @@ def read_manifest(path: Path) -> dict:
         info = archive.getinfo(MANIFEST)
         if info.file_size > UPLOAD_LIMITS["max_manifest_mb"] * 1_000_000:
             raise ValueError("manifest.json is too large")
-        manifest = json.loads(_member(archive, info))
+        manifest = json.loads(read_member(archive, info))
     if not isinstance(manifest, dict) or not isinstance(manifest.get("sensor"), dict):
         raise ValueError("Not a VisionState bundle (no sensor in manifest.json)")
     schema = manifest.get("schema", 0)
@@ -454,13 +455,18 @@ def read_sample_bytes(path: Path, filename: str, folder: str = "samples") -> byt
         info = archive.getinfo(f"{folder}/{filename}")
         if info.file_size > UPLOAD_LIMITS["max_zip_member_mb"] * 1_000_000:
             raise ValueError(f"{filename} is too large")
-        return _member(archive, info)
+        return read_member(archive, info)
 
 
-def _member(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
-    """A file of an uploaded ZIP; one it can not read (encrypted, an unknown compression) is a
-    ValueError, which the import answers as a broken bundle."""
+# What zipfile raises for a member it can not read: encrypted (RuntimeError), packed in a way it does
+# not know (NotImplementedError), its data damaged (zlib.error) or cut off (EOFError).
+UNREADABLE = (RuntimeError, NotImplementedError, zlib.error, EOFError)
+
+
+def read_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """A file of an uploaded ZIP; one it can not read (UNREADABLE) is a ValueError, which the
+    import and the restore answer as a broken file."""
     try:
         return archive.read(info)
-    except (RuntimeError, NotImplementedError) as err:
-        raise ValueError(f"{info.filename} can not be read: {err}") from err
+    except UNREADABLE as err:
+        raise ValueError(f"{info.filename} can not be read: {err or type(err).__name__}") from err

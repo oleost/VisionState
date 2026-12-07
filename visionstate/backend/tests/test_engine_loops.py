@@ -79,6 +79,39 @@ def test_a_sensor_deleted_during_a_check_leaves_nothing_behind(runtime, monkeypa
     asyncio.run(run())
 
 
+def test_a_sensor_is_deleted_after_what_its_check_writes(runtime):
+    """Cancelled, a check waiting for a thread that writes its history returned at once: the thread
+    saved the frame and the row after the sensor and its files were gone. The loop now ends after
+    the step under way."""
+    import time
+
+    rt = runtime
+    sensor_id = add_sensor(rt)
+    written: list[float] = []
+
+    def write() -> None:
+        time.sleep(0.2)
+        written.append(time.monotonic())
+
+    async def step(sid):  # noqa: ANN001
+        await asyncio.to_thread(write)  # a check's history
+        return 0.01
+
+    async def run():
+        rt._sensor_step = step
+        rt._wake[sensor_id] = asyncio.Event()
+        rt._tasks[sensor_id] = asyncio.create_task(rt._sensor_loop(sensor_id))
+        await asyncio.sleep(0.05)
+        await rt.stop_loop(sensor_id)
+        assert written and written[-1] <= time.monotonic()
+        assert sensor_id not in rt._tasks and sensor_id not in rt._stopping
+        count = len(written)
+        await asyncio.sleep(0.3)
+        assert len(written) == count  # no step after
+
+    asyncio.run(run())
+
+
 def test_a_counter_learns_its_wheel_lead_again_when_its_settings_change(runtime, monkeypatch):
     """A counter kept the lead learned for its old digits and dials until a restart, while a restart
     restored only what was read with the new ones: the same sensor read differently before and after."""
@@ -175,6 +208,13 @@ def test_a_camera_back_after_a_failed_probe_is_available_again():
         live = obj.live_state(1)
         small = imaging.decode_for_signature(camera.data, cfg.roi)
         live.signature = imaging.region_signature(small, cfg.roi)
+        sent: list[str] = []
+
+        async def send(cfg, topic, payload, retain=False):  # noqa: ANN001
+            if topic.endswith("/availability"):
+                sent.append(payload)
+
+        obj._send = send
         camera.error = SourceError("timed out")
         await obj.probe(cfg)
         assert not live.available and live.error
@@ -182,6 +222,10 @@ def test_a_camera_back_after_a_failed_probe_is_available_again():
         await obj.probe(cfg)
         assert live.available and live.error == ""
         assert obj.run_once.await_count == 0  # nothing changed: no check
+        # Home Assistant says the same as the page, also when a full check made it unavailable.
+        live.available, live.error = False, "timed out"  # as run_once does
+        await obj.probe(cfg)
+        assert live.available and sent == ["offline", "online", "online"]
         await obj.shared_frames.close()
 
     asyncio.run(run())
@@ -223,6 +267,23 @@ def test_the_backbone_in_use_is_known_without_the_database(runtime):
     runtime.embedder = None
     runtime.backbone_chosen = "dinov2-small"
     runtime.db.get_text = no_database
+    assert runtime.backbone_id == "dinov2-small"
+
+
+def test_a_backbone_that_fails_to_load_is_not_the_one_in_use(runtime, monkeypatch):
+    """A failed change kept the new backbone as chosen while the database kept the old one: with no
+    backbone loaded, the teaching limits were judged by the defaults of one not in use."""
+    from visionstate import backbones
+
+    def broken(*args, **kwargs):  # noqa: ANN002, ANN003
+        raise OSError("download failed")
+
+    other = next(b for b in backbones.BACKBONES if b != "dinov2-small")
+    runtime.embedder, runtime.backbone_chosen = None, "dinov2-small"
+    monkeypatch.setattr(backbones, "download", broken)
+    monkeypatch.setattr(runtime, "model_path", lambda spec: None)
+    with pytest.raises(OSError):
+        asyncio.run(runtime.set_backbone(other))
     assert runtime.backbone_id == "dinov2-small"
 
 

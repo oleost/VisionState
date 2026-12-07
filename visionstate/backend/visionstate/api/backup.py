@@ -102,9 +102,7 @@ async def _restore(request: Request) -> dict:
             KeyError,
             OSError,
             zipfile.BadZipFile,
-            RuntimeError,
-            NotImplementedError,
-        ) as err:  # encrypted, unknown compression
+        ) as err:  # a member it can not read is a ValueError (bundle.UNREADABLE): a bug stays a 500
             raise HTTPException(400, f"Restore failed: {redact(str(err))}") from err
         upload.unlink(missing_ok=True)
         await _swap(request, old, staged, after)

@@ -122,6 +122,7 @@ class RuntimeBase:
         self.live: dict[int, LiveState] = {}
         self.training: set[int] = set()
         self._tasks: dict[int, asyncio.Task] = {}
+        self._stopping: set[int] = set()  # sensors whose loop ends after the step under way (stop_loop)
         self._wake: dict[int, asyncio.Event] = {}
         self._retrain_handles: dict[int, asyncio.TimerHandle] = {}
         self._background: set[asyncio.Task] = set()

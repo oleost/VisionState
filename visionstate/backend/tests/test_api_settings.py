@@ -44,7 +44,7 @@ def test_global_limits_that_break_a_sensors_own_are_refused(settings):  # noqa: 
     should have matched, limits its own page refuses."""
     with TestClient(create_app(settings)) as client:
         sid = create(client, name="Drive", objects={"classes": ["dog", "person"]}).json()["id"]
-        own = {"teach": {"match_similarity": 0.8}, "faces": {"match_similarity": 0.4}}
+        own = {"teach": {"match_similarity": 0.8}, "faces": {"enabled": True, "match_similarity": 0.4}}
         assert client.patch(f"/api/v1/sensors/{sid}", json={"objects": own}).status_code == 200
         refused = client.put("/api/v1/teach-limits", json={"ask_similarity": 0.85})
         assert refused.status_code == 400 and "Drive" in refused.json()["detail"]
@@ -53,6 +53,11 @@ def test_global_limits_that_break_a_sensors_own_are_refused(settings):  # noqa: 
         assert faces["ask_similarity"] <= 0.4  # the face model's own: the test below means something
         refused = client.put("/api/v1/face-limits", json={"ask_similarity": 0.45})
         assert refused.status_code == 400 and "Drive" in refused.json()["detail"], refused.text
+        # A sensor that recognises no faces does not stop them.
+        off = {"objects": {"faces": {"enabled": False, "match_similarity": 0.4}}}
+        assert client.patch(f"/api/v1/sensors/{sid}", json=off).status_code == 200
+        assert client.put("/api/v1/face-limits", json={"ask_similarity": 0.45}).status_code == 200
+        assert client.put("/api/v1/face-limits", json={}).status_code == 200
         # Sensors with no own value follow the global one.
         assert client.patch(f"/api/v1/sensors/{sid}", json={"objects": {"teach": {}}}).status_code == 200
         assert client.put("/api/v1/teach-limits", json={"ask_similarity": 0.85}).status_code == 200

@@ -89,6 +89,7 @@ from ..settings import (
     VEHICLE_CLASSES,
     VERSION,
     VIDEO,
+    faces_on,
     merge_objects,
     merge_review,
     merge_teach,
@@ -597,10 +598,12 @@ async def put_teach_limits(body: TeachLimits, request: Request) -> dict:
 
 def _own_limits(rt: Runtime, part: str) -> list[tuple[str, dict]]:
     """Each object sensor's own teaching or face limits (``part``), where it has any: a sensor
-    inherits the global limits for the rest, and the two together must make sense too."""
+    inherits the global limits for the rest, and the two together must make sense too. Face limits
+    only of the sensors that recognise faces (turned on again, its own page checks them)."""
     with rt.db.session() as s:
         rows = s.scalars(select(Sensor).where(Sensor.kind == KIND_OBJECTS).order_by(Sensor.name)).all()
-        found = [(row.name, merge_objects(row.objects)[part]) for row in rows]
+        merged = [(row.name, merge_objects(row.objects)) for row in rows]
+        found = [(name, objects[part]) for name, objects in merged if part == "teach" or faces_on(objects)]
     tunable = TEACH_TUNABLE if part == "teach" else FACE_TUNABLE
     found = [(name, {k: v for k, v in own.items() if k in tunable}) for name, own in found]
     return [(name, own) for name, own in found if own]

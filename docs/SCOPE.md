@@ -487,8 +487,10 @@ times its busiest shower) rejected right readings after a 35-minute update.
   for a reset. A check that was under way when the answer came is dropped: it judged by the value
   before.
 - A sensor given another mode (a counter made a value, a turning dial a counter) starts over: what
-  it published, its limit and its rate say nothing about the new readings. `engine.reading.forget_published`
-  stores that, so a restart does not bring the old value back either.
+  it published, the state of its limit and its rate say nothing about the new readings. `engine.reading.forget_published`
+  stores that, so a restart does not bring the old value back either, and a check that was under
+  way in the old mode stores nothing of its value. A counter learns its limit from its days
+  (`reading_stat`) as before: only a counter adds to them, so they are the days it was one.
 - The limit's state (`reading_watch`) is stored with every reading, so a restart knows how long
   the app was away. Counters made before the limit (schema v14, and importing an older export:
   `db.keep_change_step`) keep theirs as `fixed`: the old `max_step` per check interval, as a rate.

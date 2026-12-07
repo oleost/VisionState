@@ -293,6 +293,32 @@ def test_an_rtsp_stream_without_key_frames_never_queues_without_end(caplog, monk
     assert 0 < len(decoded) < 40
 
 
+def test_an_rtsp_stream_with_key_frames_goes_on_at_one_after_dropping(monkeypatch):
+    """Emptied at RUNTIME["rtsp_queue_max_packets"], decoding went on after as many packets again,
+    in the middle of a group of pictures whose first frames were dropped: smeared pictures went to
+    checks and scans. A stream that sends key frames now goes on at the next one."""
+    import time
+
+    import av
+
+    from visionstate.sources import RtspStream
+
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_queue_packets", 500)  # only the drop at once
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_queue_max_packets", 10)
+    decoded: list[int] = []
+
+    def decode(n: int, packet) -> list:  # noqa: ANN001
+        decoded.append(n)
+        time.sleep(0.05)  # five times slower than the camera
+        return []
+
+    monkeypatch.setattr(av, "open", lambda url, **kwargs: _Camera(200, 0.01, 30, decode))
+    stream = RtspStream("rtsp://door/main", keep_open=30)
+    stream._thread.join(timeout=30)
+    gaps = [after for before, after in zip(decoded, decoded[1:], strict=False) if after != before + 1]
+    assert gaps and all(after % 30 == 0 for after in gaps), decoded
+
+
 def test_an_rtsp_decoder_busy_with_one_frame_is_not_a_stream_without_picture(monkeypatch):
     """Reading no longer waits for decoding, so a scan that takes longer than RUNTIME["rtsp_stall_s"]
     (a model loaded the first time, a host swapping) let the reader take a working stream for one
@@ -318,7 +344,7 @@ def test_an_rtsp_decoder_busy_with_one_frame_is_not_a_stream_without_picture(mon
     assert stream.error == ""
 
 
-def test_an_rtsp_decoder_that_hangs_is_left_behind(caplog, monkeypatch):
+def test_an_rtsp_decoder_that_hangs_is_left_behind(caplog, monkeypatch, tmp_path):
     """A decoder that never comes back did hold the stream's thread for good: the stream never
     ended, so it was never opened again. After RUNTIME["rtsp_decode_hang_s"] on one packet the
     stream counts as without picture, and the hung decoder is left behind."""
@@ -346,8 +372,21 @@ def test_an_rtsp_decoder_that_hangs_is_left_behind(caplog, monkeypatch):
         assert time.monotonic() - started < 3
         assert "no picture" in stream.error
         assert any("left behind" in r.getMessage() for r in caplog.records)
+        assert stream.hung is not None and stream.hung.is_alive()
+        # Not opened again while it hangs: one more thread left behind every few minutes otherwise.
+        from visionstate import sources
+
+        grabber = FrameGrabber(HomeAssistant(make_settings(tmp_path)))
+        grabber._streams["rtsp://door/main"] = stream
+        monkeypatch.setattr(sources, "grab_rtsp", lambda url: b"single")
+        assert grabber._grab_stream("rtsp://door/main", standby=True) == b"single"
+        assert "rtsp://door/main" not in grabber._streams
     finally:
         release.set()
+    stream.hung.join(timeout=5)
+    monkeypatch.setattr(sources, "RtspStream", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("opened")))
+    with pytest.raises(RuntimeError, match="opened"):  # it came back: opened again
+        grabber._grab_stream("rtsp://door/main", standby=True)
 
 
 def test_the_debug_log_says_when_decoding_ended_an_rtsp_stream(caplog, monkeypatch):
@@ -519,7 +558,7 @@ def test_sensor_loop_survives_an_unexpected_error(monkeypatch, caplog):
     """A failing pass (e.g. the database is busy) is logged once and tried again, not the end of the sensor."""
     monkeypatch.setitem(vs_settings.RUNTIME, "loop_retry_s", 0.01)
     rt = Runtime.__new__(Runtime)
-    rt._steps_running = 0
+    rt._steps_running, rt._stopping = 0, set()
     passes = []
 
     async def step(sensor_id):
@@ -732,3 +771,52 @@ def test_a_broken_picture_is_asked_for_again_and_never_read(tmp_path, caplog):
     always = grabber_with(tmp_path, lambda request: httpx.Response(200, content=broken))
     with pytest.raises(SourceError, match="broken picture"):
         asyncio.run(always.grab("http", "http://cam/snap.jpg"))
+
+
+def test_a_burst_on_a_standby_stream_gets_its_first_frame_at_once(monkeypatch):
+    """A grab gave only a frame read from the camera after it asked: at the start of a burst on a
+    standby stream it waited until every frame since the last key frame was decoded (and scanned),
+    which on a slow host with a long gap between key frames took longer than the grab waits."""
+    import time
+    from types import SimpleNamespace
+
+    import av
+
+    from visionstate import sources
+    from visionstate.sources import RtspStream
+
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_queue_packets", 1000)
+    monkeypatch.setitem(vs_settings.RUNTIME, "rtsp_queue_max_packets", 2000)
+    monkeypatch.setattr(sources, "_jpeg", lambda frame: b"jpeg")
+
+    def decode(n: int, packet) -> list:  # noqa: ANN001
+        time.sleep(0.03)  # three times slower than the camera
+        return [SimpleNamespace(opaque=packet.opaque)]
+
+    monkeypatch.setattr(av, "open", lambda url, **kwargs: _Camera(400, 0.01, 200, decode))
+    stream = RtspStream("rtsp://door/main", keep_open=30, standby=True)
+    try:
+        assert stream.grab() == b"jpeg"  # the key frame
+        time.sleep(0.6)  # about 60 packets since it, not decoded on standby
+        stream.every_frame(10)  # a burst
+        started = time.monotonic()
+        assert stream.grab() == b"jpeg"
+        assert time.monotonic() - started < 0.5
+        started = time.monotonic()
+        stream.grab()  # and in the burst, a frame read after it asked
+        assert stream._given_at >= started
+    finally:
+        stream.close()
+
+
+def test_no_stream_is_opened_after_the_grabber_closed(tmp_path, monkeypatch):
+    """close() closed the streams it found, while a grab on an RTSP worker could still open one after
+    it: that stream kept reading from the camera until it was not asked for any more."""
+    from visionstate import sources
+
+    grabber = FrameGrabber(HomeAssistant(make_settings(tmp_path)))
+    asyncio.run(grabber.close())
+    monkeypatch.setattr(sources, "RtspStream", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("opened")))
+    with pytest.raises(SourceError, match="stopping"):
+        grabber._grab_stream("rtsp://door/main", standby=True)
+    assert asyncio.run(grabber._grab_ha_stream("camera.door", None, None, standby=True)) is None

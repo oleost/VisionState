@@ -213,6 +213,28 @@ class Runtime(BenchmarkMixin, HistoryMixin, RemindersMixin):
         live.wheel_leads.clear()
         live.wheel_leads.extend(leads)
 
+    async def stop_loop(self, sensor_id: int) -> None:
+        """End a sensor's loop after the step under way, before the sensor is deleted: cancelled, a
+        check waiting for a thread that writes its history (or anything else) returned at once and
+        the thread wrote after the sensor's files were gone. Cancelled only when it takes longer
+        than RUNTIME["delete_wait_s"]."""
+        task = self._tasks.get(sensor_id)
+        if task is None:
+            return
+        self._stopping.add(sensor_id)
+        try:
+            event = self._wake.get(sensor_id)
+            if event:
+                event.set()
+            done, _ = await asyncio.wait({task}, timeout=RUNTIME["delete_wait_s"])
+            if not done:
+                task.cancel()
+                await asyncio.wait({task}, timeout=RUNTIME["delete_wait_s"])
+        finally:
+            self._stopping.discard(sensor_id)
+            if task.done():
+                self._tasks.pop(sensor_id, None)
+
     async def sensor_deleted(self, sensor_id: int, descriptor: SensorDescriptor) -> None:
         """Stop a deleted sensor and remove everything of it: entities, files, its head; free
         the detector or reader when no sensor uses it any more. Its loop is waited for (up to

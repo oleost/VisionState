@@ -19,6 +19,7 @@ from ..settings import (
     RUNTIME,
     TRIGGER_DEFAULTS,
     TRIGGER_LIMITS,
+    extra_digits,
     merge_objects,
     merge_reading,
 )
@@ -174,6 +175,11 @@ async def preview_reading_region(body: ReadingRegionIn, request: Request) -> dic
     return await asyncio.to_thread(region_preview)
 
 
+def _layout(reading: dict) -> tuple[int, int]:
+    """A counter's digits and wheels in all (its dials add some): what its wheel lead is learned for."""
+    return int(reading["digits"]), int(reading["digits"]) + extra_digits(reading)
+
+
 @router.post("/preview/read")
 async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
     """A frame from a source and what the number reader makes of its region (new sensor wizard)."""
@@ -186,7 +192,15 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
     # digit settled by its last value, as its checks read it (engine.reading._run_reading).
     live = rt.live.get(body.sensor_id) if body.sensor_id is not None else None
     dials = live is not None and settings["mode"] == "counter" and bool(settings.get("dials"))
-    ahead = readers.wheel_lead(live.wheel_leads) if live is not None and dials else None
+    ahead = None
+    if live is not None and dials:
+        assert body.sensor_id is not None
+        leads = list(live.wheel_leads)
+        saved = await asyncio.to_thread(rt.load_sensor, body.sensor_id)
+        if saved is None or _layout(saved.reading) != _layout(settings):
+            # Other digits or dials, not saved yet: the lead the sensor learns again with them.
+            leads = await asyncio.to_thread(rt._restore_wheel_leads, body.sensor_id, settings)
+        ahead = readers.wheel_lead(leads)
     try:
         text, used = await rt.read_number(image, body.roi.normalised() if body.roi else None, settings, ahead)
     except Exception as err:  # noqa: BLE001

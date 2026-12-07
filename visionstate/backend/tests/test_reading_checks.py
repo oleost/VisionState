@@ -4,6 +4,7 @@ Review during a check, the wheel lead it restores and what a turning dial sends 
 import asyncio
 import json
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -123,6 +124,36 @@ def test_a_value_confirmed_in_review_during_a_check_stays(runtime):  # noqa: F81
     asyncio.run(run())
 
 
+def test_a_check_dropped_for_a_value_confirmed_shows_no_verdict(runtime, monkeypatch):  # noqa: F811
+    """Confirmed while the check encoded its picture: the check was dropped, but the page showed its
+    verdict (judged by the value before) next to the value confirmed."""
+    from visionstate.engine import reading as engine_reading
+
+    rt = runtime
+    sensor_id = add_sensor(rt, "reading", {"mode": "value", "display": "lcd", "digits": 4})
+    cfg = rt.load_sensor(sensor_id)
+    rt._send = AsyncMock()
+    rt._camera_changed = AsyncMock(return_value=False)
+    live = rt.live_state(sensor_id)
+
+    async def read_number(image, roi, settings, ahead=None):
+        return readers.Text("1300", 0.99, {}), image
+
+    def encode(image, quality):  # the answer in Review comes meanwhile
+        live.anchors += 1
+        return b"jpeg"
+
+    rt.read_number = read_number
+    monkeypatch.setattr(engine_reading.imaging, "encode_jpeg", encode)
+
+    async def run():
+        live.reading_restored, live.debouncer.published = True, "1200"
+        await rt._run_reading(cfg, Image.new("RGB", (32, 16)))
+        assert live.reading is None and live.reading_image is None
+
+    asyncio.run(run())
+
+
 def test_a_restart_learns_the_wheel_lead_from_what_the_checks_learn_it_from(runtime):  # noqa: F811
     """After a restart the lead came from spot checks (the same standing value many times) and from
     readings marked misread too, not only the new values the running sensor learned it from."""
@@ -188,6 +219,39 @@ def test_a_turning_dial_does_not_send_its_needle_as_an_attribute(runtime):  # no
     assert len(attributes) == 2 and attributes[0] == attributes[1] and "read_text" not in attributes[0]
 
 
+def test_a_mode_changed_and_back_before_a_check_starts_over_too(runtime):  # noqa: F811
+    """Value, counter, value again before a check: the database forgot the value, the next check
+    saw no other mode and kept it in memory, and after a restart it was gone."""
+    rt = runtime
+    sensor_id = add_sensor(rt, "reading", {"mode": "value"})
+    cfg = rt.load_sensor(sensor_id)
+    live = rt.live_state(sensor_id)
+    live.reading_mode, live.debouncer.published, live.reading_restored = "value", "1200", True
+    anchors = live.anchors
+    rt.reading_mode_changed(sensor_id)
+    rt.reading_mode_changed(sensor_id)
+    assert live.anchors > anchors  # a check under way is dropped
+    asyncio.run(rt._start_mode(cfg))
+    assert live.debouncer.published is None and not live.reading_restored and live.reading_mode == "value"
+
+
+def test_a_check_in_the_old_mode_stores_nothing_of_its_value(runtime):  # noqa: F811
+    """A counter check under way when the sensor was made a value stored its value after the change
+    forgot it: after a restart before the next check, the value sensor judged by the counter's."""
+    from visionstate.db import Sensor
+
+    rt = runtime
+    sensor_id = add_sensor(rt, "reading", {"mode": "counter"})
+    with rt.db.session() as s:
+        s.get(Sensor, sensor_id).reading = {"mode": "value"}
+        forget_published(s, sensor_id)
+    rt._count_reading(sensor_id, None, None, Watch(seen_at=3e9, accepted_at=3e9), "500", "counter")
+    rt._record_reading(sensor_id, Image.new("RGB", (8, 8)), "500", 0.9, {}, True, None, "counter")
+    assert rt._restore_reading(sensor_id, Watch()) is None
+    rt._record_reading(sensor_id, Image.new("RGB", (8, 8)), "12", 0.9, {}, True, None, "value")
+    assert rt._restore_reading(sensor_id, Watch()) == "12"
+
+
 def test_a_mode_change_is_stored_for_after_a_restart(runtime):  # noqa: F811
     rt = runtime
     sensor_id = add_sensor(rt, "reading", {"mode": "counter"})
@@ -238,7 +302,13 @@ def test_the_settings_preview_reads_a_counter_as_the_sensor_does(app_settings):
         rt.read_number = read_number
         live = rt.live_state(99)
         live.wheel_leads.extend([1] * 60)
-        body = {"source_type": "http", "source": "x", "reading": {k: v for k, v in TWO_DIALS.items() if k in READ_IN}}
+        reading = {k: v for k, v in TWO_DIALS.items() if k in READ_IN}
+        rt.load_sensor = lambda sid: SimpleNamespace(reading=merge_reading(reading))
+        rt._restore_wheel_leads = lambda sid, settings: [2] * 60  # learned with other digits
+        body = {"source_type": "http", "source": "x", "reading": reading}
         assert client.post("/api/v1/preview/read", json=body | {"sensor_id": 99}).status_code == 200
         assert client.post("/api/v1/preview/read", json=body).status_code == 200
-    assert asked == [readers.wheel_lead([1] * 60), None]
+        # Other digits in the form, not saved: the lead the sensor learns again with them.
+        other = body | {"sensor_id": 99, "reading": reading | {"digits": int(merge_reading(reading)["digits"]) + 1}}
+        assert client.post("/api/v1/preview/read", json=other).status_code == 200
+    assert asked == [readers.wheel_lead([1] * 60), None, readers.wheel_lead([2] * 60)]

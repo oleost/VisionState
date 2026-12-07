@@ -48,8 +48,8 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
                 last_error = ""
             finally:
                 self._steps_running -= 1
-            if timeout is False:
-                return  # the sensor was deleted
+            if timeout is False or sensor_id in self._stopping:
+                return  # the sensor was deleted, or is being
             try:
                 await asyncio.wait_for(event.wait(), timeout=timeout)
             except TimeoutError:
@@ -275,12 +275,15 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
             with timing.step("decode"):
                 small = await asyncio.to_thread(imaging.decode_for_signature, data, cfg.roi)
         except (SourceError, OSError) as err:
+            # As a full check (run_once): the page and Home Assistant say the same.
+            if live.available is not False:
+                log.warning("Sensor %s: camera unavailable: %s", cfg.slug, err)
             live.available, live.error = False, redact(str(err))
-            live.probe_failed = True
+            await self._send(cfg, topics(cfg.slug)["availability"], "offline", retain=True)
             return
-        if live.probe_failed:  # the camera answers again: no check may follow to say so
-            live.probe_failed = False
+        if live.available is False:  # the camera answers again: no check may follow to say so
             live.available, live.error = True, ""
+            await self._send(cfg, topics(cfg.slug)["availability"], "online", retain=True)
         # With a light, the probe frame (taken without it) is only for comparing: the check
         # itself takes a new frame in the light.
         lit = bool(cfg.triggers["light_entity"])

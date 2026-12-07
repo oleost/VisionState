@@ -176,6 +176,28 @@ def test_a_bundle_that_can_not_be_read_is_a_broken_bundle(tmp_path, broken):
         bundle.read_manifest(path)
 
 
+def test_a_bundle_with_damaged_data_is_a_broken_bundle(tmp_path):
+    """Damaged packed data (a download cut short) raised zlib.error, which no import or restore
+    took for a broken file: a server error."""
+    from visionstate import backup
+
+    for name, read in ((bundle.MANIFEST, bundle.read_manifest), (backup.MANIFEST, None)):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(name, json.dumps({"schema": 1, "format": 1, "sensor": {}, "pad": "x" * 500}))
+        data = bytearray(buffer.getvalue())
+        start = data.index(b"PK\x03\x04") + 30 + len(name)
+        data[start : start + 20] = b"\xff" * 20  # the packed data, not the headers
+        path = tmp_path / "broken.zip"
+        path.write_bytes(bytes(data))
+        with pytest.raises(ValueError, match="can not be read"):
+            if read is not None:
+                read(path)
+            else:
+                with zipfile.ZipFile(path) as archive:
+                    backup.read_manifest(archive)
+
+
 def test_an_own_sound_that_would_share_an_entity_gets_another_key():
     with pytest.raises(HTTPException):
         own_sound({"sounds": [], "custom": [{"key": "x", "name": "Frame"}]}, "frame")

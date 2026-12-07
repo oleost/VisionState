@@ -294,6 +294,8 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
     if body.states is not None:
         validate_states(body.states)
 
+    mode_changed: list[bool] = []
+
     def change() -> bool:
         with rt.db.session() as s:
             sensor = get_sensor(s, sensor_id)
@@ -339,6 +341,7 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
                 sensor.reading = body.reading.model_dump()
                 if merge_reading(sensor.reading)["mode"] != old_mode:
                     forget_published(s, sensor.id)  # a flow or a value is no number to judge a counter by
+                    mode_changed.append(True)
             if body.sound is not None:
                 # Merged, so own sounds (made by teaching) and fields an older UI does not send stay.
                 sound = {**(sensor.sound or {}), **body.sound.stored(exclude_unset=True)}
@@ -360,6 +363,8 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
 
     await _remove_from_home_assistant(rt, sensor_id, body)
     retrain = await asyncio.to_thread(change)
+    if mode_changed:
+        rt.reading_mode_changed(sensor_id)
     await rt.sensor_updated(sensor_id, retrain=retrain)
     return await asyncio.to_thread(get_one, sensor_id, request)
 
@@ -377,6 +382,7 @@ async def delete_sensor(sensor_id: int, request: Request) -> Response:
         with rt.db.session() as s:
             s.delete(get_sensor(s, sensor_id))
 
+    await rt.stop_loop(sensor_id)  # a check under way finishes first: nothing of it is left behind
     await asyncio.to_thread(delete)
     await rt.sensor_deleted(sensor_id, cfg.descriptor)
     return Response(status_code=204)
