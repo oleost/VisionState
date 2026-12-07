@@ -484,7 +484,11 @@ times its busiest shower) rejected right readings after a 35-minute update.
   value) on a rejected reading newer than the last accepted one: that value becomes the last one
   (`engine.reading.anchor_reading`). It is also the way out for a counter stuck above its real
   value, the "went down" lock — never automatic, as Home Assistant takes a counter going down
-  for a reset.
+  for a reset. A check that was under way when the answer came is dropped: it judged by the value
+  before.
+- A sensor given another mode (a counter made a value, a turning dial a counter) starts over: what
+  it published, its limit and its rate say nothing about the new readings. `engine.reading.forget_published`
+  stores that, so a restart does not bring the old value back either.
 - The limit's state (`reading_watch`) is stored with every reading, so a restart knows how long
   the app was away. Counters made before the limit (schema v14, and importing an older export:
   `db.keep_change_step`) keep theirs as `fixed`: the old `max_step` per check interval, as a rate.
@@ -510,7 +514,8 @@ wheel turns freely, every other wheel stands on its digit plus how far its right
 past 9. Wheels at rest may sit one bin off (`READING["wheel_slack_bins"]`), and all wheels may
 appear shifted together by up to `wheel_max_shift_bins` (a region drawn a little above or below
 the digits) at a cost of `wheel_shift_penalty` per bin. The last wheel is rounded to the nearest
-digit; the confidence is the mean probability per wheel (`"confidence": "mean"`). wheels-v2 also
+digit; the confidence is the mean probability per wheel (`"confidence": "mean"`; with pointer
+dials, each wheel's share where the dials let it stand, as the decode counted it). wheels-v2 also
 reads every cell with half a cell of the frame on each side (`"context"`,
 `readers.wheel_context_cells`) and averages both, and its confidence is the weakest wheel's
 (`"confidence": "weakest"`). It always returns `digits` digits, so
@@ -831,7 +836,8 @@ match: `m3` with `water` made the value entity disappear without a word), so `mq
 unit as Home Assistant does when that is clear (`m3` → `m³`, `kwh` → `kWh`) and otherwise leaves the
 device class out (a warning in the log). The lists are `settings.HA_DEVICE_CLASS_UNITS`. Units
 without a device class are never touched: those entities exist, with history in their unit.
-Attributes: `read_text`, `rejected`, `last_trigger`. The button is "Read now".
+Attributes: `read_text` (not for a turning dial: its needle moves at every check, so it is only the
+raw reading), `rejected`, `last_trigger`. The button is "Read now".
 Four more entities exist only when chosen under the sensor's Settings → Home Assistant (below): *Raw reading* (`raw`, diagnostic), *Problem* (`problem`, enum of
 `settings.READING_PROBLEMS`, diagnostic), *Accepted (24 h)* (`accepted`, %, diagnostic, kept in
 memory and starting over after a restart) and, for counters only, *Rate* (`rate`: the change over

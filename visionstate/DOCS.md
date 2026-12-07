@@ -614,6 +614,9 @@ objects the region stays a border.
 | **Time left** | Countdowns like `1:25` on appliances | minutes (`1:25` = 85 min), device class *duration* |
 | **Flow** | A turning dial only: how fast it goes round | `measurement` in the flow unit of its unit (ft³/min, L/min, m³/h, kW …), plus *running* |
 
+A sensor given another mode starts over: its next good reading is its new value, not judged by the
+one it had in the old mode.
+
 - **Unit** and **Home Assistant type**: Home Assistant only takes certain units for a type
   (water: m³, L, gal, ft³, CCF, MCF). VisionState sends `m3` as `m³` and `kwh` as `kWh`; a unit
   the type does not take at all is sent without the type, so the entity still appears, only not

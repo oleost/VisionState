@@ -38,9 +38,10 @@ class RemindersMixin(PublishingMixin):
     def reminder_settings(self) -> dict:
         return merge_reminder(self.reminder_rules)
 
-    def set_reminder(self, rules: dict) -> None:
+    async def set_reminder(self, rules: dict) -> None:
         self.reminder_rules = merge_reminder(rules)
-        self.db.set_setting("reminder", self.reminder_rules)
+        await asyncio.to_thread(self.db.set_setting, "reminder", self.reminder_rules)
+        # On the loop, not in the thread: an asyncio.Event set from another thread may not wake it.
         self._reminder_wanted.set()  # turned off or made later: clear it now; earlier: send it now
 
     def _set_sent_at(self, sent_at: float | None) -> None:

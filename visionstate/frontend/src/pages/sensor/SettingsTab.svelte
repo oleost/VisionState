@@ -129,7 +129,7 @@
     dialBusy = true;
     dialError = '';
     try {
-      dialPreview = await api.previewRead(sourceType, source, roi, $state.snapshot(reading));
+      dialPreview = await api.previewRead(sourceType, source, roi, $state.snapshot(reading), sensor.id);
     } catch (err) {
       dialError = (err as Error).message;
     } finally {

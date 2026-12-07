@@ -266,6 +266,8 @@ READING = {
     "wheel_slack_bins": 1,
     "wheel_max_shift_bins": 2,
     "wheel_shift_penalty": 0.3,
+    # With pointer dials the shift is found from the wheels at rest alone, each bin of it costing this.
+    "dial_wheel_fit_penalty": 1.0,
     # Wheel readers whose confidence is the weakest wheel ("confidence": "weakest" in the
     # registry): a wheel's share is the model's probability within this many bins of where the
     # value puts it.
@@ -1202,6 +1204,11 @@ PUBLISH = {
 HA_ENTITIES_NOT_BY_DEFAULT = frozenset({"raw", "problem", "accepted", "rate", "reader_image"})
 
 RUNTIME = {
+    # MQTT: the wait before connecting again (six times that while no broker is configured), how
+    # long the broker may take to answer a connect (aiomqtt's own default) and to confirm a removal.
+    "mqtt_reconnect_s": 10.0,
+    "mqtt_connect_timeout_s": 10.0,
+    "mqtt_confirm_timeout_s": 10.0,
     "max_concurrent_inferences": 2,
     # Threads per model run (backbones.inference_threads) until the user chooses (Settings → AI model);
     # 0: one per core (backbones.cpu_cores).

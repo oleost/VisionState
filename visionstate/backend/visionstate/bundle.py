@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +16,8 @@ from .db import Database, Face, Person, Prediction, Sample, Sensor, Setting
 from .redact import has_credentials, redact
 from .settings import EXPORT_STRIP_CREDENTIALS, UPLOAD_LIMITS, VERSION
 from .storage import Storage
+
+log = logging.getLogger(__name__)
 
 BUNDLE_SCHEMA = 1
 MANIFEST = "manifest.json"
@@ -327,7 +330,11 @@ def export_readings(
             if not row.frame or not (path := storage.history_path(sensor_id, row.frame)).exists():
                 continue
             details = row.probs or {}
-            frame = imaging.decode(path.read_bytes())
+            try:
+                frame = imaging.decode(path.read_bytes())
+            except (OSError, ValueError) as err:  # removed meanwhile, or cut off (a power cut): left out
+                log.warning("Reading %d left out of the export: its frame could not be read: %s", row.id, err)
+                continue
             # Cut with the region it was read in; rows from before that was kept use today's region.
             region_then = "roi" in details
             roi = details["roi"] if region_then else current
@@ -431,7 +438,7 @@ def read_manifest(path: Path) -> dict:
         info = archive.getinfo(MANIFEST)
         if info.file_size > UPLOAD_LIMITS["max_manifest_mb"] * 1_000_000:
             raise ValueError("manifest.json is too large")
-        manifest = json.loads(archive.read(info))
+        manifest = json.loads(_member(archive, info))
     if not isinstance(manifest, dict) or not isinstance(manifest.get("sensor"), dict):
         raise ValueError("Not a VisionState bundle (no sensor in manifest.json)")
     schema = manifest.get("schema", 0)
@@ -447,4 +454,13 @@ def read_sample_bytes(path: Path, filename: str, folder: str = "samples") -> byt
         info = archive.getinfo(f"{folder}/{filename}")
         if info.file_size > UPLOAD_LIMITS["max_zip_member_mb"] * 1_000_000:
             raise ValueError(f"{filename} is too large")
+        return _member(archive, info)
+
+
+def _member(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """A file of an uploaded ZIP; one it can not read (encrypted, an unknown compression) is a
+    ValueError, which the import answers as a broken bundle."""
+    try:
         return archive.read(info)
+    except (RuntimeError, NotImplementedError) as err:
+        raise ValueError(f"{info.filename} can not be read: {err}") from err

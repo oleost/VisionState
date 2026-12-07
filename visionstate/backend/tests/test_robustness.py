@@ -647,7 +647,7 @@ def test_mqtt_bridge_reconnects_after_an_unexpected_error(tmp_path, monkeypatch,
 
     monkeypatch.setattr(aiomqtt, "Client", FakeClient)
     monkeypatch.setattr(mqtt, "resolve_config", config)
-    monkeypatch.setattr(mqtt, "RECONNECT_DELAY_S", 0.01)
+    monkeypatch.setitem(vs_settings.RUNTIME, "mqtt_reconnect_s", 0.01)
     connects = []
 
     async def on_connect():

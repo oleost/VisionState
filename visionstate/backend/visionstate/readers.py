@@ -262,6 +262,7 @@ def decode(probs: np.ndarray, chars: list[str]) -> Text:
 
 
 WHEEL_CONFIDENCES = ("mean", "weakest")  # see WheelReader.confidence
+WHEEL_BINS = 100  # positions around a wheel: 0.1 of a digit each (the decode and lead_sample count so)
 
 
 @dataclass(frozen=True)
@@ -298,6 +299,8 @@ class WheelReaderSpec:
             raise ValueError(f"Wheel reader {self.id}: unknown confidence {self.confidence!r}")
         if self.context < 0 or (self.context > 0) != (self.context_width > 0):
             raise ValueError(f"Wheel reader {self.id}: context and context_width go together")
+        if self.bins != WHEEL_BINS:  # the decode and the dials take a bin as 0.1 of a digit
+            raise ValueError(f"Wheel reader {self.id}: {self.bins} bins, the decoding needs {WHEEL_BINS}")
 
 
 def load_wheel_registry() -> tuple[str, dict[str, WheelReaderSpec]]:
@@ -683,7 +686,8 @@ class WheelReader:
             # The wheels at rest say how far the region is off, not the last one, which may be
             # turning: shifted to fit the needle, a wheel standing on 9 would pass for one on 8.8.
             tenth = bins // 10
-            fit = {s: logp[: digits - 1, s % tenth :: tenth].max(axis=1).sum() - abs(s) for s in shifts}
+            cost = READING["dial_wheel_fit_penalty"]
+            fit = {s: logp[: digits - 1, s % tenth :: tenth].max(axis=1).sum() - cost * abs(s) for s in shifts}
             shifts = [max(shifts, key=lambda s: fit[s])]
         for shift in shifts:
             if extra:  # shifted before the weights: which place a position fits depends on its digit
@@ -715,7 +719,12 @@ class WheelReader:
         dial_p = [
             min(1.0, float(dial_probs[k, (b + near) % bins].sum()) * needles[k].ends) for k, b in enumerate(at[digits:])
         ]
-        wheel_score = sum(float(logp[k, (b + shift) % bins]) for k, b in enumerate(at[:digits]))
+        # With dials, a wheel counts with all of it that fits where the value puts it (``p``): one
+        # still on its digit while the dial is nearly round is where it may be, not unsure.
+        if extra:
+            wheel_score = sum(math.log(max(share, 1e-12)) for share in p)
+        else:
+            wheel_score = sum(float(logp[k, (b + shift) % bins]) for k, b in enumerate(at[:digits]))
         wheel_score -= READING["wheel_shift_penalty"] * abs(shift)
         confidence = self.confidence(wheel_score, p) * min(dial_p, default=1.0)
         if extra:

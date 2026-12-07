@@ -751,13 +751,14 @@ export interface Sensor {
   /** Off: it has no entities in Home Assistant at all. */
   in_ha: boolean;
   /** What can be chosen under its Settings → Home Assistant. */
-  ha_entities: HaEntity[];
+  ha_entities: HaEntityOption[];
   triggers: Triggers;
   /** Set when the source is an ESP32 camera of ours (esphome/): only then its set-up can be chosen. */
   camera: SensorCamera | null;
   review: ReviewOverrides;
   review_effective: ReviewRules;
-  entity_id: string;
+  /** The sensor's main entity in Home Assistant; null when it sends none (not in Home Assistant). */
+  entity_id: string | null;
   entity_ids: string[];
   states: StateDef[];
   objects: SensorObjects | null;
@@ -771,7 +772,8 @@ export interface Sensor {
   counts: Counts;
 }
 
-export interface HaEntity {
+/** One of a sensor's entities on its Home Assistant tab: whether it is sent, and what it is. */
+export interface HaEntityOption {
   id: string;
   name: string;
   on: boolean;
@@ -963,6 +965,7 @@ export interface Status {
   supervised: boolean;
 }
 
+/** GET /entities: an entity of Home Assistant, to pick one from. */
 export interface HaEntity {
   entity_id: string;
   name: string;
@@ -1101,7 +1104,7 @@ export interface BackboneInfo {
 /** The AI models a user chooses, by their list in GET /settings. */
 export type ModelKind = 'backbones' | 'detectors' | 'face_models' | 'plate_models' | 'readers';
 
-/** GET /storage: disk use and the history limits (whichever is reached first applies). */
+/** A part of a full backup (settings.BACKUP_PARTS). */
 export type BackupPart = 'sensors' | 'samples' | 'faces' | 'history' | 'models';
 
 /** GET /backup: bytes on disk per part, and the free space. */
@@ -1120,6 +1123,7 @@ export interface RestoreResult {
   masked: { id: number; name: string }[];
 }
 
+/** GET /storage: disk use and the history limits (whichever is reached first applies). */
 export interface StorageInfo {
   history_bytes: number;
   history_frames: number;

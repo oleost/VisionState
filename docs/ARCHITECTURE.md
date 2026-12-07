@@ -213,7 +213,9 @@ config in the builder of its kind in `mqtt.py` (`_state_entities`, `_object_enti
 `_reading_entities`; every sensor's: `discovery_messages`), when it can be chosen its line in
 `mqtt.entity_options`, the value from the engine through `self._send`, removal in
 `MqttBridge.remove_discovery`. Unique IDs and topics are never changed once released (entity IDs
-in Home Assistant hang on them).
+in Home Assistant hang on them). A sensor's own entity id goes in `mqtt.SENSOR_ENTITY_IDS`, so no
+object class, own label, person, car or sound gets it as its key (`mqtt.key_clashes`); a topic Home
+Assistant sends commands on goes in `mqtt.COMMAND_TOPICS`, so removing a sensor never empties it.
 
 **A new column**: the field in `db.py`, a new `SCHEMA_VERSION` with its entry in `MIGRATIONS`, and
 a test that an old database is upgraded (see `tests/test_entity_ids.py`). Then a backup made by the

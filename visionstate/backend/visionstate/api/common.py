@@ -146,8 +146,8 @@ class Roi(BaseModel):
 
 
 ENTITY_ID = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
-_tlo = {k: v[0] for k, v in TRIGGER_LIMITS.items()}
-_thi = {k: v[1] for k, v in TRIGGER_LIMITS.items()}
+_trlo = {k: v[0] for k, v in TRIGGER_LIMITS.items()}
+_trhi = {k: v[1] for k, v in TRIGGER_LIMITS.items()}
 
 
 def valid_light(value: str) -> str:
@@ -190,20 +190,22 @@ class Triggers(BaseModel):
     entities: list[str] = Field(default_factory=list, max_length=TRIGGER_MAX_ENTITIES)
     only_states: dict[str, str] = Field(default_factory=dict)
     burst_interval_s: float = Field(
-        TRIGGER_DEFAULTS["burst_interval_s"], ge=_tlo["burst_interval_s"], le=_thi["burst_interval_s"]
+        TRIGGER_DEFAULTS["burst_interval_s"], ge=_trlo["burst_interval_s"], le=_trhi["burst_interval_s"]
     )
     burst_duration_s: float = Field(
-        TRIGGER_DEFAULTS["burst_duration_s"], ge=_tlo["burst_duration_s"], le=_thi["burst_duration_s"]
+        TRIGGER_DEFAULTS["burst_duration_s"], ge=_trlo["burst_duration_s"], le=_trhi["burst_duration_s"]
     )
     change_detection: bool = TRIGGER_DEFAULTS["change_detection"]
     change_interval_s: float = Field(
-        TRIGGER_DEFAULTS["change_interval_s"], ge=_tlo["change_interval_s"], le=_thi["change_interval_s"]
+        TRIGGER_DEFAULTS["change_interval_s"], ge=_trlo["change_interval_s"], le=_trhi["change_interval_s"]
     )
-    change_share: float = Field(TRIGGER_DEFAULTS["change_share"], ge=_tlo["change_share"], le=_thi["change_share"])
+    change_share: float = Field(TRIGGER_DEFAULTS["change_share"], ge=_trlo["change_share"], le=_trhi["change_share"])
     light_entity: str = TRIGGER_DEFAULTS["light_entity"]
-    light_delay_s: float = Field(TRIGGER_DEFAULTS["light_delay_s"], ge=_tlo["light_delay_s"], le=_thi["light_delay_s"])
+    light_delay_s: float = Field(
+        TRIGGER_DEFAULTS["light_delay_s"], ge=_trlo["light_delay_s"], le=_trhi["light_delay_s"]
+    )
     light_when: str = TRIGGER_DEFAULTS["light_when"]  # settings.LIGHT_WHEN
-    flash_level: int = Field(TRIGGER_DEFAULTS["flash_level"], ge=_tlo["flash_level"], le=_thi["flash_level"])
+    flash_level: int = Field(TRIGGER_DEFAULTS["flash_level"], ge=_trlo["flash_level"], le=_trhi["flash_level"])
     # An ESP32 camera of ours: its settings for this sensor; None: its kind's preset.
     camera: CameraSettingsIn | None = None
 

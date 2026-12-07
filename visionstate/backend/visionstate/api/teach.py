@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from .. import detectors, imaging, teach
 from ..db import Person, Prediction, Sample
 from ..engine import Runtime, household_cars, with_shared
+from ..mqtt import key_clashes
 from ..settings import (
     FACE_UNKNOWN_KEY,
     HISTORY,
@@ -67,7 +68,7 @@ def own_label(objects: dict, name: str, parent: str, people: set[str]) -> dict:
     taken = set(detectors.LABELS.by_key) | {label["key"] for label in objects["custom"]} | RESERVED_KEYS | people
     base = slugify(name, "label")
     key, n = base, 2
-    while key in taken:
+    while key_clashes(key, taken):
         key, n = f"{base}_{n}", n + 1
     return {"key": key, "name": name, "parent": parent}
 
@@ -354,7 +355,7 @@ def import_custom(stored: object) -> list[dict]:
         except KeyError, TypeError:
             continue
         taken = set(detectors.LABELS.by_key) | {label["key"] for label in labels} | RESERVED_KEYS
-        if item.get("face") or item.get("car") or slugify(key, "") != key or key in taken or not name:
+        if item.get("face") or item.get("car") or slugify(key, "") != key or key_clashes(key, taken) or not name:
             continue
         if parent not in detectors.LABELS.by_key or len(labels) >= TEACH["max_labels"]:
             continue

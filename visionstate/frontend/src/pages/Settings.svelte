@@ -140,7 +140,10 @@
         plateModel !== info.plate_model ||
         threads !== info.inference_threads),
   );
-  const threadChoices = $derived(info ? Array.from({ length: info.threads_max }, (_, i) => i + 1) : []);
+  // Up to one per CPU; a choice above that (made on a machine with more, restored here) stays shown.
+  const threadChoices = $derived(
+    info ? Array.from({ length: Math.max(info.threads_max, info.inference_threads) }, (_, i) => i + 1) : [],
+  );
 
   async function save() {
     saving = true;

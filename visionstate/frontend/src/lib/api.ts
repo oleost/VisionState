@@ -217,8 +217,12 @@ export const api = {
     return { frameId: resp.headers.get('X-Frame-Id'), url: URL.createObjectURL(await resp.blob()) };
   },
   /** What the number reader makes of a fresh frame's region (new sensor wizard). */
-  previewRead: (sourceType: string, source: string, roi: Roi | null, reading: ReadingSettings) =>
-    request<ReadPreview>('preview/read', send('POST', { source_type: sourceType, source, roi, reading })),
+  // sensorId: a sensor's own settings (a counter read as it reads, with the wheel lead it learned).
+  previewRead: (sourceType: string, source: string, roi: Roi | null, reading: ReadingSettings, sensorId?: number) =>
+    request<ReadPreview>(
+      'preview/read',
+      send('POST', { source_type: sourceType, source, roi, reading, sensor_id: sensorId ?? null }),
+    ),
   /** The upright reading region before it is split into digit wheels. */
   previewReadingRegion: (sourceType: string, source: string, roi: Roi | null, straighten: boolean, signal: AbortSignal) =>
     request<{ image: string; width: number; height: number }>('preview/reading-region', {

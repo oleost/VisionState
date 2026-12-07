@@ -9,7 +9,7 @@ import time
 from datetime import UTC, date, datetime, timedelta
 
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .. import change_limit, imaging, readers, timing, turns
@@ -21,7 +21,7 @@ from .base import RuntimeBase
 from .logic import percent, reading_verdict, trigger_for_ha
 from .models import ModelsMixin
 from .publishing import PublishingMixin
-from .state import SensorConfig
+from .state import Debouncer, SensorConfig
 
 log = logging.getLogger(__name__)
 
@@ -37,17 +37,20 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         another value changing more than ``max_step``; a mechanical counter read with another
         number of digits than it has wheels) are rejected: the last value stays and the rejected
         reading is kept in the history and sent to the review queue — once while the same one waits
-        there (same reason and value: _repeat_rejected). A
-        counter's readings over its limit are accepted after all when enough of them agree.
+        there (same reason and value: _repeat_rejected). A counter's readings over its limit stay
+        rejected however many agree, until a reading is confirmed in Review (anchor_reading); a
+        check under way when that happens is dropped, as it judged by the value before.
         Every reading is counted per day (Quality tab).
         ``lit``: the frame was taken with the sensor's light switched on (kept with the reading).
         """
         live = self.live_state(cfg.id)
         settings = cfg.reading
+        await self._start_mode(cfg)
         if settings["mode"] == "flow":
             await self._run_flow(cfg, image, lit)
             return
         counter = settings["mode"] == "counter"
+        anchors = live.anchors
         if not live.reading_restored:
             live.reading_restored = True
             restored = await asyncio.to_thread(self._restore_reading, cfg.id, live.watch)
@@ -66,18 +69,20 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             live.error = f"Number reader unavailable: {redact(str(err))}"
             return
         now = time.time()
-        last = float(live.debouncer.published) if live.debouncer.published is not None else None
-        text = readers.settle_turning_wheel(text, last, settings)
-        value = readers.parse(text.text, settings)
         watch = live.watch
         limit = None
         if counter:
             change_limit.advance(watch, now, cfg.interval_s)
             await asyncio.to_thread(self._learn_limit, cfg.id, watch, now)
             limit = change_limit.limit(settings, watch.learned, watch.budget_s)
-            # Dials or decimals changed: a value of whole m³ says too little to judge a finer one by.
-            if not readers.same_precision(live.debouncer.published, settings):
-                last = None
+        if live.anchors != anchors:
+            return  # a value was confirmed in Review meanwhile: this reading was judged by the one before
+        last = float(live.debouncer.published) if live.debouncer.published is not None else None
+        # Dials or decimals changed: a value of whole m³ says too little to judge a finer one by.
+        if counter and not readers.same_precision(live.debouncer.published, settings):
+            last = None
+        text = readers.settle_turning_wheel(text, last, settings)
+        value = readers.parse(text.text, settings)
         reason, settling = reading_verdict(text, value, last, cfg.threshold, settings, limit)
         # Over the limit stays rejected, however many readings agree: only an answer in Review moves it on.
         if counter and reason in change_limit.IMPLAUSIBLE and value is not None and last is not None:
@@ -91,7 +96,10 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             "settling": settling,
             "at": now,
         }
-        live.reading_image = reader_jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
+        reader_jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
+        if live.anchors != anchors:
+            return
+        live.reading_image = reader_jpeg
         live.top, live.confidence = shown, text.score
 
         changed = False
@@ -125,6 +133,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         The flow is not restored after a restart: it is what the dial does now."""
         live = self.live_state(cfg.id)
         settings = cfg.reading
+        await self._start_mode(cfg)
         live.reading_restored = True
         if await self._camera_changed(cfg, image, lit):
             return
@@ -173,6 +182,26 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         await self._publish_reading(cfg, image, reader_jpeg, text, None, reason, now)  # raw: the needle
         await self._keep_reading(cfg, image, text, published if reason is None else None, reason, changed, lit)
 
+    async def _start_mode(self, cfg: SensorConfig) -> None:
+        """A sensor checked in another mode than its last check (a counter made a value, a turning dial
+        a counter) starts over: what it published, its limit, rate and turns say nothing about the new
+        readings. Seen here, not when the settings are saved: a check may have started with them
+        already. The value is forgotten in the database again (api.sensors did it with the change),
+        as a check in the old mode may have stored its own since (_count_reading)."""
+        live = self.live_state(cfg.id)
+        mode = cfg.reading["mode"]
+        if live.reading_mode is not None and live.reading_mode != mode:
+            live.debouncer, live.watch, live.turns = Debouncer(), change_limit.Watch(), turns.Turns()
+            live.rate_samples.clear()
+            live.wheel_leads.clear()
+            live.reading_restored = False
+            await asyncio.to_thread(self._forget_published, cfg.id)
+        live.reading_mode = mode
+
+    def _forget_published(self, sensor_id: int) -> None:
+        with self.db.session() as s:
+            forget_published(s, sensor_id)
+
     async def _camera_changed(self, cfg: SensorConfig, image: Image.Image, lit: bool) -> bool:
         """Hold the readings while the camera's picture has another size than the region was drawn on.
 
@@ -218,8 +247,10 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             await asyncio.to_thread(self._record_reading, cfg.id, image, None, 0.0, details, False)
             await self.camera_notice(cfg, held)
         live.reading = {"text": "", "score": 0.0, "value": None, "reason": CAMERA_CHANGED, "settling": False, "at": now}
-        crop = imaging.region_image(image, cfg.roi, cfg.reading["straighten"])
-        live.reading_image = await asyncio.to_thread(imaging.encode_jpeg, crop, 85)
+        straighten = cfg.reading["straighten"]
+        live.reading_image = await asyncio.to_thread(
+            lambda: imaging.encode_jpeg(imaging.region_image(image, cfg.roi, straighten), 85)
+        )
         await asyncio.to_thread(self._count_reading, cfg.id, CAMERA_CHANGED)
         await self._publish_reading(cfg, image, live.reading_image, readers.Text("", 0.0), None, CAMERA_CHANGED, now)
         return True
@@ -269,29 +300,29 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         ``reader_jpeg`` is what the reader saw (the region after display processing)."""
         live = self.live_state(cfg.id)
         t = topics(cfg.slug)
+        flow = cfg.reading["mode"] == "flow"
         if live.debouncer.published is not None:
             await self._send(cfg, t["state"], live.debouncer.published, retain=True)
         await self._send(cfg, t["confidence"], percent(text.score), retain=True)
-        await self._send(
-            cfg,
-            t["attributes"],
-            {
-                "read_text": text.text,
-                "rejected": reason,
-                "last_trigger": trigger_for_ha(live.last_trigger),
-            },
-            retain=True,
-        )
-        flow = cfg.reading["mode"] == "flow"
+        # A turning dial's read is its needle, which moves at every check while it turns: it is only
+        # in the raw reading (a diagnostic), or every check would be a new row in Home Assistant.
+        attributes = {"rejected": reason, "last_trigger": trigger_for_ha(live.last_trigger)}
+        if not flow:
+            attributes = {"read_text": text.text, **attributes}
+        await self._send(cfg, t["attributes"], attributes, retain=True)
         running = readers.running(live.debouncer.published)
         if flow and live.debouncer.published is not None:
             await self._send(cfg, t["running"], "ON" if running else "OFF", retain=True)
         # A turning dial's needle moves at every check while it runs: its pictures go when it starts
         # or stops, or its problem changes (Home Assistant keeps every new picture).
         shows = (running, reason) if flow else (live.debouncer.published, text.text, reason)
-        crop = imaging.region_image(image, cfg.roi, cfg.reading["straighten"])
-        exif = imaging.frame_exif(timing.captured_at(), imaging.region_box(cfg.roi))
-        await self._send_on_change(cfg, t["image"], shows, lambda: imaging.encode_jpeg(crop, 80, exif))
+        captured, roi, straighten = timing.captured_at(), cfg.roi, cfg.reading["straighten"]
+
+        def picture() -> bytes:  # only made when it is sent (in a thread: a straightened region is warped)
+            crop = imaging.region_image(image, roi, straighten)
+            return imaging.encode_jpeg(crop, 80, imaging.frame_exif(captured, imaging.region_box(roi)))
+
+        await self._send_on_change(cfg, t["image"], shows, picture)
         await self._send_on_change(cfg, t["reader_image"], shows, lambda: reader_jpeg)
         await self._send_reading_diagnostics(cfg, text.text, shown, reason, now)
         timing.lap("publish")
@@ -409,13 +440,18 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
     def _restore_wheel_leads(self, sensor_id: int, settings: dict) -> list[int]:
         """After a restart: what a counter's last accepted new values with pointer dials said about how
         far its last wheel runs ahead of the ×0.1 dial (readers.lead_sample), oldest first — those read
-        with as many digits and dials as it has now."""
+        with as many digits and dials as it has now, and not marked misread in Review."""
         digits = int(settings["digits"])
         length = digits + extra_digits(settings)
         with self.db.session() as s:
             rows = s.scalars(
                 select(Prediction.probs)
-                .where(Prediction.sensor_id == sensor_id, Prediction.published_key.is_not(None))
+                .where(
+                    Prediction.sensor_id == sensor_id,
+                    Prediction.published_key.is_not(None),
+                    Prediction.is_change.is_(True),  # as the checks learn it: new values, not spot checks
+                    or_(Prediction.read_ok.is_(None), Prediction.read_ok.is_(True)),  # not misread
+                )
                 .order_by(Prediction.created_at.desc())
                 .limit(READING["dial_wheel_lead_samples"])
             ).all()
@@ -446,7 +482,10 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             if stored is not None:
                 watch.seen_at, watch.accepted_at = stored.seen_at, stored.accepted_at
                 watch.budget_s, watch.held = stored.budget_s, stored.held
-                if stored.value is not None and (at is None or (stored.accepted_at or 0.0) >= at):
+                # A value of None stored after the history's: the mode changed (forget_published).
+                if (stored.value is not None or stored.accepted_at is not None) and (
+                    at is None or (stored.accepted_at or 0.0) >= at
+                ):
                     value = stored.value
             else:
                 watch.seen_at = watch.accepted_at = at
@@ -458,6 +497,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         Later readings are checked against it (a counter stuck on a value read too high, or held
         by its limit, goes on from there), and Home Assistant gets it."""
         live = self.live_state(sensor_id)
+        live.anchors += 1  # a check under way judged by the value before: it is dropped
         live.debouncer.published, live.debouncer.candidate, live.debouncer.count = value, None, 0
         now = time.time()
         watch = live.watch
@@ -537,3 +577,10 @@ def _store_watch(s: Session, sensor_id: int, watch: change_limit.Watch, value: s
 def _epoch(at: datetime) -> float:
     """Epoch seconds of a time from the database (SQLite keeps no time zone: they are UTC)."""
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp()
+
+
+def forget_published(s: Session, sensor_id: int) -> None:
+    """A reading sensor's mode changed (a counter made a value, a turning dial a counter): what it
+    published is no number to judge the new readings by, also after a restart (_restore_reading)."""
+    now = time.time()
+    _store_watch(s, sensor_id, change_limit.Watch(seen_at=now, accepted_at=now), None)

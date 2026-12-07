@@ -201,7 +201,8 @@ class Runtime(BenchmarkMixin, HistoryMixin, RemindersMixin):
     async def _relearn_wheel_leads(self, cfg: SensorConfig) -> None:
         """A counter's settings changed: how far its last wheel runs ahead of its dial is learned
         again from the values it accepted with as many digits and dials as it has now (as after a
-        restart: _restore_wheel_leads), not kept from what it had before (another meter, other dials)."""
+        restart: _restore_wheel_leads), not kept from what it had before (another meter, other dials).
+        Another mode is its check's to see (engine.reading._start_mode): one may be under way already."""
         live = self.live.get(cfg.id)
         if live is None or not live.reading_restored:
             return  # restored at its next check

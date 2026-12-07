@@ -11,7 +11,7 @@ import asyncio
 import pytest
 
 from visionstate import mqtt
-from visionstate.settings import Settings
+from visionstate.settings import RUNTIME, Settings
 
 CONNACK = b"\x20\x02\x00\x00"  # MQTT 3.1.1: connection accepted
 
@@ -51,8 +51,8 @@ class LateBroker:
 
 @pytest.mark.parametrize("delay", [0.6, 1000.0], ids=["answers late", "never answers"])
 def test_failed_connects_leave_no_connection_open(tmp_path, monkeypatch, delay):
-    monkeypatch.setattr(mqtt, "CONNECT_TIMEOUT_S", 0.2)
-    monkeypatch.setattr(mqtt, "RECONNECT_DELAY_S", 0.3)
+    monkeypatch.setitem(RUNTIME, "mqtt_connect_timeout_s", 0.2)
+    monkeypatch.setitem(RUNTIME, "mqtt_reconnect_s", 0.3)
 
     async def run() -> tuple[int, int, str]:
         broker = LateBroker(delay)

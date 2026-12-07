@@ -24,10 +24,12 @@ from .settings import (
     PLATE_EVENTS,
     READING_PROBLEMS,
     READING_RATE_UNITS,
+    RUNTIME,
     SUPERVISOR_URL,
     UNKNOWN_STATE,
     VERSION,
     Settings,
+    merge_reading,
     value_decimals,
 )
 
@@ -35,9 +37,6 @@ log = logging.getLogger(__name__)
 
 BRIDGE_AVAILABILITY = f"{APP_SLUG}/status"
 ONLINE, OFFLINE = "online", "offline"
-RECONNECT_DELAY_S = 10
-CONNECT_TIMEOUT_S = 10  # how long the broker may take to answer a connect (aiomqtt's own default)
-CONFIRM_TIMEOUT_S = 10  # how long the broker may take to confirm a removal
 SNAPSHOT_SUFFIX = "_snapshot"  # the entity of an object's snapshot: "<key>_snapshot"
 IDENTIFIED_SUFFIX = "_identified"  # a car's "identified by" entity: "<key>_identified"
 # Its states: how the car is known in the last check, or not there.
@@ -56,7 +55,7 @@ def topics(slug: str) -> dict[str, str]:
         "confidence": f"{base}/confidence",
         "image": f"{base}/image",
         "availability": f"{base}/availability",
-        "classify": f"{base}/classify/set",
+        "classify": f"{base}/classify/set",  # commands: COMMAND_TOPICS
         "enabled_set": f"{base}/enabled/set",
         "enabled": f"{base}/enabled",
         # reading sensors: diagnostic entities (off by default in Home Assistant)
@@ -70,6 +69,26 @@ def topics(slug: str) -> dict[str, str]:
         # object sensors that read licence plates: an event per car of the household or unknown plate
         "plate": f"{base}/plate",
     }
+
+
+COMMAND_TOPICS = ("classify", "enabled_set")  # topics(): what Home Assistant sends to us
+# The ids of a sensor's own entities (entity_options, sensor.off()): no object class, own label,
+# person, car or sound may have one of them as its key, or the two would be one option.
+SENSOR_ENTITY_IDS = frozenset({"state", "confidence", "frame", "classify", "enabled", "plate"})
+
+
+def object_entity_ids(key: str) -> set[str]:
+    """The ids of the entities one object class (or own label, person, car) of an object sensor has."""
+    return {key, f"{key}_count", f"{key}{SNAPSHOT_SUFFIX}", f"{key}{IDENTIFIED_SUFFIX}"}
+
+
+def key_clashes(key: str, taken: set[str], objects: bool = True) -> bool:
+    """Whether a new key would share an entity id with a sensor's own entities or with the keys
+    ``taken``: an own label "Car count" (``car_count``) is the car's count; ``objects``: the keys are
+    objects' (with their count, snapshot and "identified by"), else sounds' (one entity each)."""
+    forms = object_entity_ids if objects else (lambda k: {k})
+    used = set(SENSOR_ENTITY_IDS).union(*(forms(k) for k in taken))
+    return bool(forms(key) & used)
 
 
 def object_topics(slug: str, key: str) -> dict[str, str]:
@@ -220,7 +239,7 @@ def entity_options(sensor: SensorDescriptor) -> list[dict]:
             "accepted": "Accepted (24 h)",
             "reader_image": "Reader image",
         }
-        mode = (sensor.reading or {}).get("mode")
+        mode = merge_reading(sensor.reading)["mode"]
         if mode == "counter":
             diagnostics["rate"] = "Rate"
         if mode == "flow":
@@ -233,8 +252,9 @@ def entity_options(sensor: SensorDescriptor) -> list[dict]:
 
 
 def _value_topics(payload: dict) -> set[str]:
-    """The topics an entity's discovery config uses."""
-    return {value for key, value in payload.items() if key.endswith("_topic")}
+    """The topics an entity's discovery config sends values on (not the ones it takes commands on:
+    an empty message there would be a command to ourselves)."""
+    return {value for key, value in payload.items() if key.endswith("_topic") and key != "command_topic"}
 
 
 def muted_topics(sensor: SensorDescriptor) -> set[str]:
@@ -402,7 +422,7 @@ def _reading_entities(d: _Discovery) -> list[tuple[str, dict]]:
     """A reading sensor: its value and the confidence, and diagnostics (raw reading, problem,
     accepted share, reader image) for those who choose them, e.g. for leak detection. A counter
     also gets its rate."""
-    reading, t = d.sensor.reading or {}, d.t
+    reading, t = merge_reading(d.sensor.reading), d.t
     # Diagnostic entities, there when chosen on the sensor's Home Assistant tab.
     hidden = {"entity_category": "diagnostic"}
     value = {"name": None, **d.suggest("sensor"), **reading_entity(reading, t), **d.with_camera}
@@ -487,7 +507,8 @@ def reading_entity(reading: dict, t: dict[str, str]) -> dict:
     Counters are ``total_increasing`` so they work in the Energy dashboard; a money value may
     not have a measurement state class in Home Assistant, so it gets none.
     """
-    mode = reading.get("mode", "value")
+    reading = merge_reading(reading)
+    mode = reading["mode"]
     if mode == "flow":
         # A turning dial: the flow in the rate unit of its unit (ft³ → ft³/min, kWh → kW …).
         unit, device_class, _ = rate_unit(reading)
@@ -559,8 +580,9 @@ def rate_unit(reading: dict) -> tuple[str | None, str | None, float]:
 def rate_precision(reading: dict) -> int:
     """Decimals that show a counter's smallest rise over the rate window as a rate: without them
     Home Assistant may show a rate such as 0.03 m³/h as 0."""
+    reading = merge_reading(reading)
     _, _, factor = rate_unit(reading)
-    hours = float(reading.get("rate_window_min") or 60) / 60
+    hours = float(reading["rate_window_min"]) / 60
     step = 10 ** -value_decimals(reading) / hours * factor
     return max(0, math.ceil(-math.log10(step) - 1e-9))
 
@@ -750,7 +772,7 @@ async def resolve_config(settings: Settings) -> MqttConfig | None:
         return MqttConfig(
             data["host"], int(data.get("port", 1883)), data.get("username", ""), data.get("password", ""), "supervisor"
         )
-    except (httpx.HTTPError, KeyError, ValueError) as err:
+    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as err:  # an answer without a broker
         log.warning("Could not query MQTT service: %s", err)
         return None
 
@@ -790,21 +812,22 @@ class MqttBridge:
         import aiomqtt
 
         while True:
-            self.config = await resolve_config(self.settings)
-            if self.config is None:
-                self.last_error = "No MQTT broker configured"
-                await asyncio.sleep(RECONNECT_DELAY_S * 6)
-                continue
-            client = aiomqtt.Client(
-                hostname=self.config.host,
-                port=self.config.port,
-                username=self.config.username or None,
-                password=self.config.password or None,
-                identifier=f"{APP_SLUG}-{VERSION}",
-                will=aiomqtt.Will(BRIDGE_AVAILABILITY, OFFLINE, qos=1, retain=True),
-                timeout=CONNECT_TIMEOUT_S,
-            )
+            client = None
             try:
+                self.config = await resolve_config(self.settings)
+                if self.config is None:
+                    self.last_error = "No MQTT broker configured"
+                    await asyncio.sleep(RUNTIME["mqtt_reconnect_s"] * 6)
+                    continue
+                client = aiomqtt.Client(
+                    hostname=self.config.host,
+                    port=self.config.port,
+                    username=self.config.username or None,
+                    password=self.config.password or None,
+                    identifier=f"{APP_SLUG}-{VERSION}",
+                    will=aiomqtt.Will(BRIDGE_AVAILABILITY, OFFLINE, qos=1, retain=True),
+                    timeout=RUNTIME["mqtt_connect_timeout_s"],
+                )
                 async with client:
                     self._client = client
                     self.connected = True
@@ -818,7 +841,7 @@ class MqttBridge:
                     async for message in client.messages:
                         await self._dispatch(str(message.topic), message.payload)
             except aiomqtt.MqttError as err:
-                if not self.connected:
+                if not self.connected and client is not None:
                     _close_unconnected(client)
                 self.last_error = str(err)
                 log.warning("MQTT connection lost: %s", err)
@@ -830,7 +853,7 @@ class MqttBridge:
             finally:
                 self.connected = False
                 self._client = None
-            await asyncio.sleep(RECONNECT_DELAY_S)
+            await asyncio.sleep(RUNTIME["mqtt_reconnect_s"])
 
     async def _dispatch(self, topic: str, payload: bytes | bytearray | str) -> None:
         text = payload.decode(errors="replace") if isinstance(payload, (bytes, bytearray)) else str(payload)
@@ -840,7 +863,8 @@ class MqttBridge:
                 await self.on_connect()
             return
         parts = topic.split("/")
-        if len(parts) == 4 and parts[0] == APP_SLUG and parts[3] == "set":
+        # An empty message clears a retained one (ours from before, or a tool's): it is no command.
+        if len(parts) == 4 and parts[0] == APP_SLUG and parts[3] == "set" and text:
             try:
                 await self.on_command(parts[1], parts[2], text)
             except Exception:  # noqa: BLE001
@@ -879,8 +903,9 @@ class MqttBridge:
     async def remove_discovery(self, sensor: SensorDescriptor) -> None:
         for topic, _ in discovery_messages(self.settings.discovery_prefix, sensor):
             await self.publish(topic, "", retain=True)
-        for topic in topics(sensor.slug).values():
-            await self.publish(topic, "", retain=True)
+        for name, topic in topics(sensor.slug).items():
+            if name not in COMMAND_TOPICS:  # nothing is kept on them, and we listen to them
+                await self.publish(topic, "", retain=True)
         for key, *_ in sensor.objects:
             await self.remove_object_class(sensor.slug, key, discovery=False)
         for key, *_ in sensor.sounds:
@@ -888,12 +913,10 @@ class MqttBridge:
 
     async def remove_stale(self, before: SensorDescriptor, after: SensorDescriptor) -> None:
         """The same sensor (slug) with other entities: forget the ones it no longer has (a restored
-        backup); the others are left alone, so Home Assistant keeps what the user changed on them."""
-        prefix = self.settings.discovery_prefix
-        kept = {topic for topic, _ in discovery_messages(prefix, after)}
-        for topic, _ in discovery_messages(prefix, before):
-            if topic not in kept:
-                await self.publish(topic, "", retain=True)
+        backup), with the values only they used (``removals``); the others are left alone, so Home
+        Assistant keeps what the user changed on them."""
+        for topic in self.removals(before, after):
+            await self.publish(topic, "", retain=True)
         kept_keys = {key for key, *_ in after.objects}
         for key, *_ in before.objects:
             if key not in kept_keys:
@@ -927,7 +950,7 @@ class MqttBridge:
             raise MqttNotConfirmed(self.last_error or "not connected")
         for topic in removals:
             try:
-                await client.publish(topic, "", qos=1, retain=True, timeout=CONFIRM_TIMEOUT_S)
+                await client.publish(topic, "", qos=1, retain=True, timeout=RUNTIME["mqtt_confirm_timeout_s"])
             except Exception as err:  # noqa: BLE001 - whatever it was, it did not arrive
                 raise MqttNotConfirmed(str(err) or type(err).__name__) from err
 

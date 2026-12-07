@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from .. import detectors, faces, imaging, uploads
 from ..db import Face, Person, Sensor, Setting
 from ..engine import Runtime, SensorConfig
+from ..mqtt import key_clashes
 from ..settings import FACES, KIND_OBJECTS, TEACH, UPLOAD_LIMITS, merge_objects
 from .common import API_PREFIX, iso, runtime, slugify
 from .samples import copy_limited
@@ -126,7 +127,7 @@ def new_person(s: Session, name: str) -> Person:
     taken = taken_keys(s)
     base = slugify(name, "person")
     key, n = base, 2
-    while key in taken:
+    while key_clashes(key, taken):
         key, n = f"{base}_{n}", n + 1
     person = Person(key=key, name=name)
     s.add(person)

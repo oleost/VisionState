@@ -144,6 +144,7 @@ class ReadingRegionIn(ReadSourceIn):
 
 class ReadPreviewIn(ReadSourceIn):
     reading: ReadingIn = ReadingIn()
+    sensor_id: int | None = None  # a sensor's settings: read as it reads (its wheel lead, its last value)
 
 
 async def reading_frame(body: ReadSourceIn, request: Request) -> bytes:
@@ -181,10 +182,19 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
     image = await asyncio.to_thread(imaging.decode, data)
     settings = merge_reading(body.reading.model_dump())
     dial = settings["display"] == "dial"
+    # A sensor's counter with pointer dials: with the lead its wheel learned, and a wheel on a whole
+    # digit settled by its last value, as its checks read it (engine.reading._run_reading).
+    live = rt.live.get(body.sensor_id) if body.sensor_id is not None else None
+    dials = live is not None and settings["mode"] == "counter" and bool(settings.get("dials"))
+    ahead = readers.wheel_lead(live.wheel_leads) if live is not None and dials else None
     try:
-        text, used = await rt.read_number(image, body.roi.normalised() if body.roi else None, settings)
+        text, used = await rt.read_number(image, body.roi.normalised() if body.roi else None, settings, ahead)
     except Exception as err:  # noqa: BLE001
         raise HTTPException(503, f"Number reader unavailable: {redact(str(err))}") from err
+    if live is not None and dials and live.reading_mode == "counter":
+        published = live.debouncer.published
+        if published is not None and readers.same_precision(published, settings):
+            text = readers.settle_turning_wheel(text, float(published), settings)
     used_jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
     face = await asyncio.to_thread(meter_face, image, body.roi.normalised() if body.roi else None, settings)
     return {

@@ -423,6 +423,8 @@ class LiveState:
     reading: dict | None = None
     reading_image: bytes | None = None
     reading_restored: bool = False  # last published value loaded from the history after a restart
+    reading_mode: str | None = None  # the mode its last check read with (a new one starts over)
+    anchors: int = 0  # values confirmed in Review (engine.reading.anchor_reading): a check under way ends
     # Reading sensors, for the diagnostic entities: (time, accepted) of the last day's readings,
     # and (time, value) of accepted readings of a counter for its rate (see readers.counter_rate).
     reads: deque = field(default_factory=deque)
