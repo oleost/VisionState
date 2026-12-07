@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.16.0b28
+
+**Wheel reader v3, and pale pointers read by day.**
+
+### Changed
+
+- **Wheel reader v3, the default for new counters** (#96, thanks to @grandalos for the exports). An
+  infrared camera can catch a wheel turning while it takes the picture, so a 0 on its way to 1
+  showed a faint 6 as well and was read as 6. v3 reads such wheels right and reads other meters as
+  v2 does. Counters keep the reader they use: switch under Settings → Region and reading → *Read
+  with* (their Live tab suggests it).
+
+### Fixed
+
+- **A pale grey pointer on a white dial was only found at night** (#96). By day the camera's picture
+  has colour, the pointer was never looked for, and the last decimal was a guess; it is now
+  looked for whenever the dial itself has no colour.
+
 ## 0.16.0b27
 
 **Fixes found by going through the readings, Home Assistant, backups, the API and settings, and by
