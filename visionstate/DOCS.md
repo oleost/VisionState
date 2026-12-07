@@ -560,8 +560,8 @@ wheel's tenth, not which digit it is on). A wide pointer across a whole dial is 
 which of its ends counts. The needle is found by being redder than the dial's face — pale needles and
 pictures with a colour cast too — or, without colour (a black needle, or a red one seen by an
 infrared camera at night), as the dark part of the dial joined to its middle, so print inside the
-dial and a long needle's counterweight are not taken for its tip. In an infrared picture a pale
-pointer only a little darker than the face is found too, by its shape; such a reading is less sure
+dial and a long needle's counterweight are not taken for its tip. In an infrared picture, or on
+a dial without colour by day, a pale pointer only a little darker than the face is found too, by its shape; such a reading is less sure
 when the pointer hardly stands out, and the wheels then count for more. Its direction is taken from its own hub, so a circle placed
 a little beside the dial still reads right. *What the reader sees* shows
 each dial after the wheels with the needle it found drawn on it; the list of dials says where
@@ -1157,10 +1157,12 @@ The models, chosen under **Settings → AI model** for all sensors of a kind (sm
   PP-OCRv6 small is larger and reads unusual fonts more reliably (downloaded on first use,
   21 MB). Mechanical counters are read by an included **VisionState wheel reader** (listed under
   *Reading sensors: mechanical counters*) unless a sensor is set to the text reader. New
-  counters use **v2** (6 MB, about 10 milliseconds per reading): it also looks at each wheel's
-  neighbours, so a region that does not quite fit is still read right, and it holds back a
-  reading when any one wheel is unclear. **v1** (2 MB) stays for the counters set up with it;
-  their Live tab suggests v2, and *Read with* under Settings → Region and reading switches.
+  counters use **v3** (6 MB, about 10 milliseconds per reading): it also looks at each wheel's
+  neighbours, so a region that does not quite fit is still read right, it holds back a
+  reading when any one wheel is unclear, and it reads a wheel the camera caught turning (with
+  infrared at night a turning wheel can show two digits at once). **v2** (the same size, without
+  that) and **v1** (2 MB) stay for the counters set up with them; their Live tab suggests v3,
+  and *Read with* under Settings → Region and reading switches.
   Only loaded while at least one reading sensor exists.
 - **Sound sensors:** **CED-Tiny** (Apache-2.0, 7 MB, about 8 milliseconds per second of sound on a
   desktop CPU) — never included: downloaded when the first sound sensor is made, loaded while one

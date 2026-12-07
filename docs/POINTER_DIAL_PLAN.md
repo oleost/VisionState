@@ -314,8 +314,9 @@ Left (for whoever takes it on):
   band of distances from the centre compared with the face beside it at the same distance, so the
   light's fall-off cancels; thin print is closed away first, and the median of the bands counts, so
   print or glare at one distance does not make a pointer. Only where the picture has no colour
-  (`imaging.is_night` of the camera picture, passed as `read_needle(night=...)`) and no needle was
-  found otherwise: in a picture with colour a glare or a camera turned away passes for one (tolbag's
+  (`imaging.is_night` of the camera picture, passed as `read_needle(night=...)`), or the dial itself
+  has none (`imaging.is_night` of the dial's picture: the same meter by day, issue #96, where a
+  camera picture with colour had left every dial unread), and no needle was found otherwise: in a picture with colour a glare or a camera turned away passes for one (tolbag's
   only dial without a needle, a glare, did), and a pointer there is red. How sure: how much the wedge
   stands out over the darkest direction away from it. Measured with the dial benchmark (every
   exported dial picture of grandalos, pedromfa 2026-11-18 and tolbag, 2,328): only grandalos's 17
@@ -323,7 +324,11 @@ Left (for whoever takes it on):
   wedge alone is within half a digit for 91-96 % of those that stand out by half and more than a
   digit off for 0.6 % at any certainty, which set `dial_pale_sure`. Read with the wheels, his 17
   readings give a value that only goes up (1288.257 to .275, the last wheel agreeing), 9 of them
-  over the default threshold; the 8 others stand out less and stay *unsure*.
+  over the default threshold; the 8 others stand out less and stay *unsure*. By day (that meter's exports
+  of 2026-12-06 and -07: the camera's picture with colour, the dial grey) no dial had been read in
+  any of 202 pictures; read as a dial without colour, 198 are within the readings' values (all 66
+  of 12-06, 132 of 135 of 12-07; the misses stand out little and are less sure). On pedromfa's and
+  tolbag's 1,886 dial pictures by day the dial always has colour, so nothing changes there.
 
   Not built, an alternative if single pictures are not enough on another meter: an *empty dial*,
   the median of the sensor's history frames of a dial (print, glare and shading stand still, the

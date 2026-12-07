@@ -225,9 +225,11 @@ def _tip(
 def read_needle(dial: Image.Image, ccw: bool = False, night: bool = False) -> Needle:
     """Read one dial: ``dial`` is its picture (square, the dial's circle in the middle at
     1 / ``READING["dial_margin"]`` of its size), ``ccw`` a dial that turns anticlockwise, ``night``
-    a camera picture without colour (``imaging.is_night``: infrared), in which a pale pointer is
-    looked for when no needle is found (``_pale_pointer``). Not in a picture with colour: there a
+    a camera picture without colour (``imaging.is_night``: infrared). There, or where the dial
+    itself has no colour (a grey pointer on a white face by day, issue #96), a pale pointer is
+    looked for when no needle is found (``_pale_pointer``). Not on a dial with colour: there a
     glare or a camera turned away from the dial would pass for one, and a pointer is red."""
+    night = night or imaging.is_night(dial)
     size = dial.width
     rgb = np.asarray(dial.convert("RGB"), dtype=np.float64)
     radius = size / 2 / READING["dial_margin"]

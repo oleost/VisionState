@@ -603,13 +603,13 @@ test('new mechanical counter sensor through the wizard', async ({ page, request 
   // Read by the wheel reader (the default), which reads every field; the text reader instead
   // reads the digits it sees: told there are eight wheels, the seven digits it reads are not accepted.
   const readWith = page.getByLabel('Read with');
-  await expect(readWith).toHaveValue('wheels:wheels-v2');
+  await expect(readWith).toHaveValue('wheels:wheels-v3');
   await readWith.selectOption('ocr');
   await expect(page.getByText(/a turning wheel can be misread/)).toBeVisible();
   await page.getByLabel('Number of digits').fill('8');
   await expect(page.getByText(/digits, not 8/)).toBeVisible({ timeout: 30_000 });
   await page.getByLabel('Number of digits').fill('7');
-  await readWith.selectOption('wheels:wheels-v2');
+  await readWith.selectOption('wheels:wheels-v3');
   await expect(page.getByText('45.730 m³')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText('(reading…)')).toHaveCount(0, { timeout: 30_000 });
   await expectNoHorizontalOverflow(page);
@@ -1772,7 +1772,7 @@ test('the wheel reader shows in Settings and is offered to counters read as text
   const errors = watchErrors(page);
   await openAppSettings(page);
   const wheels = page.getByTestId('wheel-reader');
-  await expect(wheels).toContainText('VisionState wheel reader v2');
+  await expect(wheels).toContainText('VisionState wheel reader v3');
   await expect(wheels.getByRole('link', { name: 'source' })).toHaveAttribute('href', /huggingface\.co/);
   await expect(page.getByText('Wheel reader', { exact: true })).toBeVisible(); // its status row
   await expectNoHorizontalOverflow(page);
@@ -1817,7 +1817,7 @@ test('the wheel reader shows in Settings and is offered to counters read as text
   try {
     await page.goto(`#/sensors/${olderId}/live`);
     const newer = page.getByTestId('try-newer-wheel-reader');
-    await expect(newer).toContainText('VisionState wheel reader v2');
+    await expect(newer).toContainText('VisionState wheel reader v3');
     await expectNoHorizontalOverflow(page);
     await expectNoClipping(page, '.notice');
     await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'live-newer-wheel-reader.png'), fullPage: true });

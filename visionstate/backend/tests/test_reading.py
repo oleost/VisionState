@@ -1341,6 +1341,7 @@ def test_each_counter_reads_with_the_wheel_reader_it_names(settings):
             assert [w["id"] for w in client.get("/api/v1/config").json()["wheel_readers"]] == [
                 "wheels-v1",
                 "wheels-v2",
+                "wheels-v3",
                 other.id,
             ]
             unknown = {**body, "name": "Bad", "reading": {**reading, "wheel_reader": "wheels-nope"}}

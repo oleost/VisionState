@@ -46,7 +46,7 @@ dials (a pale grey pointer under infrared, by eye at 7.6, 4.7, 2.6, 1.5 and 4.6 
 [discussion #92](https://github.com/oleost/VisionState/discussions/92), also under CC0; the
 `grandalos-b-*` ones (a last wheel that runs ahead of the needle, and in 0140 a pale pointer by eye
 at 0.95) from his second export in [issue #96](https://github.com/oleost/VisionState/issues/96),
-under CC0 too. `readings.json` lists each frame's region and its value as read by eye, not the
+under CC0 too; the `grandalos-c-*` dials (the same pale pointer by day, in a colour picture: by eye at 2.4, 5.1 and 7.9 for 0021, 0036 and 0044) from his third export there, under CC0, with two frames of it (0487 and 0413: a last wheel caught turning from 0 to 1 while the infrared camera took the picture, which wheels-v2 read as 6). `readings.json` lists each frame's region and its value as read by eye, not the
 reader's or the user's answer (two answers in the export contradict the needles).
 
 `gas_test_dials.jpg` is the index of a US gas meter: four wheels with "00" painted after them and

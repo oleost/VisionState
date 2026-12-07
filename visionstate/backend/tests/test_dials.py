@@ -326,12 +326,28 @@ def test_a_dim_red_needle_is_found_whole(name, seen):
 def test_a_pale_pointer_under_infrared_is_found(name, seen):
     # Real infrared pictures (discussion #92): a wide grey drop only a little darker than the face,
     # the light falling off to one side, and the print far darker — found by neither colour nor
-    # darkness. Only in a picture without colour: in one with colour there is no pale pointer.
+    # darkness. Only on a dial without colour: on one with colour there is no pale pointer.
     picture = Image.open(ASSETS / "meter_readings" / f"grandalos-{name}-dial1.jpg").convert("RGB")
     needle = dials.read_needle(picture, night=True)
     assert needle.position is not None and abs((needle.position - seen + 5) % 10 - 5) < 0.3, needle.position
     assert needle.ends == 1 and needle.certainty > 0.5
-    assert dials.read_needle(picture).position is None
+    assert dials.read_needle(tinted(picture)).position is None
+
+
+def tinted(picture: Image.Image) -> Image.Image:
+    """The dial with a colour cast, as a camera by day sees a dial with colour."""
+    r, g, b = picture.split()
+    return Image.merge("RGB", (r, g.point(lambda v: v * 0.8), b.point(lambda v: v * 0.6)))
+
+
+@pytest.mark.parametrize(("name", "seen"), [("0021", 2.4), ("0036", 5.1), ("0044", 7.9)])
+def test_a_pale_pointer_on_a_grey_dial_by_day_is_found(name, seen):
+    # Issue #96: by day the camera's picture has colour, but this dial has none (a grey pointer on a
+    # white face): its pointer was never looked for, and every reading by day was a guess.
+    picture = Image.open(ASSETS / "meter_readings" / f"grandalos-c-{name}-dial1.jpg").convert("RGB")
+    needle = dials.read_needle(picture)
+    assert needle.position is not None and abs((needle.position - seen + 5) % 10 - 5) < 0.3, needle.position
+    assert needle.certainty > 0.5
 
 
 def test_print_alone_is_no_dark_needle():
@@ -341,7 +357,7 @@ def test_print_alone_is_no_dark_needle():
     picture = Image.open(ASSETS / "meter_readings" / "grandalos-b-0140-dial1.jpg").convert("RGB")
     needle = dials.read_needle(picture, night=True)
     assert needle.position is not None and abs((needle.position - 0.95 + 5) % 10 - 5) < 0.4, needle.position
-    assert dials.read_needle(picture).position is None
+    assert dials.read_needle(tinted(picture)).position is None
 
 
 def test_a_pale_pointer_turning_anticlockwise():
@@ -482,7 +498,7 @@ def test_real_meters_read_as_by_eye():
     folder = ASSETS / "meter_readings"
     wheel_readers = {}
     for frame in json.loads((folder / "readings.json").read_text(encoding="utf-8")):
-        spec = readers.WHEEL_READERS[frame.get("reader", "wheels-v2")]
+        spec = readers.WHEEL_READERS[frame.get("reader", readers.DEFAULT_WHEEL_READER)]
         if spec.id not in wheel_readers:
             wheel_readers[spec.id] = readers.WheelReader(spec, MODEL_DIR / spec.filename)
         reader = wheel_readers[spec.id]

@@ -507,7 +507,7 @@ times its busiest shower) rejected right readings after a 35-minute update.
 
 **Wheel reader** (default for mechanical counters, `counter_reader: "wheels"`, registry
 `wheel_readers` in `readers.json`; bundled: `wheels-v1`, 2.2 MB, ~2 ms for 8 wheels on one CPU
-thread, and `wheels-v2`, the default for new counters, 6.1 MB, ~7 ms): the crop is split into `digits` equal cells (whole cells, dividers included), or a wheel
+thread, `wheels-v2`, 6.1 MB, ~7 ms, and `wheels-v3`, the default for new counters, the same size and time): the crop is split into `digits` equal cells (whole cells, dividers included), or a wheel
 is cut with its own crop when the user set one (`wheel_boxes`, below); each
 cell, grey by its darkest colour channel, 32×48, full contrast, goes through a small CNN that
 gives a distribution over 100 positions around the wheel (0.0–9.9). `readers.wheel_value` then
@@ -520,7 +520,8 @@ digit; the confidence is the mean probability per wheel (`"confidence": "mean"`;
 dials, each wheel's share where the dials let it stand, as the decode counted it). wheels-v2 also
 reads every cell with half a cell of the frame on each side (`"context"`,
 `readers.wheel_context_cells`) and averages both, and its confidence is the weakest wheel's
-(`"confidence": "weakest"`). It always returns `digits` digits, so
+(`"confidence": "weakest"`); wheels-v3 is the same network trained also on wheels caught
+turning during the exposure. It always returns `digits` digits, so
 the digit count check does not apply. Counters made before it (no stored `counter_reader`) keep
 the text reader: schema v12 stores `"ocr"` for them, and so does importing an older export
 (`db.keep_text_reader`). The model, its training data and its
@@ -536,6 +537,11 @@ results: [`tools/wheelreader/README.md`](../tools/wheelreader/README.md); how it
   publishes less often on a meter seen from the side whose last wheel turns; that was accepted.
   Counters keep the reader they were set up with (schema v16, `db.keep_wheel_reader`). Numbers:
   [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) §4.1.
+- Why wheels-v3 (2026-12-07, issue #96): an infrared camera with a long exposure sees a wheel that
+  turns while it takes the picture twice, and wheels-v2 read a 0 rolling to 1 as 6 — on one meter
+  at every 0.1 m³, each time followed by an hour of correct readings held as *went down*. wheels-v3
+  published none of those, and no significant difference on every other meter. Numbers:
+  [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) §4.5.
 - Why a crop per wheel (`settings.READING_DEFAULTS["wheel_boxes"]`, PR #95 by a user, 2026-12): on a water
   meter whose two decimal wheels sit narrower and further apart than the black ones, equal
   cells took in dividers and the frame, and under infrared its last wheel read 1 where it stood

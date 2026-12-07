@@ -55,26 +55,56 @@ def jitter(c: tuple[int, int, int], amount: int) -> tuple[int, int, int]:
     return tuple(max(0, min(255, v + random.randint(-amount, amount))) for v in c)  # type: ignore[return-value]
 
 
+def ghost_of() -> tuple[float, float]:
+    """A double exposure: the wheel turned this far on (of a digit) while the picture was taken,
+    and how much of the picture shows it there (a camera that blends frames, or a long exposure at
+    night while water runs: a 0 rolling to 1 then looks like a 6)."""
+    return random.uniform(0.15, 0.7), random.uniform(0.25, 0.6)
+
+
+def ghost_label(position: float, ghost: tuple[float, float] | None) -> tuple[float, float]:
+    """The interval (middle, half width) a wheel drawn with ``ghost`` stands for: both places."""
+    if ghost is None:
+        return position % 10, 0.05
+    return (position + ghost[0] / 2) % 10, ghost[0] / 2 + 0.05
+
+
 def wheel_strip(
-    position: float, w: int, h: int, scheme, fnt, digit_h: float, pitch: float, curve: float, crossed: bool = False
+    position: float,
+    w: int,
+    h: int,
+    scheme,
+    fnt,
+    digit_h: float,
+    pitch: float,
+    curve: float,
+    crossed: bool = False,
+    ghost: tuple[float, float] | None = None,
 ) -> Image.Image:
     """The visible part of one wheel, ``h`` tall, digits rolling by ``position``. ``crossed``: sevens
-    with a bar across the stem, as on many European meters."""
+    with a bar across the stem, as on many European meters. ``ghost`` (ghost_of): drawn at two
+    places at once."""
     bg, fg = scheme
     big_h = int(h * 2.2)
-    strip = Image.new("RGB", (w, big_h), bg)
-    d = ImageDraw.Draw(strip)
     cy = big_h / 2
-    base = math.floor(position)
-    for step in range(-3, 4):
-        digit = (base + step) % 10
-        y = cy + (base + step - position) * pitch
-        d.text((w / 2, y), str(digit), font=fnt, fill=fg, anchor="mm")
-        if crossed and digit == 7:
-            bar = max(1, round(digit_h * 0.08))
-            d.line((w / 2 - digit_h * 0.2, y, w / 2 + digit_h * 0.12, y), fill=fg, width=bar)
+
+    def drawn(at: float) -> np.ndarray:
+        strip = Image.new("RGB", (w, big_h), bg)
+        d = ImageDraw.Draw(strip)
+        base = math.floor(at)
+        for step in range(-3, 4):
+            digit = (base + step) % 10
+            y = cy + (base + step - at) * pitch
+            d.text((w / 2, y), str(digit), font=fnt, fill=fg, anchor="mm")
+            if crossed and digit == 7:
+                bar = max(1, round(digit_h * 0.08))
+                d.line((w / 2 - digit_h * 0.2, y, w / 2 + digit_h * 0.12, y), fill=fg, width=bar)
+        return np.asarray(strip).astype(np.float32)
+
+    arr = drawn(position)
+    if ghost is not None:
+        arr = arr * (1 - ghost[1]) + drawn(position + ghost[0]) * ghost[1]
     # cylinder: rows far from the centre are compressed (sample with arcsin)
-    arr = np.asarray(strip)
     out_h = h
     ys = (np.arange(out_h) + 0.5 - out_h / 2) / (out_h / 2)  # -1..1 across the window
     if curve > 0:  # window row -> arc length on the wheel (same scale in the middle)
@@ -90,8 +120,9 @@ def wheel_strip(
     return Image.fromarray(np.clip(shaded, 0, 255).astype(np.uint8))
 
 
-def render(position: float) -> Image.Image:
-    """One wheel cell as cut from a region: wheel, dividers, frame, light, blur, noise."""
+def render(position: float, ghost: tuple[float, float] | None = None) -> Image.Image:
+    """One wheel cell as cut from a region: wheel, dividers, frame, light, blur, noise (``ghost``:
+    wheel_strip's)."""
     cw = random.randint(40, 90)
     ch = int(cw * random.uniform(1.2, 2.4))
     scheme = random.choice(SCHEMES)
@@ -105,7 +136,7 @@ def render(position: float) -> Image.Image:
     pitch = digit_h * random.uniform(1.15, 1.7)
     fnt = font(random.choice(FONTS), max(8, int(digit_h * 1.32)))
     curve = random.choice([0, random.uniform(0.3, 1.1)])
-    strip = wheel_strip(position, wheel_w, win_h, scheme, fnt, digit_h, pitch, curve)
+    strip = wheel_strip(position, wheel_w, win_h, scheme, fnt, digit_h, pitch, curve, ghost=ghost)
     # horizontal squash/stretch of the digits
     strip = strip.resize((wheel_w, win_h))
 
@@ -226,7 +257,8 @@ if __name__ == "__main__":
     d = ImageDraw.Draw(sheet)
     for k in range(cols * rows):
         p = random.uniform(0, 10)
-        im = render(p).resize((60, 90))
+        g = ghost_of() if len(sys.argv) > 3 else None
+        im = render(p, g).resize((60, 90))
         x, y = (k % cols) * 70, (k // cols) * 110
         sheet.paste(im, (x, y))
         d.text((x, y + 92), f"{p:.1f}", fill="black")
