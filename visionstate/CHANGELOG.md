@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.0b29
+
+**A pale pointer read in a picture with a slight colour tint.**
+
+### Fixed
+
+- **A pale grey pointer was not found in a picture with a slight colour tint** (#96). The picture
+  was not grey enough to count as grey, so the pointer was never looked for and every reading was
+  unsure. It is now looked for whenever no needle is found, with the tint taken away first, but not
+  on a dial too dark to tell (a camera whose light is off), where noise passed for a pointer.
+
 ## 0.16.0b28
 
 **Wheel reader v3, and pale pointers read by day.**
