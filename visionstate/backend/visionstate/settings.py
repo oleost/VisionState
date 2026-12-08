@@ -340,8 +340,8 @@ READING = {
     "dial_dark_seed": 0.35,
     "dial_dark_open": 0.04,
     "dial_dark_sure": 0.9,
-    # A pale pointer without colour (a grey drop on a white face under infrared, discussion #92) is
-    # not dark enough for that: when nothing is found there, the pointer is the direction in which a
+    # A pale pointer without colour (a grey drop on a white face, discussion #92, issue #96) is
+    # not dark enough for that: when no needle is found at all, the pointer is the direction in which a
     # drop-shaped wedge is darkest against the face beside it at the same distance from the centre
     # (dials._pale_pointer). The picture is first closed by dial_pale_close of its size (thin print
     # gone, the pointer kept); the wedge is dial_pale_width[0] of the radius wide to each side at
@@ -352,6 +352,9 @@ READING = {
     # at least dial_pale_apart bins away (the share of its contrast left over), from not at all at
     # dial_pale_sure[0] to fully at dial_pale_sure[1] — measured on 1,892 needles the reader finds
     # by colour: from 0.5 on, 91-96 % within half a digit, and at any share 0.6 % more than a digit off.
+    # Not on a face darker than dial_pale_face grey levels (its median): in a picture whose light is
+    # off, noise passed for a pointer, sure of it (issue #88's gas meter: faces about 30; the pale
+    # pointers of issue #96 on faces of 175 and more).
     "dial_pale_close": 0.05,
     "dial_pale_bands": (0.3, 0.5, 0.7, 0.85),
     "dial_pale_width": (0.2, 0.04),
@@ -359,6 +362,7 @@ READING = {
     "dial_pale_contrast": 8.0,
     "dial_pale_apart": 15,
     "dial_pale_sure": (0.1, 0.5),
+    "dial_pale_face": 100.0,
     "accepted_window_s": 86_400,  # the "accepted" entity: share of the readings in the last 24 h
     "rate_min_span_s": 30.0,  # no rate until two accepted readings are at least this far apart
     # "Export readings" (to share, e.g. on GitHub): the checked readings, then the rejected and the

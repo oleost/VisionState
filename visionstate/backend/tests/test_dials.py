@@ -326,18 +326,34 @@ def test_a_dim_red_needle_is_found_whole(name, seen):
 def test_a_pale_pointer_under_infrared_is_found(name, seen):
     # Real infrared pictures (discussion #92): a wide grey drop only a little darker than the face,
     # the light falling off to one side, and the print far darker — found by neither colour nor
-    # darkness. Only on a dial without colour: on one with colour there is no pale pointer.
+    # darkness. With a colour cast over the whole picture it is the same pointer (issue #96).
     picture = Image.open(ASSETS / "meter_readings" / f"grandalos-{name}-dial1.jpg").convert("RGB")
-    needle = dials.read_needle(picture, night=True)
+    needle = dials.read_needle(picture)
     assert needle.position is not None and abs((needle.position - seen + 5) % 10 - 5) < 0.3, needle.position
     assert needle.ends == 1 and needle.certainty > 0.5
-    assert dials.read_needle(tinted(picture)).position is None
+    cast = dials.read_needle(tinted(picture))
+    assert cast.position is not None and abs((cast.position - needle.position + 5) % 10 - 5) < 0.15, cast.position
 
 
 def tinted(picture: Image.Image) -> Image.Image:
-    """The dial with a colour cast, as a camera by day sees a dial with colour."""
+    """The dial with a colour cast over the whole picture (evening light, a camera's white balance)."""
     r, g, b = picture.split()
     return Image.merge("RGB", (r, g.point(lambda v: v * 0.8), b.point(lambda v: v * 0.6)))
+
+
+def test_a_pale_pointer_in_a_picture_with_a_slight_tint_is_found():
+    # Issue #96: in evening light his camera's picture had a slight purple tint — not grey, so from
+    # 0.16.0b28 its pale pointer was never looked for and every reading was unsure. By eye at 4.9.
+    picture = Image.open(ASSETS / "meter_readings" / "grandalos-d-0001-dial1.jpg").convert("RGB")
+    needle = dials.read_needle(picture)
+    assert needle.position is not None and abs((needle.position - 4.9 + 5) % 10 - 5) < 0.3, needle.position
+
+
+def test_a_dark_dial_has_no_pale_pointer():
+    # Issue #88's gas meter, its light off for a moment: a face about 30 grey levels bright, where
+    # noise passed for a pale pointer, sure of it. Too dark to tell: no needle, never a guess.
+    picture = Image.open(ASSETS / "meter_readings" / "dharp-0116-dial.jpg").convert("RGB")
+    assert dials.read_needle(picture, ccw=True).position is None
 
 
 @pytest.mark.parametrize(("name", "seen"), [("0021", 2.4), ("0036", 5.1), ("0044", 7.9)])
@@ -355,14 +371,13 @@ def test_print_alone_is_no_dark_needle():
     # nothing was left: that crashed the search for a wide pointer, and the lines alone passed for a
     # needle pointing the other way. It is the pale pointer, by eye at 0.95.
     picture = Image.open(ASSETS / "meter_readings" / "grandalos-b-0140-dial1.jpg").convert("RGB")
-    needle = dials.read_needle(picture, night=True)
+    needle = dials.read_needle(picture)
     assert needle.position is not None and abs((needle.position - 0.95 + 5) % 10 - 5) < 0.4, needle.position
-    assert dials.read_needle(tinted(picture)).position is None
 
 
 def test_a_pale_pointer_turning_anticlockwise():
     picture = Image.open(ASSETS / "meter_readings" / "grandalos-0013-dial1.jpg").convert("RGB")
-    needle = dials.read_needle(picture.transpose(Image.Transpose.FLIP_LEFT_RIGHT), ccw=True, night=True)
+    needle = dials.read_needle(picture.transpose(Image.Transpose.FLIP_LEFT_RIGHT), ccw=True)
     assert needle.position is not None and abs(needle.position - 4.7) < 0.3, needle.position
 
 
@@ -376,7 +391,8 @@ def test_a_grey_face_without_a_pointer_has_none():
         x, y = 48 + 28 * np.sin(angle), 48 - 28 * np.cos(angle)
         draw.text((x - 3, y - 5), str(k), fill=(70, 70, 70))
     draw.ellipse((52, 60, 70, 74), fill=(235, 235, 235))
-    assert dials.read_needle(face, night=True).position is None
+    assert dials.read_needle(face).position is None
+    assert dials.read_needle(tinted(face)).position is None
 
 
 def test_a_needle_seen_whole_is_not_grown():
@@ -492,7 +508,7 @@ def test_real_meters_read_as_by_eye():
     """Frames of four real meters (tests/assets/meter_readings, values read by eye): wheels that lag
     the one needle, four dials of which one has a wide pointer, a last wheel that stands on its
     digit until the ×0.1 dial is nearly round, with dark needles full of holes, and a pale pointer
-    under infrared ("night", with a crop of its own for each decimal wheel) whose last wheel runs ahead
+    under infrared (with a crop of its own for each decimal wheel) whose last wheel runs ahead
     of the needle (issue #96: read with the lead its readings teach, "ahead"; some with the reader
     that meter's sensor used, "reader")."""
     folder = ASSETS / "meter_readings"
@@ -502,8 +518,7 @@ def test_real_meters_read_as_by_eye():
         if spec.id not in wheel_readers:
             wheel_readers[spec.id] = readers.WheelReader(spec, MODEL_DIR / spec.filename)
         reader = wheel_readers[spec.id]
-        night = frame.get("night", False)
-        needles = [dials.read_needle(Image.open(folder / name).convert("RGB"), night=night) for name in frame["dials"]]
+        needles = [dials.read_needle(Image.open(folder / name).convert("RGB")) for name in frame["dials"]]
         image = Image.open(folder / frame["image"]).convert("RGB")
         ahead = tuple(frame["ahead"]) if "ahead" in frame else None
         text, _ = reader.read_counter(

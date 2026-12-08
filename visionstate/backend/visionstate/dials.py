@@ -222,14 +222,12 @@ def _tip(
     return hx, hy, float((ax[tip] / away[tip]).mean()), float((ay[tip] / away[tip]).mean())
 
 
-def read_needle(dial: Image.Image, ccw: bool = False, night: bool = False) -> Needle:
+def read_needle(dial: Image.Image, ccw: bool = False) -> Needle:
     """Read one dial: ``dial`` is its picture (square, the dial's circle in the middle at
-    1 / ``READING["dial_margin"]`` of its size), ``ccw`` a dial that turns anticlockwise, ``night``
-    a camera picture without colour (``imaging.is_night``: infrared). There, or where the dial
-    itself has no colour (a grey pointer on a white face by day, issue #96), a pale pointer is
-    looked for when no needle is found (``_pale_pointer``). Not on a dial with colour: there a
-    glare or a camera turned away from the dial would pass for one, and a pointer is red."""
-    night = night or imaging.is_night(dial)
+    1 / ``READING["dial_margin"]`` of its size), ``ccw`` a dial that turns anticlockwise. When
+    neither a red nor a dark needle is found, a pale pointer is looked for by its shape
+    (``_pale_pointer``) — under infrared, by day, and in a picture with a colour cast alike (issue
+    #96: a grey pointer on a white face, seen in evening light with a slight tint)."""
     size = dial.width
     rgb = np.asarray(dial.convert("RGB"), dtype=np.float64)
     radius = size / 2 / READING["dial_margin"]
@@ -241,13 +239,13 @@ def read_needle(dial: Image.Image, ccw: bool = False, night: bool = False) -> Ne
     picture = dial.convert("RGB").copy()
     nothing = Needle(None, 0.0, np.full(BINS, 1.0 / BINS), picture)
     if share < READING["dial_min_needle"]:
-        return _pale(dial, ccw, picture) if dark and night else nothing
+        return _pale(dial, ccw, picture) if dark else nothing
     low, high = READING["dial_sigma_bins"]
     # A needle without colour may lie on print or touch the dial's circle: it is also read with thin
     # lines taken away (which loses a thin tip, though). A wide pointer is looked for in that one.
     thin = _needle_mask(rgb, dist, radius, thin=True)[0] if dark else mask
     if not thin.any():  # only thin lines were dark (print, the dial's circle): no needle
-        return _pale(dial, ccw, picture) if night else nothing
+        return _pale(dial, ccw, picture)
     pointer = _wide_pointer(thin, dx, dy, radius)
     if pointer:
         vx, vy = pointer
@@ -265,7 +263,7 @@ def read_needle(dial: Image.Image, ccw: bool = False, night: bool = False) -> Ne
         if other is not None and (found is None or math.hypot(other[2], other[3]) > math.hypot(found[2], found[3])):
             found = other
     if found is None:
-        return _pale(dial, ccw, picture) if dark and night else nothing
+        return _pale(dial, ccw, picture) if dark else nothing
     hx, hy, vx, vy = found
     spread = math.hypot(vx, vy)  # 1: the whole tip in one direction
     angle = math.atan2(vx, -vy)  # 0 at the top, clockwise (y points down in an image)
@@ -290,9 +288,21 @@ def read_needle(dial: Image.Image, ccw: bool = False, night: bool = False) -> Ne
 
 
 def _pale(dial: Image.Image, ccw: bool, picture: Image.Image) -> Needle:
-    """A dial without colour in which no needle was found, read as a pale pointer (``_pale_pointer``);
-    no needle when there is none of that either."""
-    found = _pale_pointer(dial.convert("L"))
+    """A dial in which no needle was found, read as a pale pointer (``_pale_pointer``); no needle
+    when there is none of that either, or when the dial's face is too dark to tell one from it
+    (``READING["dial_pale_face"]``: a camera whose light is off; there noise passes for a pointer).
+    A colour cast over the whole dial is taken away first (each colour scaled to the same mean), so
+    the pointer is the same grey drop in a tinted picture as in a grey one."""
+    rgb = np.asarray(dial.convert("RGB"), dtype=np.float64)
+    means = rgb.reshape(-1, 3).mean(axis=0)
+    luma = np.array([0.299, 0.587, 0.114])  # as Image.convert("L")
+    grey = (rgb if means.min() < 1 else rgb * (means.mean() / means)) @ luma
+    size = grey.shape[0]
+    ys, xs = np.mgrid[0:size, 0:size]
+    radius = size / 2 / READING["dial_margin"]
+    face = np.hypot(xs + 0.5 - size / 2, ys + 0.5 - size / 2) < 0.8 * radius
+    lit = float(np.median(grey[face])) >= READING["dial_pale_face"]
+    found = _pale_pointer(Image.fromarray(np.clip(np.rint(grey), 0, 255).astype(np.uint8))) if lit else None
     if found is None:
         return Needle(None, 0.0, np.full(BINS, 1.0 / BINS), picture)
     position, certainty = found
@@ -324,8 +334,7 @@ def read_needles(image: Image.Image, roi: dict | None, reading: dict, straighten
     if flat is None:
         return []
     size = (READING["dial_size"], READING["dial_size"])
-    night = imaging.is_night(image)
-    return [read_needle(flat.crop(image, dial_box(d, flat.height), size), bool(d.get("ccw")), night) for d in placed]
+    return [read_needle(flat.crop(image, dial_box(d, flat.height), size), bool(d.get("ccw"))) for d in placed]
 
 
 def turning_dial(reading: dict, flat: imaging.Plane) -> dict:
@@ -343,4 +352,4 @@ def read_turning(image: Image.Image, roi: dict | None, reading: dict, straighten
         return Needle(None, 0.0, np.full(BINS, 1.0 / BINS), Image.new("RGB", (READING["dial_size"],) * 2))
     dial = turning_dial(reading, flat)
     size = (READING["dial_size"], READING["dial_size"])
-    return read_needle(flat.crop(image, dial_box(dial, flat.height), size), dial["ccw"], imaging.is_night(image))
+    return read_needle(flat.crop(image, dial_box(dial, flat.height), size), dial["ccw"])

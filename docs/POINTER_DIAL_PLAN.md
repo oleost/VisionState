@@ -313,11 +313,17 @@ Left (for whoever takes it on):
   Built (`dials._pale_pointer`, the `dial_pale_*` settings): the darkest drop-shaped wedge, each
   band of distances from the centre compared with the face beside it at the same distance, so the
   light's fall-off cancels; thin print is closed away first, and the median of the bands counts, so
-  print or glare at one distance does not make a pointer. Only where the picture has no colour
-  (`imaging.is_night` of the camera picture, passed as `read_needle(night=...)`), or the dial itself
-  has none (`imaging.is_night` of the dial's picture: the same meter by day, issue #96, where a
-  camera picture with colour had left every dial unread), and no needle was found otherwise: in a picture with colour a glare or a camera turned away passes for one (tolbag's
-  only dial without a needle, a glare, did), and a pointer there is red. How sure: how much the wedge
+  print or glare at one distance does not make a pointer. First it was looked for only where the
+  picture had no colour (infrared), then also where the dial itself had none (the same meter by day),
+  for fear that in a picture with colour a glare or a camera turned away would pass for one. His
+  export of 2026-12-08 (evening light, a slight purple tint: colourfulness about 10 where 4 counted
+  as grey) left all 8 dials unread again, so it is now looked for whenever no needle is found: on
+  every exported dial picture of grandalos, pedromfa and tolbag only his readings change (tolbag's
+  one dial without a needle, a glare, gets a pointer at 0.55, its reading unsure as before), and of
+  issue #88's 692 turning-dial pictures two, nearly black (its light off), got a pointer that is not
+  there, sure of it — so not on a face whose median is darker than `dial_pale_face`, which leaves
+  all 692 as they were. A colour cast over the whole dial is taken away first (each colour scaled to
+  the same mean), so a tinted dial reads like the grey one. How sure: how much the wedge
   stands out over the darkest direction away from it. Measured with the dial benchmark (every
   exported dial picture of grandalos, pedromfa 2026-11-18 and tolbag, 2,328): only grandalos's 17
   change, all read as by eye within about 0.2; on the 1,892 needles the reader finds by colour the
@@ -329,6 +335,14 @@ Left (for whoever takes it on):
   any of 202 pictures; read as a dial without colour, 198 are within the readings' values (all 66
   of 12-06, 132 of 135 of 12-07; the misses stand out little and are less sure). On pedromfa's and
   tolbag's 1,886 dial pictures by day the dial always has colour, so nothing changes there.
+
+  His answers round where the reader does not: on the readings he checked the pale pointer sits
+  about half a digit below the middle of the digit he gave, the same all round the dial (not a
+  circle placed off centre), and his digit is the nearest number to the pointer for 84–100 % of
+  them, the number it has passed for 0–71 %. By eye on enlarged pictures the read follows the
+  pointer, so a dial gives the digit passed (like the wheels) and a pointer on its number may be a
+  digit below his answer; the evening export's 8 read 1290.694 with the pointer at 4.7–4.9 where he
+  gave .695.
 
   Not built, an alternative if single pictures are not enough on another meter: an *empty dial*,
   the median of the sensor's history frames of a dial (print, glare and shading stand still, the

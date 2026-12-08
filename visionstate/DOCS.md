@@ -560,9 +560,13 @@ wheel's tenth, not which digit it is on). A wide pointer across a whole dial is 
 which of its ends counts. The needle is found by being redder than the dial's face — pale needles and
 pictures with a colour cast too — or, without colour (a black needle, or a red one seen by an
 infrared camera at night), as the dark part of the dial joined to its middle, so print inside the
-dial and a long needle's counterweight are not taken for its tip. In an infrared picture, or on
-a dial without colour by day, a pale pointer only a little darker than the face is found too, by its shape; such a reading is less sure
-when the pointer hardly stands out, and the wheels then count for more. Its direction is taken from its own hub, so a circle placed
+dial and a long needle's counterweight are not taken for its tip. When neither is found, a pale
+pointer only a little darker than the face is looked for by its shape — under infrared, by day and in
+a picture with a slight colour cast alike, but not on a face too dark to tell (a camera whose light
+is off: there it is *No needle found*); such a reading is less sure
+when the pointer hardly stands out, and the wheels then count for more. A dial gives the digit its
+pointer has passed, as the wheels do: a pointer standing right on its number may give one less than
+reading it by eye as the nearest number. Its direction is taken from its own hub, so a circle placed
 a little beside the dial still reads right. *What the reader sees* shows
 each dial after the wheels with the needle it found drawn on it; the list of dials says where
 each needle was found, or *No needle found*. The review queue and the Quality tab show the same
