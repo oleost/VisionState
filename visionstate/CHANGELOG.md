@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.16.0b30
+
+**Every face question can be answered.**
+
+### Fixed
+
+- **"Is this …?" about a face could not be answered.** When the camera's stream saw a face
+  between two checks, but the picture kept for the question showed it turned away, an answer gave
+  *The face is turned away too far here* and took the question out of the queue. Such questions
+  are no longer asked; one already waiting can be answered with the name (the face is not taught),
+  and an answer that fails leaves the question waiting.
+
 ## 0.16.0b29
 
 **A pale pointer read in a picture with a slight colour tint.**
