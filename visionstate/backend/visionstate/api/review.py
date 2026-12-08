@@ -325,13 +325,27 @@ async def _answer_face(
     elif body.action == "new":
         new_person = (body.value or "").strip() or None
         if new_person is None:
+            await asyncio.to_thread(_put_back, rt, prediction_id)
             raise HTTPException(400, "Give the new person a name")
     if person is None and new_person is None:
         return
     face = FaceTeachIn(history_id=prediction_id, box=question["box"], score=score, person=person, new_person=new_person)
-    result = await teach_face_from(rt, sensor_id, face, answer=True)
+    try:
+        result = await teach_face_from(rt, sensor_id, face, answer=True)
+    except HTTPException:
+        await asyncio.to_thread(_put_back, rt, prediction_id)  # not answered: it waits again
+        raise
     if result["id"] is not None:  # None: a full person's face that adds nothing; the answer stands
         await asyncio.to_thread(_link_answer, rt, prediction_id, result["id"])
+
+
+def _put_back(rt: Runtime, prediction_id: int) -> None:
+    """A question whose answer could not be taught (a name already taken, a face that cannot be
+    taught) back in the review queue, unanswered."""
+    with rt.db.session() as s:
+        if (row := s.get(Prediction, prediction_id)) is not None:
+            row.reviewed = False
+            row.probs = {k: v for k, v in (row.probs or {}).items() if k != "answer"}
 
 
 def _sound_names(sensor: Sensor) -> list[dict]:

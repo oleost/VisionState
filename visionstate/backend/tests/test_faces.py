@@ -822,6 +822,44 @@ def test_a_full_person_can_still_be_answered_about(settings, monkeypatch):  # no
         assert [d["label"] for d in row["detections"] if d.get("taught")] == ["suni"]
 
 
+@requires_faces
+def test_a_question_about_a_face_that_cannot_be_taught_can_still_be_answered(settings, monkeypatch):  # noqa: F811
+    """ "Is this Matheo?" asked about a frame whose own face cannot be taught (the name came from a
+    face the stream saw between the checks; here: every face counts as turned once asked) gave
+    "The face is turned away too far" and was taken out of the queue unanswered. Yes about a
+    person now stands without teaching the face; an answer that fails leaves it waiting."""
+    camera = PhotoCamera("face_williams_2006")
+    with TestClient(create_app(settings)) as client:
+        rt = client.app.state.runtime
+        rt.grabber = camera
+        sid = create(client, objects=faces_patch(True, ask_unknown=True)["objects"], interval_s=1).json()["id"]
+        assert wait_for(lambda: person_with_face(client, sid), timeout=90)
+        frame_id, person = person_with_face(client, sid)
+        body = {"frame_id": frame_id, "box": person["box"], "new_person": "Suni"}
+        assert client.post(f"/api/v1/sensors/{sid}/faces", json=body).status_code == 201
+        camera.name = "face_wilmore"
+
+        def questions():
+            items = client.get("/api/v1/review").json()["items"]
+            return [i for i in items if (i["probs"].get("ask") or {}).get("face")]
+
+        assert wait_for(questions, timeout=60)
+        item = questions()[0]
+        assert client.patch(f"/api/v1/sensors/{sid}", json={"enabled": False}).status_code == 200
+        monkeypatch.setitem(FACES, "max_turn", -1.0)  # every face is turned now
+        new = client.post(f"/api/v1/review/{item['id']}", json={"action": "new", "value": "Butch"})
+        assert new.status_code == 400 and "turned away" in new.json()["detail"]
+        assert item["id"] in [i["id"] for i in questions()]  # still waiting, unanswered
+        resp = client.post(f"/api/v1/review/{item['id']}", json={"action": "person", "state_key": "suni"})
+        assert resp.status_code == 200, resp.text
+        assert item["id"] not in [i["id"] for i in questions()]
+        [suni] = client.get("/api/v1/people").json()["people"]
+        assert len(suni["faces"]) == 1  # nothing taught from the turned face
+        rows = client.get("/api/v1/history", params={"sensor": sid, "limit": 100}).json()["items"]
+        row = next(r for r in rows if r["id"] == item["id"])
+        assert [d["label"] for d in row["detections"] if d.get("taught")] == ["suni"]
+
+
 def test_a_face_model_that_cannot_be_downloaded_leaves_the_sensor_working(settings, monkeypatch, tmp_path):  # noqa: F811
     from visionstate import backbones
 

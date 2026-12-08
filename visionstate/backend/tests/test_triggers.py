@@ -643,6 +643,10 @@ def test_a_face_burst_keeps_its_best_look_and_its_closest_unconfirmed_name():
     note_look(fb, "c", [{**pending, "maybe": maybe}])  # type: ignore[arg-type]
     note_look(fb, "d", [{**pending, "maybe": {**maybe, "similarity": 0.4}}])  # type: ignore[arg-type]
     assert fb.best_look[1] == "c" and fb.pending is not None and fb.pending[:2] == (0.45, "c")
+    # A name seen only between the checks, this frame's face turned: no question (it could not be taught).
+    between = person(0.6, {"problem": "turned", "box": [0.4, 0.1, 0.5, 0.2], "face_px": 200})
+    note_look(fb, "t", [{**between, "maybe": {**maybe, "similarity": 0.9}}])  # type: ignore[arg-type]
+    assert fb.pending[:2] == (0.45, "c")
     named = person(0.7, {"problem": None, "box": [0.4, 0.1, 0.5, 0.2], "face_px": 220, "state": "match"})
     note_look(fb, "e", [named])  # type: ignore[arg-type]
     assert fb.named

@@ -352,11 +352,19 @@ def follow_face_burst(
 def note_look(burst: FaceBurst, image: Image.Image, found: list[dict]) -> None:
     """Keep the best look at a face of a burst (FaceBurst.best_look): a usable face before one that
     was not (too small, turned, poor), then the widest; and the closest name not yet confirmed
-    (FaceBurst.pending). Whether anyone was named is noted too."""
+    (FaceBurst.pending). Whether anyone was named is noted too.
+
+    A name is kept to ask about only from a frame whose own face can be used: the answer teaches
+    that face. One seen only between the checks (``_name_between``), the frame's face turned or
+    poor, made a question that could not be answered."""
     looks = [d["face"] for d in found if d["key"] == "person" and (d.get("face") or {}).get("box")]
     if any(f.get("state") == "match" for f in looks):
         burst.named = True
-    maybe = [d["maybe"]["similarity"] for d in found if d.get("maybe")]
+    maybe = [
+        d["maybe"]["similarity"]
+        for d in found
+        if d.get("maybe") and (face := d.get("face") or {}).get("box") and face.get("problem") is None
+    ]
     if maybe and (burst.pending is None or max(maybe) > burst.pending[0]):
         burst.pending = (max(maybe), image, found)
     if not looks:

@@ -218,7 +218,8 @@ async def teach_face_from(rt: Runtime, sensor_id: int, body: FaceTeachIn, answer
     """Teach a face (see teach_face). ``answer``: from a review answer ("Is this Kari?"), taught
     as origin "review". A person who has FACES["max_faces_per_person"] faces then keeps that many:
     the new face replaces a near copy among them (faces.to_replace), or, when it adds nothing, the
-    answer stands without it ("id" None). Taught by hand, a full person is refused."""
+    answer stands without it ("id" None), as does one about a face that cannot be taught from its
+    frame. Taught by hand, a full person or such a face is refused."""
     cfg = await asyncio.to_thread(_config, rt, sensor_id)
     if not body.person and not body.new_person:
         raise HTTPException(400, "Say who it is: a person or a new person")
@@ -242,6 +243,10 @@ async def teach_face_from(rt: Runtime, sensor_id: int, body: FaceTeachIn, answer
     full = await asyncio.to_thread(check)
     image, origin, face, aligned, problem = await _find(rt, sensor_id, body, cfg)
     if problem or face is None or aligned is None:
+        if answer and body.person:
+            # Asked about a face that cannot be taught (the stream saw it between the checks, the
+            # question's own frame shows it turned or poor): the answer stands without it.
+            return await _answer_stands(rt, sensor_id, body, body.person)
         raise HTTPException(400, PROBLEMS.get(problem or "none", PROBLEMS["none"]))
     replace: list[int] = []
     if full and body.person:
