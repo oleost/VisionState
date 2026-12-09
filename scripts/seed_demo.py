@@ -355,14 +355,20 @@ def main() -> None:
 
         # His face on the driveway is not much like his other pictures, so the sensor asks "Is this
         # Tom?" at first; it is answered yes, as in Review, until he is recognised.
+        # Every question is answered, and he must be named in a few views in a row: one check that
+        # named him by luck left the next ones asking.
+        named_in_a_row = [0]
+
         def tom_recognised():
-            view = api.call("GET", f"/sensors/{driveway['id']}")
-            if any(d.get("label") == "tom" for d in view["objects"]["detections"]):
-                return True
+            asked = False
             for item in api.call("GET", "/review", params={"sensor": driveway["id"]})["items"]:
                 if ((item.get("probs") or {}).get("ask") or {}).get("label") == "tom":
                     api.call("POST", f"/review/{item['id']}", json={"action": "yes"})
-            return False
+                    asked = True
+            view = api.call("GET", f"/sensors/{driveway['id']}")
+            named = not asked and any(d.get("label") == "tom" for d in view["objects"]["detections"])
+            named_in_a_row[0] = named_in_a_row[0] + 1 if named else 0
+            return named_in_a_row[0] >= 3
 
         wait("Tom recognised on the driveway", tom_recognised)
         print("Tom: recognised on the driveway")
