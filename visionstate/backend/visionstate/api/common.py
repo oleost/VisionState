@@ -60,12 +60,14 @@ from ..settings import (
     UNKNOWN_STATE,
     active_custom,
     camera_settings,
+    face_burst_on,
     faces_on,
     merge_objects,
     merge_reading,
     merge_review,
     merge_sound,
     merge_triggers,
+    plate_burst_on,
 )
 
 API_PREFIX = "/api/v1"
@@ -307,6 +309,7 @@ class FacesIn(FaceLimits):
 
     enabled: bool = FACE_DEFAULTS["enabled"]
     ask_unknown: bool = FACE_DEFAULTS["ask_unknown"]
+    burst: bool = FACE_DEFAULTS["burst"]
 
 
 class PlatesIn(BaseModel):
@@ -317,6 +320,7 @@ class PlatesIn(BaseModel):
     enabled: bool = PLATE_DEFAULTS["enabled"]
     unknown: bool = PLATE_DEFAULTS["unknown"]
     learn: bool = PLATE_DEFAULTS["learn"]
+    burst: bool = PLATE_DEFAULTS["burst"]
     look_distance: float = Field(
         default=PLATE_DEFAULTS["look_distance"],
         ge=PLATE_LIMITS["look_distance"][0],
@@ -793,7 +797,9 @@ def sensor_view(rt: Runtime, session: Session, sensor: Sensor) -> dict:
         status = "ok"
     ids = entity_ids(rt, sensor)
     now = time.time()
-    pace = burst_pace(merge_triggers(sensor.triggers)["burst_interval_s"], live, now) if live else None
+    objects = merge_objects(sensor.objects)
+    extra = (face_burst_on(objects), plate_burst_on(objects)) if sensor.kind == KIND_OBJECTS else (False, False)
+    pace = burst_pace(merge_triggers(sensor.triggers)["burst_interval_s"], live, now, *extra) if live else None
     camera = camera_view(rt, session, sensor)
     return {
         "id": sensor.id,

@@ -173,8 +173,17 @@ def runtime(live: LiveState, face_model=None, plate_model=None) -> SimpleNamespa
     )
 
 
-def config(faces_on: bool = True, plates_on: bool = True, source_type: str = "ha_camera") -> SimpleNamespace:
-    return SimpleNamespace(id=1, source_type=source_type, faces_on=faces_on, plates_on=plates_on)
+def config(
+    faces_on: bool = True, plates_on: bool = True, source_type: str = "ha_camera", burst: bool = True
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=1,
+        source_type=source_type,
+        faces_on=faces_on,
+        plates_on=plates_on,
+        face_burst_on=faces_on and burst,
+        plate_burst_on=plates_on and burst,
+    )
 
 
 def test_a_stream_looks_at_heads_and_at_vehicles_not_yet_known_by_their_plate():
@@ -197,6 +206,36 @@ def test_a_stream_looks_at_heads_and_at_vehicles_not_yet_known_by_their_plate():
     assert ChecksMixin.stream_focus(rt, config(source_type="http")) == ([], [])
     assert ChecksMixin.keeps_stream(config(faces_on=False)) and not ChecksMixin.keeps_stream(config(False, False))
     assert not ChecksMixin.keeps_stream(config(source_type="http"))
+
+
+def test_a_sensor_that_checks_no_more_often_looks_only_in_its_regular_checks():
+    """Faces' and plates' "Check more often" off (FACE_DEFAULTS / PLATE_DEFAULTS "burst"): no
+    check every second, nothing looked at on the stream between the checks, no stream kept open.
+    A face burst still follows the visit (what to ask about when it ends), without the pace; a
+    trigger's burst keeps its own pace."""
+    now = time.time()
+    live = LiveState()
+    live.detections = [{"key": "person", "box": [0.1, 0.1, 0.3, 0.9]}, {"key": "car", "box": [0.5, 0.5, 0.9, 0.9]}]
+    live.face_burst.until = live.plate_burst_until = now + 5
+    rt = runtime(live)
+    off = config(burst=False)
+    assert ChecksMixin.stream_focus(rt, off) == ([], [])
+    assert not ChecksMixin.keeps_stream(off)
+    assert burst_pace(2.0, live, now, False, False) is None and not in_burst(live, now, False, False)
+    assert burst_pace(2.0, live, now) == min(FACES["burst_interval_s"], PLATES["burst_interval_s"])
+    live.burst_until = now + 5  # a trigger's burst
+    assert burst_pace(2.0, live, now, False, False) == 2.0
+    # Only plates checked more often: a face burst neither paces nor focuses the stream on heads.
+    plates_only = SimpleNamespace(**{**vars(config()), "face_burst_on": False})
+    assert ChecksMixin.stream_focus(rt, plates_only)[1] == ["plate"] and ChecksMixin.keeps_stream(plates_only)
+    from visionstate.settings import face_burst_on, merge_objects, plate_burst_on
+
+    on = merge_objects({"classes": ["person", "car"], "faces": {"enabled": True}, "plates": {"enabled": True}})
+    assert face_burst_on(on) and plate_burst_on(on)  # on by default
+    stored = {"classes": ["person", "car"], "faces": {"enabled": True, "burst": False}, "plates": {"enabled": True}}
+    assert not face_burst_on(merge_objects(stored)) and plate_burst_on(merge_objects(stored))
+    stored["plates"] = {"enabled": True, "burst": False}
+    assert not plate_burst_on(merge_objects(stored))
 
 
 def test_a_stream_scan_runs_the_face_detector_on_heads_and_the_plate_finder_on_vehicles():

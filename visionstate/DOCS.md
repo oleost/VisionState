@@ -358,7 +358,11 @@ everyone.
   it too, and two that agree name the person in that check. A stream therefore sees many more
   faces than snapshots, which can also be a few seconds old. Each check takes a little longer for
   it, while someone is there. A car that comes is checked about every second too (see *Reading
-  licence plates*), so whoever gets out of it is seen as they walk up.
+  licence plates*), so whoever gets out of it is seen as they walk up. **Check more often while
+  someone is there** (on the **Faces** card, on by default) turns this off: only the sensor's
+  regular checks (and its triggers' bursts) look for faces, the stream is not kept open between
+  them, and it uses less CPU but misses more faces of people passing by. A visit is still followed:
+  a name it never confirmed is asked about when the person has gone.
 - **How it decides**: each face is compared with the faces you taught for each person. A clear
   match names the person; a less certain one needs a second check that agrees (one of the last
   few with a usable face). When the person goes before one does, it asks in the review queue
@@ -451,7 +455,10 @@ neighbour's drive may not be allowed to record the plates of passers-by where yo
   and a half at most; a parked car does not, nor one half hidden that is found only now and then,
   nor one too far away for its plate to be read (a car passing on a road far off). On a camera's stream (as for faces, above) the plate finder also looks at the
   vehicles several times a second between these checks: each check takes the frame with the best
-  look at a plate (the widest and surest) and reads a few other good looks too.
+  look at a plate (the widest and surest) and reads a few other good looks too. **Check more
+  often while a car comes** (on by default) turns this off: only the regular checks (and the
+  triggers' bursts) read plates, with less CPU, but a car that comes between two checks may be
+  named by its look alone, or not at all.
 - **Plates need pixels**: on a camera's low-resolution stream (such as 640×480) a car is read only
   when it is very close. The card warns when the camera's picture is that small: choose the
   camera's main stream as the source.

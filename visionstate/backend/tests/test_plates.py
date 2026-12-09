@@ -241,7 +241,13 @@ def test_a_plate_seen_at_an_angle_is_straightened(turn, shear):
 
 def test_plates_are_on_only_for_a_sensor_that_looks_for_a_vehicle():
     on = merge_objects({"classes": ["car"], "plates": {"enabled": True}})
-    assert plates_on(on) and on["plates"] == {"enabled": True, "unknown": False, "look_distance": 1.0, "learn": True}
+    assert plates_on(on) and on["plates"] == {
+        "enabled": True,
+        "unknown": False,
+        "look_distance": 1.0,
+        "learn": True,
+        "burst": True,
+    }
     assert not plates_on(merge_objects({"classes": ["person"], "plates": {"enabled": True}}))
     assert not plates_on(merge_objects({"classes": ["car"]}))
 
@@ -377,7 +383,13 @@ def test_a_car_is_named_by_its_plate_and_unknown_plates_make_events(settings, mo
         sid = create(client, name="Drive", objects={"classes": ["car"], "clear_after_s": 0}, interval_s=1).json()["id"]
         # Off by default: no plate model, no plate entity, the car is no own label.
         sensor = client.get(f"/api/v1/sensors/{sid}").json()
-        assert sensor["objects"]["plates"] == {"enabled": False, "unknown": False, "look_distance": 1.0, "learn": True}
+        assert sensor["objects"]["plates"] == {
+            "enabled": False,
+            "unknown": False,
+            "look_distance": 1.0,
+            "learn": True,
+            "burst": True,
+        }
         assert rt.plate_model is None and not any(o["id"] == "plate" for o in sensor["ha_entities"])
 
         objects = {"classes": ["car"], "clear_after_s": 0, "plates": {"enabled": True}}
@@ -386,6 +398,11 @@ def test_a_car_is_named_by_its_plate_and_unknown_plates_make_events(settings, mo
         sensor = client.get(f"/api/v1/sensors/{sid}").json()
         assert any(c["key"] == car["key"] and c.get("car") for c in sensor["objects"]["custom"])
         assert {o["id"] for o in sensor["ha_entities"]} >= {"plate", car["key"]}
+        # "Check more often while a car comes" can be turned off, and on again.
+        for burst in (False, True):
+            patch = {"objects": {**objects, "plates": {"enabled": True, "burst": burst}}}
+            assert client.patch(f"/api/v1/sensors/{sid}", json=patch).status_code == 200
+            assert client.get(f"/api/v1/sensors/{sid}").json()["objects"]["plates"]["burst"] is burst
 
         # Read exactly: the car is named at once, and its coming is an event and a history row.
         assert wait_for(lambda: plate_of(client, sid).get("state") == "match", timeout=60)

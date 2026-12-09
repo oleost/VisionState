@@ -694,6 +694,10 @@ FACE_DEFAULTS = {
     # (<=0.31) at a face 28-31 px wide (about 13 px between the eyes); at 21 px it fell to 0.45.
     "min_face_px": 30.0,
     "ask_unknown": False,  # put faces nobody was taught for in the review queue ("Who is this?")
+    # Extra checks while someone nobody is named for is there (FACES["burst_*"]), and looking for
+    # their face on the camera's stream between the checks. Off: only the regular checks (and the
+    # triggers' bursts) look, and the stream is not kept open between them: less CPU.
+    "burst": True,
 }
 # What the user can tune, for all sensors (Settings) and per sensor (its Faces card): a sensor's
 # unset value follows the global one, which follows the default (min_face_px above; the
@@ -887,6 +891,9 @@ PLATE_DEFAULTS = {
     "look_distance": 1.0,
     # Learn a car's look from its plate: a sure plate on a car its look does not know is taught.
     "learn": True,
+    # Extra checks while a vehicle comes (PLATES["burst_*"]), and reading its plate on the camera's
+    # stream between the checks. Off: only the regular checks (and the triggers' bursts) read.
+    "burst": True,
 }
 PLATE_LIMITS = {"look_distance": (0.0, 2.0)}
 # The events of an object sensor's plate entity: a car of the household, or a plate it does not know.
@@ -1350,7 +1357,7 @@ def merge_faces(stored: dict | None) -> dict:
     """Face settings of an object sensor: whether it is on and asks (stored on top of
     FACE_DEFAULTS), and its own values of FACE_TUNABLE (only the ones it set; see faces.merge_limits)."""
     stored = stored or {}
-    merged = {k: stored.get(k, FACE_DEFAULTS[k]) for k in ("enabled", "ask_unknown")}
+    merged = {k: stored.get(k, FACE_DEFAULTS[k]) for k in ("enabled", "ask_unknown", "burst")}
     merged.update({k: float(stored[k]) for k in FACE_TUNABLE if stored.get(k) is not None})
     return merged
 
@@ -1363,6 +1370,16 @@ def faces_on(objects: dict) -> bool:
 def plates_on(objects: dict) -> bool:
     """Whether an object sensor reads licence plates: switched on, and it looks for a vehicle."""
     return bool(objects["plates"]["enabled"]) and any(c in VEHICLE_CLASSES for c in objects["classes"])
+
+
+def face_burst_on(objects: dict) -> bool:
+    """Whether an object sensor checks more often while looking for a face (FACE_DEFAULTS["burst"])."""
+    return faces_on(objects) and bool(objects["faces"]["burst"])
+
+
+def plate_burst_on(objects: dict) -> bool:
+    """Whether an object sensor checks more often while reading a plate (PLATE_DEFAULTS["burst"])."""
+    return plates_on(objects) and bool(objects["plates"]["burst"])
 
 
 def active_custom(objects: dict) -> list[dict]:

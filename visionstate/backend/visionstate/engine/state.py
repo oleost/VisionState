@@ -28,11 +28,13 @@ from ..settings import (
     SOUND,
     TEACH,
     active_custom,
+    face_burst_on,
     faces_on,
     merge_objects,
     merge_reading,
     merge_sound,
     merge_triggers,
+    plate_burst_on,
     plates_on,
 )
 from ..sources import AudioStream
@@ -117,6 +119,16 @@ class SensorConfig:
     def faces_on(self) -> bool:
         """An object sensor that recognises people by their face."""
         return self.is_objects and faces_on(self.objects)
+
+    @property
+    def face_burst_on(self) -> bool:
+        """Checks more often while looking for a face, and looks on the stream between the checks."""
+        return self.is_objects and face_burst_on(self.objects)
+
+    @property
+    def plate_burst_on(self) -> bool:
+        """Checks more often while reading a plate, and reads on the stream between the checks."""
+        return self.is_objects and plate_burst_on(self.objects)
 
     @property
     def object_keys(self) -> list[str]:

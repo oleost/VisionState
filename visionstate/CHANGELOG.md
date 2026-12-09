@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.16.0b32
+
+**Choose whether a sensor checks more often for faces and plates.**
+
+### Added
+
+- **Check more often while someone is there / while a car comes**: two switches on an object
+  sensor's settings, under *Faces* and *Licence plates*. On (as before), the sensor checks every
+  second while it waits for a face or a plate and watches the camera's stream between the checks.
+  Off, only the regular checks look: less CPU, but a face or plate seen only briefly can be missed.
+
+### Fixed
+
+- **On a phone, a message at the bottom of the screen covered the buttons of a sheet** (such as
+  *Report plates of cars you do not know?*), so a tap on *Cancel* did nothing. Messages now show
+  at the top while a sheet is open.
+
+### Changed
+
+- Libraries and the image's base system updated (Debian 13), all checked by the tests.
+
 ## 0.16.0b31
 
 **Ready for a stable release.**

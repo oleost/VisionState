@@ -60,7 +60,9 @@ class ObjectChecksMixin(FacesMixin, PlatesMixin, TeachingMixin, PublishingMixin,
             with timing.step("plates"):
                 found = await self.apply_plates(cfg, image, found, live.detections)
             was = live.plate_burst_until > time.time()
-            if follow_plate_burst(live, found, time.time(), image.size):
+            if not cfg.plate_burst_on:
+                live.plate_burst_until = 0.0  # only the regular checks read plates
+            elif follow_plate_burst(live, found, time.time(), image.size):
                 live.last_trigger = {"source": "vehicle", "detail": "reading a plate", "at": time.time()}
                 log.debug("Sensor %s: plate burst started", cfg.slug)
             elif was and live.plate_burst_until <= time.time():

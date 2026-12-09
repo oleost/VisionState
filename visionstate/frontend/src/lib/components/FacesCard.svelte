@@ -97,6 +97,23 @@
         </span>
       </span>
     </label>
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={settings.burst}
+        disabled={busy}
+        onchange={(e) =>
+          save({ burst: e.currentTarget.checked }, e.currentTarget.checked ? 'Checks more often for faces' : 'Only the regular checks look for faces')}
+        data-testid="face-burst"
+      />
+      <span class="col" style="gap:2px">
+        <strong class="small">Check more often while someone is there</strong>
+        <span class="xsmall faint">
+          Checks every {app.config?.faces.burst_interval_s} s while someone nobody is named for is in view, and looks for their face on the camera's
+          stream between the checks. Off: only the regular checks look, which uses less CPU but misses more faces.
+        </span>
+      </span>
+    </label>
     {#if globalFaces}
       <div class="col limits" data-testid="sensor-face-limits">
         <strong class="small">Limits for this sensor</strong>

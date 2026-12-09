@@ -152,7 +152,7 @@ def ui_config() -> dict:
             "tunable": list(TEACH_TUNABLE),
             "limits": TEACH_TUNABLE_LIMITS,
         },
-        "face_defaults": {k: FACE_DEFAULTS[k] for k in ("enabled", "ask_unknown")},  # the limits: face-limits
+        "face_defaults": {k: FACE_DEFAULTS[k] for k in ("enabled", "ask_unknown", "burst")},  # the limits: face-limits
         "face_limits": FACE_LIMITS,
         "face_unknown_key": FACE_UNKNOWN_KEY,
         "plate_defaults": PLATE_DEFAULTS,
@@ -162,8 +162,12 @@ def ui_config() -> dict:
             "small_frame_px": PLATES["small_frame_px"],
             "events": list(PLATE_EVENTS),
             "limits": PLATE_LIMITS,
+            "burst_interval_s": PLATES["burst_interval_s"],
         },
-        "faces": {k: FACES[k] for k in ("max_people", "max_faces_per_person", "suggest_faces", "stats_window")},
+        "faces": {
+            k: FACES[k]
+            for k in ("max_people", "max_faces_per_person", "suggest_faces", "stats_window", "burst_interval_s")
+        },
         "reading_sensor_defaults": READING_SENSOR_DEFAULTS,
         "reading_defaults": {**READING_DEFAULTS, "wheel_reader": readers.DEFAULT_WHEEL_READER, **READING_NEW_SENSOR},
         "reading_limits": READING_LIMITS,

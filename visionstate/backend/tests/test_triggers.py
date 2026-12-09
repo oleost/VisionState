@@ -19,7 +19,7 @@ from visionstate.engine import LiveState, SensorConfig, entity_triggers, next_ch
 from visionstate.engine.logic import steer_face_burst
 from visionstate.ha_events import HaEventListener, parse_trigger_event, trigger_subscription
 from visionstate.main import create_app
-from visionstate.settings import FACES, TRIGGER_DEFAULTS, Settings, merge_triggers
+from visionstate.settings import FACES, KIND_OBJECTS, TRIGGER_DEFAULTS, Settings, merge_objects, merge_triggers
 
 from .conftest import requires_model, requires_reader
 from .displays import render
@@ -589,7 +589,13 @@ def test_a_face_burst_follows_a_person_walking_up_to_the_door():
     fb = live.face_burst
     assert steer_face_burst(fb, [], t) is None  # nobody there
     assert steer_face_burst(fb, [person(0.1, {"problem": "none"})], t) == "start"  # far away, no face yet
-    assert next_check_at(config(), live, t + 0.1) == (100 + FACES["burst_interval_s"], "full")
+    faces = config()
+    faces.kind = KIND_OBJECTS
+    faces.objects = merge_objects({"classes": ["person"], "faces": {"enabled": True}})
+    assert next_check_at(faces, live, t + 0.1) == (100 + FACES["burst_interval_s"], "full")
+    # "Check more often while someone is there" off: the visit is followed, but at the regular pace.
+    faces.objects = merge_objects({"classes": ["person"], "faces": {"enabled": True, "burst": False}})
+    assert next_check_at(faces, live, t + 0.1) == (160, "full")
     for n in range(1, 10):  # coming closer: no face for longer than burst_idle_checks, but growing
         assert steer_face_burst(fb, [person(0.1 * 1.15**n, {"problem": "small"})], t + n) is None
     usable = {"problem": None, "box": [0.45, 0.2, 0.5, 0.25], "face_px": 60, "state": "ask"}

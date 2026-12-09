@@ -1,10 +1,10 @@
-fastapi==0.165.0
+fastapi==0.166.0
 # FastAPI's own dependency, not held by it: with opentelemetry-api 1.46.0 every request failed in
 # fastapi/telemetry (1.46.1 brought back what it calls). Only the API: with no SDK nothing is sent.
 opentelemetry-api==1.46.1
-uvicorn[standard]==0.55.0
+uvicorn[standard]==0.56.0
 python-multipart==0.0.34
-sqlalchemy==2.1.9
+sqlalchemy==2.1.10
 httpx==0.29.0
 aiomqtt==2.5.1
 onnxruntime==1.32.0
@@ -12,7 +12,8 @@ numpy==2.3.5
 pillow==13.0.0
 av==19.0.2
 websockets==17.4
-aiortc==1.17.0
-# aiortc's DTLS (through pyOpenSSL): with cryptography 51.0.0 the handshake never ends and no WebRTC
-# frame comes (tests/test_webrtc.py, a whole session, fails). Held back until that is fixed.
-cryptography==50.0.2
+aiortc==1.17.2
+# aiortc's DTLS goes through it (pyOpenSSL): cryptography 51.0.0 with aiortc 1.17.0 never ended the
+# handshake, and no WebRTC frame came (aiortc 1.17.2 fixed it). Pinned, so a new one comes only
+# after tests/test_webrtc.py (a whole session) passed with it.
+cryptography==51.0.1

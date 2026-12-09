@@ -34,6 +34,12 @@
     z-index: 50;
     width: min(560px, calc(100vw - 32px));
   }
+  /* While a sheet is open (a bottom sheet on phones), toasts go to the top: at the bottom they
+     covered its buttons, and a tap on Cancel landed on a toast. */
+  :global(body:has([aria-modal='true'])) .toasts {
+    top: var(--space-5);
+    bottom: auto;
+  }
   .toast {
     display: flex;
     align-items: center;

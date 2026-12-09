@@ -19,7 +19,7 @@ from ..settings import ESPHOME, PLATES, RUNTIME, UNKNOWN_STATE, VEHICLE_CLASSES,
 from ..shared_frames import SharedFrame
 from ..sources import Scan, SourceError
 from .base import RuntimeBase
-from .logic import in_burst, next_check_at, percent, review_reason, trigger_for_ha
+from .logic import burst_until, in_burst, next_check_at, percent, review_reason, trigger_for_ha
 from .objects import ObjectChecksMixin
 from .reading import ReadingChecksMixin
 from .sound import SoundMixin
@@ -218,7 +218,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         live = self.live_state(cfg.id)
         if not entity or live.light_off_task or not self.lights.held(entity, f"check:{cfg.id}"):
             return
-        wait = max(0.0, max(live.burst_until, live.face_burst.until, live.plate_burst_until) - time.time())
+        wait = max(0.0, burst_until(live, cfg.face_burst_on, cfg.plate_burst_on) - time.time())
 
         async def off() -> None:
             await asyncio.sleep(wait)
@@ -321,7 +321,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         live = self.live_state(cfg.id)
         now = time.time()
         standby = self.keeps_stream(cfg)
-        burst = standby and in_burst(live, now)
+        burst = standby and in_burst(live, now, cfg.face_burst_on, cfg.plate_burst_on)
         focus, kinds = self.stream_focus(cfg)
         with timing.step("grab"):
             scan = self.stream_scan(cfg, kinds) if focus else None
@@ -337,8 +337,10 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
     @staticmethod
     def keeps_stream(cfg: SensorConfig) -> bool:
         """An object sensor with faces or plates on a stream keeps it open between its checks
-        (RUNTIME["stream_standby_s"]): a burst of checks then has every frame at once."""
-        return cfg.source_type in ("rtsp", "ha_camera") and (cfg.faces_on or cfg.plates_on)
+        (RUNTIME["stream_standby_s"]): a burst of checks then has every frame at once. Not when it
+        checks no more often for them (SensorConfig.face_burst_on, plate_burst_on): only its
+        regular checks look."""
+        return cfg.source_type in ("rtsp", "ha_camera") and (cfg.face_burst_on or cfg.plate_burst_on)
 
     def stream_focus(self, cfg: SensorConfig) -> tuple[list[list[float]], list[str]]:
         """Where a stream (an RTSP address, or a Home Assistant camera's own stream:
@@ -353,13 +355,13 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
             return [], []
         boxes: list[list[float]] = []
         kinds: list[str] = []
-        if cfg.faces_on and live.face_burst.until > now:
+        if cfg.face_burst_on and live.face_burst.until > now:
             n = 10000  # faces.head_region works in pixels
             for d in live.detections:
                 if d["key"] == "person" and not d.get("filtered"):
                     boxes.append([v / n for v in faces.head_region(d["box"], n, n)])
                     kinds.append("face")
-        if cfg.plates_on and in_burst(live, now):
+        if cfg.plate_burst_on and in_burst(live, now, cfg.face_burst_on, True):
             vehicles = [
                 d["box"]
                 for d in live.detections

@@ -180,6 +180,25 @@
       </span>
     </label>
 
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={settings.burst}
+        disabled={busy}
+        onchange={(e) =>
+          save({ burst: e.currentTarget.checked }, e.currentTarget.checked ? 'Checks more often for plates' : 'Only the regular checks read plates')}
+        data-testid="plate-burst"
+      />
+      <span class="col" style="gap:2px">
+        <strong class="small">Check more often while a car comes</strong>
+        <span class="xsmall faint">
+          Checks every {app.config?.plates.burst_interval_s} s while a vehicle it has not named by its plate comes or moves, and reads plates on the
+          camera's stream between the checks. Off: only the regular checks read, which uses less CPU but misses more
+          plates.
+        </span>
+      </span>
+    </label>
+
     <label class="col field">
       <strong class="small">Let a car's look help</strong>
       <select

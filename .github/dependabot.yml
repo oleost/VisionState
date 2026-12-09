@@ -15,10 +15,6 @@ updates:
       # baseline (issue #29). CI checks every image on such a CPU (scripts/cpu_probe.py).
       - dependency-name: numpy
         versions: [">=2.4"]
-      # cryptography 51.0.0 never ends aiortc's DTLS handshake, so no WebRTC frame comes
-      # (tests/test_webrtc.py); held at 50.0.2 in requirements.txt until that is fixed.
-      - dependency-name: cryptography
-        versions: [">=51"]
 
   - package-ecosystem: npm
     directory: /visionstate/frontend
@@ -42,7 +38,8 @@ updates:
       docker:
         patterns: ["*"]
     ignore:
-      # Python is upgraded deliberately together with the CI test version (see CLAUDE.md).
+      # Python is upgraded deliberately together with the CI test version (see CLAUDE.md). 3.15
+      # waits for the NumPy hold above: NumPy 2.3 has no wheels for it.
       - dependency-name: python
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
 

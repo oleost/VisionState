@@ -420,6 +420,8 @@ export interface FaceSettings extends FaceOverrides {
   enabled: boolean;
   /** Put faces nobody was taught for in the review queue ("Who is this?"). */
   ask_unknown: boolean;
+  /** Check every second while someone nobody is named for is there, and look on the stream between the checks. */
+  burst: boolean;
 }
 
 /** The tunable face limits: the smallest face (its width in pixels) and the similarities. */
@@ -535,6 +537,8 @@ export interface PlateSettings {
   look_distance: number;
   /** Learn a car's look from its plate: a sure plate on a car its look does not know is taught. */
   learn: boolean;
+  /** Check every second while a vehicle comes, and read its plate on the stream between the checks. */
+  burst: boolean;
 }
 
 export interface PlateStatus {
@@ -842,7 +846,14 @@ export interface AppConfig {
   face_limits: Record<FaceKey, [number, number]>;
   /** The key (and entity) of a face nobody was taught for. */
   face_unknown_key: string;
-  faces: { max_people: number; max_faces_per_person: number; suggest_faces: number; stats_window: number };
+  /** burst_interval_s: seconds between checks while waiting for a face (FaceSettings.burst). */
+  faces: {
+    max_people: number;
+    max_faces_per_person: number;
+    suggest_faces: number;
+    stats_window: number;
+    burst_interval_s: number;
+  };
   plate_defaults: PlateSettings;
   /** The classes a plate is looked for in, how many cars there can be, the plate entity's events. */
   plates: {
@@ -852,6 +863,8 @@ export interface AppConfig {
     small_frame_px: number;
     events: string[];
     limits: { look_distance: [number, number] };
+    /** Seconds between checks while a car comes (PlateSettings.burst). */
+    burst_interval_s: number;
   };
   reading_sensor_defaults: { interval_s: number; threshold: number; debounce: number };
   reading_defaults: ReadingSettings;

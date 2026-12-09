@@ -2,14 +2,14 @@
 # Home Assistant passes BUILD_FROM/BUILD_ARCH/BUILD_VERSION; we use our own base images
 # because onnxruntime needs glibc (the default HA base images are Alpine/musl).
 
-FROM node:26-bookworm-slim AS frontend
+FROM node:26-trixie-slim AS frontend
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-FROM python:3.14-slim-bookworm
+FROM python:3.14-slim-trixie
 ARG BUILD_VERSION=dev
 ARG BUILD_ARCH=amd64
 # ORT_DISABLE_TELEMETRY: ONNX Runtime sends telemetry to Microsoft unless it is set (see

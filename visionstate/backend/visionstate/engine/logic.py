@@ -164,7 +164,7 @@ def next_check_at(cfg: SensorConfig, live: LiveState, now: float) -> tuple[float
     """When the sensor loop should wake up next, and whether that is a full check or a cheap probe."""
     if live.last_run is None:
         return now, "full"
-    pace = burst_pace(cfg.triggers["burst_interval_s"], live, now)
+    pace = burst_pace(cfg.triggers["burst_interval_s"], live, now, cfg.face_burst_on, cfg.plate_burst_on)
     if pace is not None:
         full_at = live.last_run + pace
     elif cfg.triggers["regular"]:
@@ -184,20 +184,29 @@ def next_check_at(cfg: SensorConfig, live: LiveState, now: float) -> tuple[float
     return full_at, "full"
 
 
-def burst_pace(trigger_interval: float, live: LiveState, now: float) -> float | None:
+def burst_pace(
+    trigger_interval: float, live: LiveState, now: float, faces: bool = True, plates: bool = True
+) -> float | None:
     """Seconds between checks while a burst runs (a trigger's, every ``trigger_interval``; looking
-    for a face; reading a plate), or None."""
+    for a face; reading a plate), or None. ``faces`` / ``plates``: whether the sensor checks more
+    often for them (SensorConfig.face_burst_on, plate_burst_on): a face burst of a sensor that does
+    not still follows the visit (what to ask about when it ends), without the extra checks."""
     paces = [trigger_interval] if now < live.burst_until else []
-    if now < live.face_burst.until:
+    if faces and now < live.face_burst.until:
         paces.append(FACES["burst_interval_s"])
-    if now < live.plate_burst_until:
+    if plates and now < live.plate_burst_until:
         paces.append(PLATES["burst_interval_s"])
     return min(paces) if paces else None
 
 
-def in_burst(live: LiveState, now: float) -> bool:
-    """Whether any burst of checks runs (a trigger's, looking for a face, reading a plate)."""
-    return now < max(live.burst_until, live.face_burst.until, live.plate_burst_until)
+def burst_until(live: LiveState, faces: bool = True, plates: bool = True) -> float:
+    """Until when a burst of checks runs (a trigger's, looking for a face, reading a plate; see burst_pace)."""
+    return max(live.burst_until, live.face_burst.until if faces else 0.0, live.plate_burst_until if plates else 0.0)
+
+
+def in_burst(live: LiveState, now: float, faces: bool = True, plates: bool = True) -> bool:
+    """Whether any burst of checks runs (see burst_until)."""
+    return now < burst_until(live, faces, plates)
 
 
 def steer_plate_burst(

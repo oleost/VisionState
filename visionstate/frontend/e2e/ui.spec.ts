@@ -517,7 +517,7 @@ test('new object sensor through the wizard', async ({ page, request }, info) => 
   await expect(page.locator('.count.on').first()).toBeVisible({ timeout: 60_000 });
   const sensorId = Number(page.url().match(/sensors\/(\d+)\//)![1]);
   const made = await (await request.get(`api/v1/sensors/${sensorId}`)).json();
-  expect(made.objects.faces).toEqual({ enabled: true, ask_unknown: false });
+  expect(made.objects.faces).toEqual({ enabled: true, ask_unknown: false, burst: true });
   errors.expectNone();
   await page.goto('about:blank');
   await request.delete(`api/v1/sensors/${sensorId}`);
@@ -2132,6 +2132,16 @@ test('faces: turned on with a confirmation, a person taught from the Live tab, s
   const global = await (await request.get('api/v1/face-limits')).json();
   await expect(own).toHaveAttribute('placeholder', String(global.effective.min_face_px));
   await expectNoClipping(page, '.btn, .card');
+  // Checking more often while someone is there: on by default, turned off and on at once.
+  const faceBurst = card.getByTestId('face-burst');
+  await expect(faceBurst).toBeChecked();
+  for (const on of [false, true]) {
+    await expect(faceBurst).toBeEnabled();
+    await pressCentered(faceBurst, info);
+    await expect
+      .poll(async () => (await (await request.get(`api/v1/sensors/${beach}`)).json()).objects.faces.burst)
+      .toBe(on);
+  }
   await pressCentered(card.getByRole('checkbox', { name: /Recognise faces/ }), info);
   await expect(card.getByRole('button', { name: 'Turn on…' })).toBeVisible();
   // Its toast sits at the bottom of a phone's screen, where the teach sheet's buttons come below.
@@ -2973,6 +2983,8 @@ test('licence plates: turned on after a sheet, a car added, named by its plate o
   await pressCentered(card.getByRole('checkbox', { name: /Report plates of cars I do not know/ }), info);
   await expect(page.getByRole('dialog', { name: 'Report plates of cars you do not know?' })).toBeVisible();
   await press(page.getByRole('button', { name: 'Cancel' }), info);
+  // Closed: a toast ("Car … saved") once covered Cancel at the bottom of a phone's screen.
+  await expect(page.getByRole('dialog', { name: 'Report plates of cars you do not know?' })).toBeHidden();
   await expect(card.getByRole('checkbox', { name: /Report plates of cars I do not know/ })).not.toBeChecked();
 
   // How far off a plate may be when the car's look agrees: saved at once.
@@ -2981,6 +2993,20 @@ test('licence plates: turned on after a sheet, a car added, named by its plate o
     .poll(async () => (await (await request.get(`api/v1/sensors/${id}`)).json()).objects.plates.look_distance)
     .toBe(2);
   await expectNoClipping(page, '.btn, .card');
+  // Checking more often while a car comes: on by default, saved at once when turned off.
+  // (The card is disabled while a change is saved: wait for it before each tap.)
+  const plateBurst = card.getByTestId('plate-burst');
+  await expect(plateBurst).toBeChecked();
+  await expect(plateBurst).toBeEnabled();
+  await pressCentered(plateBurst, info);
+  await expect
+    .poll(async () => (await (await request.get(`api/v1/sensors/${id}`)).json()).objects.plates.burst)
+    .toBe(false);
+  await expect(plateBurst).toBeEnabled();
+  await pressCentered(plateBurst, info);
+  await expect
+    .poll(async () => (await (await request.get(`api/v1/sensors/${id}`)).json()).objects.plates.burst)
+    .toBe(true);
 
   // The Live tab: the plate read and whose car it is; the car is an entity of the sensor.
   await page.goto(`#/sensors/${id}/live`);
