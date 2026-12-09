@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.0b31
+
+**Ready for a stable release.**
+
+### Fixed
+
+- **A known vulnerability in a library** that FastAPI uses (opentelemetry-api, CVE-2026-126360) is
+  fixed by updating it. VisionState sends nothing through it.
+
 ## 0.16.0b30
 
 **Every face question can be answered.**
