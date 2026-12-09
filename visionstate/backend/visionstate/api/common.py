@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from .. import change_limit, detectors, imaging, readers, sounds, teach
 from ..db import Face, ModelInfo, Sample, SampleLabel, Sensor
 from ..engine import LiveState, ObjectTrack, Runtime, SensorConfig, car_looks, with_shared
+from ..engine.logic import burst_pace
 from ..mqtt import entity_options, main_entities
 from ..settings import (
     CAMERA_CLOCKS_MHZ,
@@ -25,7 +26,6 @@ from ..settings import (
     FACE_DEFAULTS,
     FACE_LIMITS,
     FACE_UNKNOWN_KEY,
-    FACES,
     KIND_OBJECTS,
     KIND_READING,
     KIND_SOUND,
@@ -60,12 +60,14 @@ from ..settings import (
     UNKNOWN_STATE,
     active_custom,
     camera_settings,
+    face_burst_on,
     faces_on,
     merge_objects,
     merge_reading,
     merge_review,
     merge_sound,
     merge_triggers,
+    plate_burst_on,
 )
 
 API_PREFIX = "/api/v1"
@@ -146,8 +148,8 @@ class Roi(BaseModel):
 
 
 ENTITY_ID = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
-_tlo = {k: v[0] for k, v in TRIGGER_LIMITS.items()}
-_thi = {k: v[1] for k, v in TRIGGER_LIMITS.items()}
+_trlo = {k: v[0] for k, v in TRIGGER_LIMITS.items()}
+_trhi = {k: v[1] for k, v in TRIGGER_LIMITS.items()}
 
 
 def valid_light(value: str) -> str:
@@ -168,6 +170,7 @@ class CameraSettingsIn(BaseModel):
     clock_mhz: int
     exposure_ms: int = Field(ge=0, le=CAMERA_LIMITS["exposure_ms"][1])  # 0: automatic
     gain: int
+    ae_level: int = Field(0, ge=CAMERA_LIMITS["ae_level"][0], le=CAMERA_LIMITS["ae_level"][1])
 
     @model_validator(mode="after")
     def _known(self) -> CameraSettingsIn:
@@ -189,21 +192,22 @@ class Triggers(BaseModel):
     entities: list[str] = Field(default_factory=list, max_length=TRIGGER_MAX_ENTITIES)
     only_states: dict[str, str] = Field(default_factory=dict)
     burst_interval_s: float = Field(
-        TRIGGER_DEFAULTS["burst_interval_s"], ge=_tlo["burst_interval_s"], le=_thi["burst_interval_s"]
+        TRIGGER_DEFAULTS["burst_interval_s"], ge=_trlo["burst_interval_s"], le=_trhi["burst_interval_s"]
     )
     burst_duration_s: float = Field(
-        TRIGGER_DEFAULTS["burst_duration_s"], ge=_tlo["burst_duration_s"], le=_thi["burst_duration_s"]
+        TRIGGER_DEFAULTS["burst_duration_s"], ge=_trlo["burst_duration_s"], le=_trhi["burst_duration_s"]
     )
     change_detection: bool = TRIGGER_DEFAULTS["change_detection"]
     change_interval_s: float = Field(
-        TRIGGER_DEFAULTS["change_interval_s"], ge=_tlo["change_interval_s"], le=_thi["change_interval_s"]
+        TRIGGER_DEFAULTS["change_interval_s"], ge=_trlo["change_interval_s"], le=_trhi["change_interval_s"]
     )
-    change_threshold: float = Field(
-        TRIGGER_DEFAULTS["change_threshold"], ge=_tlo["change_threshold"], le=_thi["change_threshold"]
-    )
+    change_share: float = Field(TRIGGER_DEFAULTS["change_share"], ge=_trlo["change_share"], le=_trhi["change_share"])
     light_entity: str = TRIGGER_DEFAULTS["light_entity"]
-    light_delay_s: float = Field(TRIGGER_DEFAULTS["light_delay_s"], ge=_tlo["light_delay_s"], le=_thi["light_delay_s"])
+    light_delay_s: float = Field(
+        TRIGGER_DEFAULTS["light_delay_s"], ge=_trlo["light_delay_s"], le=_trhi["light_delay_s"]
+    )
     light_when: str = TRIGGER_DEFAULTS["light_when"]  # settings.LIGHT_WHEN
+    flash_level: int = Field(TRIGGER_DEFAULTS["flash_level"], ge=_trlo["flash_level"], le=_trhi["flash_level"])
     # An ESP32 camera of ours: its settings for this sensor; None: its kind's preset.
     camera: CameraSettingsIn | None = None
 
@@ -305,6 +309,7 @@ class FacesIn(FaceLimits):
 
     enabled: bool = FACE_DEFAULTS["enabled"]
     ask_unknown: bool = FACE_DEFAULTS["ask_unknown"]
+    burst: bool = FACE_DEFAULTS["burst"]
 
 
 class PlatesIn(BaseModel):
@@ -315,6 +320,7 @@ class PlatesIn(BaseModel):
     enabled: bool = PLATE_DEFAULTS["enabled"]
     unknown: bool = PLATE_DEFAULTS["unknown"]
     learn: bool = PLATE_DEFAULTS["learn"]
+    burst: bool = PLATE_DEFAULTS["burst"]
     look_distance: float = Field(
         default=PLATE_DEFAULTS["look_distance"],
         ge=PLATE_LIMITS["look_distance"][0],
@@ -395,6 +401,7 @@ class ReadingIn(BaseModel):
     digits: int = Field(default=READING_DEFAULTS["digits"], ge=_dlo["digits"], le=_dhi["digits"])
     counter_reader: str = READING_DEFAULTS["counter_reader"]
     wheel_reader: str = Field(default=READING_DEFAULTS["wheel_reader"], validate_default=True)
+    wheel_boxes: dict[str, readers.WheelBox] = Field(default_factory=dict, max_length=_dhi["digits"])
     straighten: bool = READING_NEW_SENSOR["straighten"]
     dials: list[DialIn] = Field(default=[], max_length=READING["max_dials"])
     max_step: float = Field(default=READING_DEFAULTS["max_step"], ge=_dlo["max_step"], le=_dhi["max_step"])
@@ -404,6 +411,18 @@ class ReadingIn(BaseModel):
     rate_window_min: float = Field(
         default=READING_DEFAULTS["rate_window_min"], ge=_dlo["rate_window_min"], le=_dhi["rate_window_min"]
     )
+    per_turn: float = Field(default=READING_DEFAULTS["per_turn"], ge=_dlo["per_turn"], le=_dhi["per_turn"])
+    ccw: bool = READING_DEFAULTS["ccw"]
+    flow_window_s: float = Field(
+        default=READING_DEFAULTS["flow_window_s"], ge=_dlo["flow_window_s"], le=_dhi["flow_window_s"]
+    )
+
+    @model_validator(mode="after")
+    def _dial_is_flow(self) -> ReadingIn:
+        """A turning dial gives a flow, and only a turning dial does."""
+        if (self.display == "dial") != (self.mode == "flow"):
+            raise ValueError("A turning dial (display 'dial') goes with the mode 'flow', and only it")
+        return self
 
     @field_validator("mode")
     @classmethod
@@ -441,6 +460,14 @@ class ReadingIn(BaseModel):
         if value not in readers.WHEEL_READERS:
             raise ValueError(f"Unknown wheel reader {value!r}")
         return value
+
+    @model_validator(mode="after")
+    def _wheel_boxes(self) -> ReadingIn:
+        indices = {str(i) for i in range(self.digits)}
+        for index, (left, top, right, bottom) in self.wheel_boxes.items():
+            if not (index in indices and 0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+                raise ValueError("Each wheel crop must have a valid wheel index and ordered edges inside the region")
+        return self
 
     @field_validator("device_class")
     @classmethod
@@ -770,10 +797,9 @@ def sensor_view(rt: Runtime, session: Session, sensor: Sensor) -> dict:
         status = "ok"
     ids = entity_ids(rt, sensor)
     now = time.time()
-    paces = [merge_triggers(sensor.triggers)["burst_interval_s"]] if live and live.burst_until > now else []
-    if live and live.face_burst.until > now:
-        paces.append(FACES["burst_interval_s"])
-    pace = min(paces) if paces else None
+    objects = merge_objects(sensor.objects)
+    extra = (face_burst_on(objects), plate_burst_on(objects)) if sensor.kind == KIND_OBJECTS else (False, False)
+    pace = burst_pace(merge_triggers(sensor.triggers)["burst_interval_s"], live, now, *extra) if live else None
     camera = camera_view(rt, session, sensor)
     return {
         "id": sensor.id,
@@ -811,7 +837,7 @@ def sensor_view(rt: Runtime, session: Session, sensor: Sensor) -> dict:
             "confidence": live.confidence if live else 0.0,
             "probs": live.probs if live else {},
             "last_run": live.last_run if live else None,
-            # A burst of checks (a trigger's, or looking for a face while a person is there) and its pace.
+            # A burst of checks (a trigger's, looking for a face, reading a plate) and its pace.
             "in_burst": pace is not None,
             "burst_interval_s": pace,
             "change_score": live.change_score if live else None,
@@ -821,6 +847,8 @@ def sensor_view(rt: Runtime, session: Session, sensor: Sensor) -> dict:
             if live and live.light_error_entity == merge_triggers(sensor.triggers)["light_entity"]
             else "",
             "frame_id": live.frame_id if live else None,
+            # The size of the last frame plates were looked for in (None: not yet, or no plates).
+            "frame_size": list(live.plate_frame) if live and live.plate_frame else None,
         },
         "model": {
             "backbone": info.backbone,

@@ -44,7 +44,7 @@
     const names = [o, ...sharing].map((y) => objectName(y.key, objects.custom));
     return ` (${names.slice(0, -1).join(', ')} or ${names.at(-1)})`;
   };
-  // A car that shares another car's look under that car ("Tesla EJ86876" under "Tesla").
+  // A car that shares another car's look under that car ("Tesla EK24680" under "Tesla").
   const rows = $derived(
     objects.live
       .filter((o) => !o.parent)

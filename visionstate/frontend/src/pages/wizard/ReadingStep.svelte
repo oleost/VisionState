@@ -34,18 +34,27 @@
   let editing = $state<'counter' | 'dials'>('counter');
   const canDial = $derived(reading.display === 'counter' && reading.counter_reader === 'wheels');
   const digitsRead = $derived(reading.digits + extraDigits(reading));
+  const dial = $derived(reading.display === 'dial');
 
-  /** Read a fresh frame with the current region and settings (also called when the light is on). */
+  /** Read a fresh frame with the current region and settings (also called when the light is on).
+   * Only the last read asked for is shown; a choice made while a read was under way (the first
+   * one too, before the retest below starts) is read again when it comes back. */
+  let asked = 0;
+  const choices = () => JSON.stringify([roi, reading]);
   export async function test() {
+    const n = ++asked;
+    const sent = choices();
     busy = true;
     error = '';
     try {
-      result = await api.previewRead(sourceType, source, roi, reading);
+      const read = await api.previewRead(sourceType, source, roi, reading);
+      if (n === asked) result = read;
     } catch (err) {
-      error = (err as Error).message;
-    } finally {
-      busy = false;
+      if (n === asked) error = (err as Error).message;
     }
+    if (n !== asked) return; // a newer read is under way
+    busy = false;
+    if (untrack(choices) !== sent) test();
   }
 
   onMount(() => {
@@ -72,7 +81,7 @@
 
 <div class="col" style="gap:var(--space-3)">
   <h3>What are you reading?</h3>
-  <ReadingEditor bind:value={reading} seen={result?.text} />
+  <ReadingEditor bind:value={reading} seen={result?.text} {sourceType} {source} {roi} />
 </div>
 <TestCard {busy} onretest={test}>
   {#snippet status()}
@@ -81,6 +90,11 @@
       <span class="muted">Reading… the first time loads the reader, which takes a moment.</span>
     {:else if error}
       <span class="danger-text">{error}</span>
+    {:else if dial && result?.needle != null}
+      The needle points at <strong class="mono">{result.needle.toFixed(1)}</strong> · {pct(result.score)} sure
+      <span class="muted">— the flow comes once it has turned for a while.</span>
+    {:else if dial && result}
+      <span class="muted">No needle found. Draw the region round the whole dial in the image below.</span>
     {:else if result?.wrong_digit_count}
       <span class="danger-text">
         Read <span class="mono">“{result.text || '—'}”</span> — {digitsSeen(result.text)} digits, not {digitsRead}.
@@ -104,14 +118,20 @@
       <div class="col" style="gap:6px">
         <!-- The first step's frame until the test has one: the first test loads the reader, and may fail. -->
         <RoiEditor src={result?.image ?? frame} bind:roi editable quad={reading.straighten}>
-          {#if reading.display === 'counter'}
-            <DigitCells {roi} digits={reading.digits} whole={reading.counter_reader === 'wheels'} straightened={reading.straighten} />
-          {/if}
+          {#snippet overlay()}
+            {#if reading.display === 'counter'}
+              <DigitCells {roi} digits={reading.digits} whole={reading.counter_reader === 'wheels'} wheelBoxes={reading.wheel_boxes} straightened={reading.straighten} />
+            {/if}
+          {/snippet}
         </RoiEditor>
         <StraightenSwitch bind:checked={reading.straighten} counter={reading.display === 'counter'} />
         <div class="row wrap" style="gap:8px"><RegionButtons bind:roi quad={reading.straighten} /></div>
         <span class="xsmall faint">
-          {#if reading.straighten}
+          {#if dial}
+            Draw a square round the whole dial, its circle touching the sides{reading.straighten
+              ? ' — with four corners when the camera sees it at an angle, the edge marked Top at its top'
+              : ''}; see on the right the needle as it was found.
+          {:else if reading.straighten}
             Put the corners on the corners of the {reading.display === 'counter' ? 'wheels' : 'digits'}; see on the right
             how the reader sees it, upright.
           {:else if reading.display === 'counter'}
@@ -125,11 +145,13 @@
       {/if}
       {#if result}
       <div class="col" style="gap:6px">
-        <span class="xsmall faint">What the reader sees{reading.display === 'counter'
-            ? reading.counter_reader === 'wheels'
-              ? ` — one field per wheel${reading.dials.length ? ', then the dials' : ''}`
-              : ' — the wheels without their dividers'
-            : ''}</span>
+        <span class="xsmall faint">What the reader sees{dial
+            ? ' — the dial, with the needle that was found drawn on it'
+            : reading.display === 'counter'
+              ? reading.counter_reader === 'wheels'
+                ? ` — one field per wheel${reading.dials.length ? ', then the dials' : ''}`
+                : ' — the wheels without their dividers'
+              : ''}</span>
         <img class="seen" src={result.read_image} alt="The region as the number reader saw it" />
       </div>
       {/if}
@@ -137,6 +159,7 @@
 </TestCard>
 <HaPreview>
   <span class="mono">sensor.{entity}</span>
+  {#if dial}<span class="mono">binary_sensor.{entity}_running</span>{/if}
   <span class="mono xsmall muted">
     {reading.mode === 'counter' ? 'state_class: total_increasing' : 'state_class: measurement'}{readingUnit(reading)
       ? ` · unit: ${readingUnit(reading)}`

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .. import plates
 from ..db import Sample, Sensor, Setting
+from ..mqtt import key_clashes
 from ..settings import PLATES, VEHICLE_CLASSES
 from .common import API_PREFIX, runtime, slugify
 from .faces import taken_keys
@@ -109,7 +110,7 @@ def new_car(s: Session, body: CarIn) -> dict:
     taken = taken_keys(s)
     base = slugify(body.name, "car")
     key, n = base, 2
-    while key in taken:
+    while key_clashes(key, taken):
         key, n = f"{base}_{n}", n + 1
     car = {"key": key, "name": body.name.strip(), "plate": body.plate, "parent": body.parent}
     cars.append(car)
@@ -137,7 +138,7 @@ def _share_look(s: Session, cars: list[dict], car: dict, look: str) -> None:
             name, n = f"{shared['name']} {first} ({n})"[:64], n + 1
         base = slugify(name, "car")
         key, n = base, 2
-        while key in taken:
+        while key_clashes(key, taken):
             key, n = f"{base}_{n}", n + 1
         cars.append({"key": key, "name": name, "plate": shared["plate"], "parent": car["parent"], "look": look})
         shared["plate"] = ""

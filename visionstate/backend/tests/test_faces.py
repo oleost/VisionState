@@ -5,15 +5,17 @@ The photos are NASA portraits (public domain, tests/assets/README.md): Suni Will
 """
 
 import asyncio
+import dataclasses
 import io
 import json
+import logging
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageOps
 from sqlalchemy import delete, func, select
 
 from visionstate import detectors, faces
@@ -71,25 +73,41 @@ def test_turn_eye_distance_and_quality_gate():
     sideways = face_at([(40, 50), (80, 50), (85, 70), (45, 90), (75, 90)])
     assert straight.eye_distance == 40 and straight.width == 60
     assert faces.turn(straight) == 0 and faces.turn(sideways) > FACES["max_turn"]
-    sharp = Image.effect_noise((112, 112), 60).convert("RGB")
-    assert faces.problem(straight, sharp, 30, FRAME) is None
-    assert faces.problem(straight, sharp, 61, FRAME) == "small"  # the face's width, not its eyes
-    assert faces.problem(half, sharp, 30, FRAME) is None
-    assert faces.problem(sideways, sharp, 30, FRAME) == "turned"
+    assert faces.problem(straight, 30, FRAME) is None
+    assert faces.problem(straight, 61, FRAME) == "small"  # the face's width, not its eyes
+    assert faces.problem(half, 30, FRAME) is None
+    assert faces.problem(sideways, 30, FRAME) == "turned"
     # A profile: eyes close together for the width of the face is turned, however big it is.
     profile = faces.Face((10, 10, 70, 80), ((40, 40), (44, 40), (30, 55), (38, 65), (42, 65)), 0.9)
-    assert faces.problem(profile, sharp, 30, FRAME) == "turned"
-    assert faces.problem(profile, sharp, 61, FRAME) == "small"
-    assert faces.problem(face_at(straight.points, score=0.5), sharp, 30, FRAME) == "unsure"
-    assert faces.problem(straight, Image.new("RGB", (112, 112), (90, 90, 90)), 30, FRAME) == "blurry"
-    # Matching nobody makes a stranger only of a face seen clearly: big enough and nearly straight.
-    assert faces.clearly_seen(straight, 30) and not faces.clearly_seen(straight, 45)
-    assert not faces.clearly_seen(half, 30)
-    assert not faces.clearly_seen(face_at(straight.points, score=0.8), 30)
+    assert faces.problem(profile, 30, FRAME) == "turned"
+    assert faces.problem(profile, 61, FRAME) == "small"
+    assert faces.problem(face_at(straight.points, score=0.5), 30, FRAME) == "unsure"
+    # Matching nobody makes a stranger only of a face seen clearly: big enough, nearly straight
+    # and sharp (a blurry face is not "no face": the face model's quality decides that).
+    sharp = Image.effect_noise((112, 112), 60).convert("RGB")
+    flat = Image.new("RGB", (112, 112), (90, 90, 90))
+    assert faces.clearly_seen(straight, sharp, 30, FRAME) and not faces.clearly_seen(straight, sharp, 45, FRAME)
+    assert not faces.clearly_seen(straight, flat, 30, FRAME)
+    assert not faces.clearly_seen(half, sharp, 30, FRAME)
+    assert not faces.clearly_seen(face_at(straight.points, score=0.8), sharp, 30, FRAME)
     # Cut by the edge of the frame (a person leaning into the camera): the eyes are guessed.
-    assert faces.problem(straight, sharp, 30, (200, 85)) == "cut"
+    assert faces.problem(straight, 30, (200, 85)) == "cut"
     top = faces.Face((143, 0, 258, 74), ((174, -4), (225, 0), (198, 17), (175, 35), (214, 38)), 0.79)
     assert faces.cut_off(top, (480, 640)) and not faces.cut_off(straight, FRAME)
+
+
+def test_the_black_edge_of_a_face_by_the_frames_edge_is_not_sharpness():
+    """A face close to the frame's edge, not cut: its aligned square reaches past the edge, where
+    it is black. That edge is not detail: a flat, blurry face there is not seen clearly."""
+    near = face_at([(20, 50), (60, 50), (40, 70), (25, 90), (55, 90)])
+    assert not faces.cut_off(near, FRAME)
+    aligned = faces.align(Image.new("RGB", FRAME, (90, 90, 90)), near)
+    inside = faces.in_frame(near, FRAME)
+    white = np.asarray(faces.align(Image.new("RGB", FRAME, (255, 255, 255)), near).convert("L")) > 127
+    assert not inside.all() and (white == inside).mean() > 0.98  # where align filled in black
+    assert faces.sharpness(aligned) > FACES["unknown_min_sharpness"]  # the black edge alone
+    assert faces.sharpness(aligned, inside) == 0
+    assert not faces.clearly_seen(near, aligned, 20, FRAME)
 
 
 def test_head_region_is_the_top_of_a_standing_person_and_all_of_a_close_up():
@@ -177,6 +195,135 @@ def test_only_a_clearly_seen_face_that_matches_nobody_is_a_stranger():
     assert check(False, [det])["label"] == FACE_UNKNOWN_KEY
 
 
+def test_a_name_not_sure_alone_is_taken_when_an_earlier_face_agreed():
+    """A match below sure_similarity needs the face before it to look like the same person. A
+    walker's usable faces come with blurred or dipped ones between: the last usable face's
+    candidate counts for FACES["candidate_keep_checks"] checks without one."""
+    from visionstate.engine.faces import FacesMixin
+
+    idx = index([("kari", unit(1, 0, 0)), ("eva", unit(0, 1, 0))])
+    box = [0.1, 0.1, 0.5, 0.9]
+    between = (LIMITS["match_similarity"] + LIMITS["sure_similarity"]) / 2
+    kari = unit(between, (1 - between**2) ** 0.5 * 0.2, (1 - between**2) ** 0.5)  # match, not sure
+
+    def usable(before: list[dict]) -> dict:
+        det = {"key": "person", "box": box, "face": {"problem": None}}
+        FacesMixin._name_face(None, det, before, idx, kari, LIMITS, {"ask_unknown": False})  # type: ignore[arg-type]
+        return det
+
+    def poor(before: list[dict]) -> dict:
+        det = {"key": "person", "box": box, "face": {"problem": "poor"}}
+        FacesMixin._keep_name(det, before)
+        return det
+
+    first = usable([])
+    assert first["face"]["state"] == "pending" and "label" not in first
+    det = first
+    for _ in range(FACES["candidate_keep_checks"]):
+        det = poor([det])
+    assert usable([det])["label"] == "kari"  # agreed with the face a few checks before
+    assert "label" not in usable([poor([det])])  # too long ago: pending again
+
+
+def test_a_look_worth_recognising_is_usable_wide_sure_and_straight():
+    """What a stream's face scan keeps between two checks (faces.look_rank): a face that can be
+    used before one that cannot (however wide), then the wider, the surer, the straighter."""
+    straight = face_at([(40, 50), (80, 50), (60, 70), (45, 90), (75, 90)])
+    half = face_at([(40, 50), (80, 50), (72, 70), (45, 90), (75, 90)])
+    wide = face_at([(140, 150), (220, 150), (180, 190), (150, 230), (210, 230)])
+    sideways = face_at([(140, 150), (220, 150), (245, 190), (150, 230), (210, 230)])
+    rank = [faces.look_rank(f, 30, FRAME) for f in (straight, half, wide, sideways)]
+    assert rank[2] > rank[0] > rank[1] > rank[3]  # the wide profile is turned: last
+    assert faces.look_rank(face_at(straight.points, score=0.8), 30, FRAME) < rank[0]
+
+
+def test_faces_seen_between_two_checks_name_the_person():
+    """The faces a stream saw between two checks (FacesMixin._name_between, from _looks_between):
+    two that agree, one sure, or one that agrees with the face before name a person box whose own
+    face in this check could not; a match not sure alone agrees with them (_name_face). They do
+    not name a box whose own face looked like someone else."""
+    from visionstate.engine.faces import FacesMixin
+
+    idx = index([("kari", unit(1, 0, 0)), ("eva", unit(0, 1, 0))])
+    box = [0.1, 0.1, 0.5, 0.9]
+    between = (LIMITS["match_similarity"] + LIMITS["sure_similarity"]) / 2
+    sure = LIMITS["sure_similarity"] + 0.05
+    kari = unit(between, (1 - between**2) ** 0.5 * 0.2, (1 - between**2) ** 0.5)  # match, not sure
+
+    def turned_away(seen: list, before: list[dict] | None = None) -> dict:
+        det = {"key": "person", "box": box, "face": {"problem": "turned"}}
+        FacesMixin._keep_name(det, before or [])
+        FacesMixin._name_between(det, before or [], seen, LIMITS)
+        return det
+
+    two = turned_away([("kari", between, "match", 1), ("kari", between - 0.01, "match", 1)])
+    assert two["label"] == "kari" and two["face"]["between"] and two["match"]["label"] == "kari"
+    assert turned_away([("kari", sure, "match", 1)])["face"]["sure"]
+    one = turned_away([("kari", between, "match", 1)])
+    assert "label" not in one and one["face"]["candidate"] == "kari" and one["maybe"]["label"] == "kari"
+    assert turned_away([("kari", between, "match", 1)], [one])["label"] == "kari"  # agrees with the one before
+    assert "label" not in turned_away([("kari", between, "match", 1), ("eva", between, "match", 2)])
+    assert "label" not in turned_away([("kari", between, "ask", 1), ("kari", between, "ask", 1)])
+
+    # This check's own face, not sure alone: named when a face between agrees.
+    det = {"key": "person", "box": box, "face": {"problem": None}}
+    FacesMixin._name_face(None, det, [], idx, kari, LIMITS, {"ask_unknown": False}, True, {"kari"})  # type: ignore[arg-type]
+    assert det["label"] == "kari"
+    # ... but not by faces between that looked like someone else.
+    det = {"key": "person", "box": box, "face": {"problem": None}}
+    FacesMixin._name_face(None, det, [], idx, kari, LIMITS, {"ask_unknown": False}, True, {"eva"})  # type: ignore[arg-type]
+    assert det["face"]["state"] == "pending"
+    FacesMixin._name_between(det, [], [("eva", between, "match", 2), ("eva", between, "match", 2)], LIMITS)
+    assert "label" not in det
+
+
+def test_faces_seen_between_two_checks_go_to_the_nearest_person():
+    """_looks_between: the usable looks a stream kept, other than the one in the check's frame,
+    are recognised and each given to the person box whose head it is nearest; a look far from
+    every person, one the scan found unusable and one too poor for the recogniser are left out."""
+    from types import SimpleNamespace
+
+    from visionstate.engine.faces import FacesMixin
+    from visionstate.sources import Look
+
+    idx = index([("kari", unit(1, 0, 0)), ("eva", unit(0, 1, 0))])
+    size = (1000, 1000)
+    result = [
+        {"key": "person", "box": [0.1, 0.1, 0.3, 0.9]},  # head region about x 0.08-0.32, y 0.08-0.37
+        {"key": "person", "box": [0.6, 0.1, 0.8, 0.9]},
+    ]
+
+    def look(cx: float, cy: float, usable: int = 1, picked: bool = False, vector=None) -> Look:
+        x, y = cx * size[0], cy * size[1]
+        face = faces.Face(
+            (x - 20, y - 25, x + 20, y + 25),
+            ((x - 10, y - 5), (x + 10, y - 5), (x, y + 5), (x - 8, y + 15), (x + 8, y + 15)),
+            0.9,
+        )
+        crop = Image.new("RGB", (200, 200), (128, 128, 128))
+        return Look((usable, 1.0), 0.0, crop, (int(x) - 100, int(y) - 100), size, face, 0, picked)
+
+    looks = [
+        look(0.2, 0.2),  # kari's box
+        look(0.7, 0.25),  # eva's box
+        look(0.2, 0.25, picked=True),  # in the check's own frame: already recognised
+        look(0.2, 0.22, usable=0),  # the scan found it turned
+        look(0.45, 0.95),  # far from both
+        look(0.68, 0.2),  # eva's box, too poor to tell
+    ]
+    vectors = [unit(1, 0, 0), unit(0, 1, 0), unit(0, 1, 0)]
+    qualities = [30.0, 30.0, 1.0]
+    spec = SimpleNamespace(input_size=112, min_quality=13.0)
+    model = SimpleNamespace(
+        recogniser=SimpleNamespace(
+            spec=spec, embed_with_quality=lambda faces_: (np.stack(vectors[: len(faces_)]), qualities[: len(faces_)])
+        )
+    )
+    me = SimpleNamespace(_sem=asyncio.Semaphore(1))
+    seen = asyncio.run(FacesMixin._looks_between(me, model, idx, LIMITS, looks, result, [0, 1]))  # type: ignore[arg-type]
+    assert seen == {0: [("kari", 1.0, "match", 1)], 1: [("eva", 1.0, "match", 2)]}
+
+
 def test_every_face_model_is_pinned_and_described():
     for spec in (faces.DETECTOR, *faces.RECOGNISERS.values()):
         assert "/resolve/" in spec.url and len(spec.sha256) == 64 and spec.size > 0
@@ -186,6 +333,7 @@ def test_every_face_model_is_pinned_and_described():
         t = spec.thresholds
         assert t["ask_similarity"] < t["keep_similarity"] < t["match_similarity"] < t["sure_similarity"]
         assert spec.footprint.ram_mb > 0 and spec.footprint.time_ms > 0
+        assert spec.min_quality > 0  # each model's own length of a raw embedding (faces.json)
     ranks = [s.footprint.accuracy for s in sorted(faces.RECOGNISERS.values(), key=lambda s: s.footprint.time_ms)]
     assert ranks == sorted(ranks)
 
@@ -216,7 +364,7 @@ def photo_faces(recogniser, name):
         assert face is not None, f"no face in a person box of {name}"
         moved = face.moved(region[0], region[1], 1.0)
         aligned = faces.align(image, moved)
-        assert faces.problem(moved, aligned, 30, image.size) is None
+        assert faces.problem(moved, 30, image.size) is None
         result.append((person.box[0], recogniser.embed([aligned])[0], moved))
     return result
 
@@ -247,18 +395,70 @@ def test_every_face_model_tells_people_apart_in_real_photos(spec):
     assert named.count("ask") == 0 and named.count("match") >= 2
 
 
-@requires_faces
-def test_a_blurred_or_small_face_is_no_face():
+@pytest.mark.parametrize("spec", [on_disk(s) for s in faces.RECOGNISERS.values()])
+def test_a_good_face_is_never_too_poor_and_its_mirror_image_is_the_same_face(spec, monkeypatch):
+    """A face below the model's min_quality is too poor to tell who it is (a backlit doorbell). The
+    NASA portraits must stay well above it, also made dark, small or squeezed to a tiny JPEG; and
+    as the embedding is the mean of a face and its mirror image, both give the same one."""
+    recogniser = faces.Recogniser(spec, MODEL_DIR / spec.filename)
     image = Image.open(ASSETS / "face_williams_2018.jpg").convert("RGB")
+    [face] = faces.FaceDetector(faces.DETECTOR, MODEL_DIR / faces.DETECTOR.filename).detect([image])
+    assert face is not None
+    aligned = faces.align(image, face)
+    dark = aligned.point(lambda v: v // 4)
+    buf = io.BytesIO()
+    aligned.resize((28, 28)).save(buf, "JPEG", quality=15)
+    squeezed = Image.open(buf).convert("RGB").resize(aligned.size)
+    vectors, qualities = recogniser.embed_with_quality([aligned, dark, squeezed, ImageOps.mirror(aligned)])
+    assert min(qualities) > spec.min_quality, qualities
+    assert qualities[0] > spec.min_quality * 1.4  # the clean face: far from the line
+    assert float(vectors[0] @ vectors[3]) > 0.999
+    assert np.allclose(recogniser.embed([aligned]), vectors[:1])
+    # A face below the line is not named, so it is not run a second time mirrored; a taught face
+    # (embed) always is, or the faces it is compared with would not be alike.
+    runs = []
+    raw = recogniser._raw
+    monkeypatch.setattr(recogniser, "_raw", lambda face: runs.append(face) or raw(face))
+    recogniser.spec = dataclasses.replace(spec, min_quality=1e6)
+    poor_vectors, _ = recogniser.embed_with_quality([aligned])
+    assert len(runs) == 1
+    assert float(poor_vectors[0] @ vectors[0]) < 0.9999  # the face alone, not the mean
+    recogniser.embed([aligned])
+    assert len(runs) == 3
+
+
+@pytest.mark.parametrize("spec", [on_disk(s) for s in faces.RECOGNISERS.values()])
+def test_a_soft_face_is_named_and_a_blurred_one_is_never_a_stranger(spec):
+    """A soft face (a small camera: about 90 px wide, its detail spread over 2 px) was once
+    "blurry" by its sharpness, yet both models tell who it is: it is usable. A face blurred far
+    more (6 px) can pass the model's quality (AuraFace), but looks like nobody: it is never taken
+    for a stranger. A tiny face is too small."""
+    recogniser = faces.Recogniser(spec, MODEL_DIR / spec.filename)
     finder = faces.FaceDetector(faces.DETECTOR, MODEL_DIR / faces.DETECTOR.filename)
+    image = Image.open(ASSETS / "face_williams_2018.jpg").convert("RGB")
     [face] = finder.detect([image])
-    assert face is not None and faces.problem(face, faces.align(image, face), 30, image.size) is None
+    assert face is not None and faces.problem(face, 30, image.size) is None
+    [(_, williams_2006, _)] = photo_faces(recogniser, "face_williams_2006")
+    [(_, wilmore, _)] = photo_faces(recogniser, "face_wilmore")
+    idx = index([("williams", williams_2006), ("wilmore", wilmore)])
+    scale = 90 / face.width
+    small = image.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.LANCZOS)
+    soft_image = small.filter(ImageFilter.GaussianBlur(2))
+    [soft] = finder.detect([soft_image])
+    assert soft is not None and faces.problem(soft, 30, soft_image.size) is None
+    aligned = faces.align(soft_image, soft)
+    assert faces.sharpness(aligned) < FACES["unknown_min_sharpness"]  # what made it "blurry"
+    vectors, [quality] = recogniser.embed_with_quality([aligned])
+    assert not faces.poor(quality, spec)
+    assert faces.decide(faces.identify(idx, vectors[0]), spec.thresholds) == "match"
+    assert faces.identify(idx, vectors[0]).label == "williams"
     blurred = image.filter(ImageFilter.GaussianBlur(6))
-    [soft] = finder.detect([blurred])
-    assert soft is None or faces.problem(soft, faces.align(blurred, soft), 30, blurred.size) in ("blurry", "unsure")
+    [smeared] = finder.detect([blurred])
+    if smeared is not None and faces.problem(smeared, 30, blurred.size) is None:
+        assert not faces.clearly_seen(smeared, faces.align(blurred, smeared), 30, blurred.size)
     tiny = image.resize((image.width // 8, image.height // 8))
-    [small] = finder.detect([tiny])
-    assert small is None or faces.problem(small, faces.align(tiny, small), 30, tiny.size) == "small"
+    [small_face] = finder.detect([tiny])
+    assert small_face is None or faces.problem(small_face, 30, tiny.size) == "small"
 
 
 # --- the sensor --------------------------------------------------------------------------------------
@@ -488,6 +688,92 @@ def test_a_face_question_is_answered_in_the_review_queue(settings):  # noqa: F81
 
 
 @requires_faces
+def test_a_face_too_poor_to_tell_who_is_no_face(settings, caplog):  # noqa: F811
+    """A face that passes the size and sharpness checks but whose embedding is too short for the
+    model (faces.RecogniserSpec.min_quality) is "poor": never named, asked about or a stranger. At
+    debug level each check says what became of each face, so a missed name can be explained."""
+    caplog.set_level(logging.DEBUG, logger="visionstate.engine")
+    camera = PhotoCamera("face_williams_2006")
+    with TestClient(create_app(settings)) as client:
+        rt = client.app.state.runtime
+        rt.grabber = camera
+        sid = create(client, objects=faces_patch(True, ask_unknown=True)["objects"], interval_s=1).json()["id"]
+        assert wait_for(lambda: person_with_face(client, sid), timeout=90)
+        frame_id, person = person_with_face(client, sid)
+        body = {"frame_id": frame_id, "box": person["box"], "new_person": "Suni"}
+        assert client.post(f"/api/v1/sensors/{sid}/faces", json=body).status_code == 201
+        assert wait_for(lambda: live(client, sid).get("suni", {}).get("on"), timeout=30)
+        recogniser = rt.face_model.recogniser
+        recogniser.spec = dataclasses.replace(recogniser.spec, min_quality=1e6)
+
+        def poor():
+            faces_seen = [(d.get("face") or {}) for d in view(client, sid)["objects"]["detections"]]
+            return any(f.get("problem") == "poor" and f.get("box") for f in faces_seen)
+
+        assert wait_for(poor, timeout=30)
+        assert view(client, sid)["objects"]["face_stats"]["problems"].get("poor")
+        messages = [r.getMessage() for r in caplog.records]
+        assert any(m.startswith("Sensor ") and " px, match suni " in m for m in messages)
+        assert any(m.startswith("Sensor ") and " px, poor (" in m for m in messages)
+        assert live(client, sid)["suni"]["on"]  # the box keeps the name it had
+        camera.name = "face_wilmore"  # somebody else, as poor: no question, no stranger
+        frames = {view(client, sid)["live"]["frame_id"]}
+
+        def checked_again():  # three checks of Butch at least
+            frames.add(view(client, sid)["live"]["frame_id"])
+            return len(frames) > 3 and poor()
+
+        assert wait_for(checked_again, timeout=60)
+        items = client.get("/api/v1/review").json()["items"]
+        assert not [i for i in items if (i["probs"].get("ask") or {}).get("face")]
+        assert not live(client, sid).get(FACE_UNKNOWN_KEY, {}).get("on")
+
+
+@requires_faces
+def test_a_person_whose_face_is_hidden_in_the_check_is_named_by_the_faces_seen_before_it(settings):  # noqa: F811
+    """The check's own frame shows no face (here: painted over), but the stream saw the face
+    between the checks (sources.Look, from RtspStream's scan): apply_faces recognises those looks
+    with the real models and names the person from them. The looks are taken once: the next check
+    without new ones does not name anyone from them."""
+    from visionstate.sources import Look
+
+    camera = PhotoCamera("face_williams_2006")
+    with TestClient(create_app(settings)) as client:
+        rt = client.app.state.runtime
+        rt.grabber = camera
+        sid = create(client, objects=faces_patch(True)["objects"], interval_s=1).json()["id"]
+        assert wait_for(lambda: person_with_face(client, sid), timeout=90)
+        frame_id, person = person_with_face(client, sid)
+        body = {"frame_id": frame_id, "box": person["box"], "new_person": "Suni"}
+        assert client.post(f"/api/v1/sensors/{sid}/faces", json=body).status_code == 201
+        assert client.patch(f"/api/v1/sensors/{sid}", json={"enabled": False}).status_code == 200
+        wait_for(lambda: rt.face_index is not None and len(rt.face_index.ids) == 1, timeout=30)
+
+        photo = Image.open(ASSETS / "face_williams_2006.jpg").convert("RGB")
+        w, h = photo.size
+        x1, y1, x2, y2 = person["face"]["box"]
+        hidden = photo.copy()
+        hidden.paste((128, 128, 128), (int(x1 * w) - 5, int(y1 * h) - 5, int(x2 * w) + 5, int(y2 * h) + 5))
+        model = rt.face_model
+        face = model.detector.detect([photo])[0]
+        assert face is not None
+        look = Look(faces.look_rank(face, 30, photo.size), 0.0, photo, (0, 0), photo.size, face, 0)
+        cfg = rt.load_sensor(sid)
+        found = [{"key": "person", "box": person["box"], "score": person["score"]}]
+
+        def check(looks: list) -> dict:
+            rt.live_state(sid).face_looks = looks
+            return client.portal.call(rt.apply_faces, cfg, hidden, found, [])[0]
+
+        named = check([look, dataclasses.replace(look)])
+        assert named["face"]["problem"] == "none"  # nothing in the check's own frame
+        assert named["label"] == "suni" and named["face"]["between"] and named["match"]["label"] == "suni"
+        assert rt.live_state(sid).face_looks == []  # taken
+        alone = check([])
+        assert "label" not in alone and "between" not in alone["face"]
+
+
+@requires_faces
 def test_a_full_person_can_still_be_answered_about(settings, monkeypatch):  # noqa: F811
     """GitHub #87: "Is this Kari?" about a person with the most faces could not be answered. By
     hand a full person is refused with what to do; an answer replaces a near copy with a face that
@@ -533,6 +819,44 @@ def test_a_full_person_can_still_be_answered_about(settings, monkeypatch):  # no
         assert second["id"] not in [i["id"] for i in client.get("/api/v1/review").json()["items"]]
         rows = client.get("/api/v1/history", params={"sensor": sid, "limit": 100}).json()["items"]
         row = next(r for r in rows if r["id"] == second["id"])
+        assert [d["label"] for d in row["detections"] if d.get("taught")] == ["suni"]
+
+
+@requires_faces
+def test_a_question_about_a_face_that_cannot_be_taught_can_still_be_answered(settings, monkeypatch):  # noqa: F811
+    """ "Is this Matheo?" asked about a frame whose own face cannot be taught (the name came from a
+    face the stream saw between the checks; here: every face counts as turned once asked) gave
+    "The face is turned away too far" and was taken out of the queue unanswered. Yes about a
+    person now stands without teaching the face; an answer that fails leaves it waiting."""
+    camera = PhotoCamera("face_williams_2006")
+    with TestClient(create_app(settings)) as client:
+        rt = client.app.state.runtime
+        rt.grabber = camera
+        sid = create(client, objects=faces_patch(True, ask_unknown=True)["objects"], interval_s=1).json()["id"]
+        assert wait_for(lambda: person_with_face(client, sid), timeout=90)
+        frame_id, person = person_with_face(client, sid)
+        body = {"frame_id": frame_id, "box": person["box"], "new_person": "Suni"}
+        assert client.post(f"/api/v1/sensors/{sid}/faces", json=body).status_code == 201
+        camera.name = "face_wilmore"
+
+        def questions():
+            items = client.get("/api/v1/review").json()["items"]
+            return [i for i in items if (i["probs"].get("ask") or {}).get("face")]
+
+        assert wait_for(questions, timeout=60)
+        item = questions()[0]
+        assert client.patch(f"/api/v1/sensors/{sid}", json={"enabled": False}).status_code == 200
+        monkeypatch.setitem(FACES, "max_turn", -1.0)  # every face is turned now
+        new = client.post(f"/api/v1/review/{item['id']}", json={"action": "new", "value": "Butch"})
+        assert new.status_code == 400 and "turned away" in new.json()["detail"]
+        assert item["id"] in [i["id"] for i in questions()]  # still waiting, unanswered
+        resp = client.post(f"/api/v1/review/{item['id']}", json={"action": "person", "state_key": "suni"})
+        assert resp.status_code == 200, resp.text
+        assert item["id"] not in [i["id"] for i in questions()]
+        [suni] = client.get("/api/v1/people").json()["people"]
+        assert len(suni["faces"]) == 1  # nothing taught from the turned face
+        rows = client.get("/api/v1/history", params={"sensor": sid, "limit": 100}).json()["items"]
+        row = next(r for r in rows if r["id"] == item["id"])
         assert [d["label"] for d in row["detections"] if d.get("taught")] == ["suni"]
 
 

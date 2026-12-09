@@ -14,9 +14,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from visionstate import imaging, readers
+from visionstate.api.common import ReadingIn
 from visionstate.db import Database, Prediction, Sensor, keep_change_step, keep_text_reader, keep_wheel_reader
 from visionstate.main import create_app
 from visionstate.mqtt import SensorDescriptor, discovery_messages
@@ -72,6 +74,34 @@ def test_counter_digit_count():
     assert wrong_digit_count("089932", counter)  # a wheel was missed
     assert wrong_digit_count("00899321", counter)  # a divider read as a digit
     assert not wrong_digit_count("12", cfg(digits=7))  # other displays may show any number of digits
+
+
+def test_individual_wheel_crop_changes_only_its_model_inputs_and_preview():
+    reader = readers.WheelReader.__new__(readers.WheelReader)
+    reader.spec = readers.WHEEL_READERS["wheels-v2"]
+    rng = np.random.default_rng(42)
+    frame = Image.fromarray(rng.integers(0, 256, size=(100, 190, 3), dtype=np.uint8))
+    region = (9, 5, 171, 95)
+    coords = (0.62, 0.14, 0.84, 0.89)
+    settings = ReadingIn(digits=6, wheel_boxes={"4": coords})
+    wheel_boxes = ReadingIn.model_validate_json(settings.model_dump_json()).wheel_boxes
+    default, default_context = reader.inputs(frame, 6, region)
+    cells, context = reader.inputs(frame, 6, region, wheel_boxes)
+    kept = [0, 1, 2, 3, 5]
+    np.testing.assert_array_equal(cells[kept], default[kept])
+    np.testing.assert_array_equal(context[kept], default_context[kept])
+    crop = readers.wheel_box_pixels(region, coords)
+    np.testing.assert_array_equal(cells[4], readers.wheel_cells(frame.crop(crop), 1, 32, 48)[0])
+    np.testing.assert_array_equal(context[4], readers.wheel_context_cells(frame, crop, 1, 64, 48, 0.5)[0])
+    preview = reader.cells_image(frame, 6, region, wheel_boxes=wheel_boxes)
+    left = 2 * 4 * (32 + 2)
+    np.testing.assert_array_equal(np.asarray(preview)[::2, left : left + 64 : 2, 0], (cells[4] * 255).astype(np.uint8))
+
+
+@pytest.mark.parametrize("boxes", [{"6": (0, 0, 1, 1)}, {"4": (0.8, 0, 0.7, 1)}, {"4": (0, -0.1, 1, 1)}])
+def test_invalid_individual_wheel_crops_are_rejected(boxes):
+    with pytest.raises(ValidationError, match="valid wheel index and ordered edges"):
+        ReadingIn(digits=6, wheel_boxes=boxes)
 
 
 def test_counter_line_keeps_the_middle_of_every_cell():
@@ -192,7 +222,12 @@ def test_diagnostic_entities_of_reading_sensors():
     assert (kwh["unit_of_measurement"], kwh["device_class"]) == ("kW", "power")
     assert configs({"mode": "counter", "unit": "L"})["rate"]["unit_of_measurement"] == "L/min"
     gallons = configs({"mode": "counter", "unit": "gal"})["rate"]
-    assert gallons["unit_of_measurement"] == "gal/h" and "device_class" not in gallons
+    assert (gallons["unit_of_measurement"], gallons["device_class"]) == ("gal/min", "volume_flow_rate")
+    # Home Assistant takes no ft³/h: cubic feet go per minute, CCF (100 ft³) too.
+    ccf = configs({"mode": "counter", "unit": "CCF", "device_class": "gas"})["rate"]
+    assert (ccf["unit_of_measurement"], ccf["device_class"]) == ("ft³/min", "volume_flow_rate")
+    kilos = configs({"mode": "counter", "unit": "kg"})["rate"]
+    assert kilos["unit_of_measurement"] == "kg/h" and "device_class" not in kilos
     for mode in ("value", "time_left"):
         assert "rate" not in configs({"mode": mode}) and "problem" in configs({"mode": mode})
 
@@ -588,6 +623,45 @@ def settings(tmp_path):
         frontend_dir=tmp_path / "none",
         bundled_models_dir=MODEL_DIR,
     )
+
+
+def test_preview_and_saved_sensor_keep_individual_wheel_crops(settings):
+    wheel_boxes = {"4": [0.7, 0.02, 0.85, 0.98]}
+    reader = SimpleNamespace(spec=readers.WHEEL_READERS["wheels-v2"])
+
+    def read_counter(image, digits, box, needles, crops, ahead=None):
+        assert crops and list(crops["4"]) == wheel_boxes["4"]
+        return readers.Text("128825", 0.9), image
+
+    reader.read_counter = read_counter
+    with TestClient(create_app(settings)) as client:
+        runtime = client.app.state.runtime
+        runtime.grabber = CounterCamera(128825)
+        runtime.wheel_readers[reader.spec.id] = reader
+        body = {
+            "source_type": "http",
+            "source": "http://fake",
+            "reading": {"display": "counter", "digits": 6, "wheel_reader": reader.spec.id, "wheel_boxes": wheel_boxes},
+        }
+        preview = client.post("/api/v1/preview/read", json=body)
+        assert preview.status_code == 200 and preview.json()["text"] == "128825"
+        created = client.post("/api/v1/sensors", json={**body, "name": "Water", "kind": "reading"})
+        assert created.status_code == 201
+        sid = created.json()["id"]
+        stored = client.get(f"/api/v1/sensors/{sid}").json()
+        assert stored["reading"]["wheel_boxes"] == wheel_boxes
+
+        # A sensor's export carries them to its copy.
+        exported = client.get(f"/api/v1/sensors/{sid}/export")
+        imported = client.post("/api/v1/import", files={"file": ("b.zip", exported.content, "application/zip")})
+        assert imported.status_code == 201, imported.text
+        copy = client.get(f"/api/v1/sensors/{imported.json()['id']}").json()
+        assert copy["reading"]["wheel_boxes"] == wheel_boxes
+
+        # Fewer wheels than a crop's wheel: refused, the stored crops stay as they were.
+        fewer = {**stored["reading"], "digits": 4}
+        assert client.patch(f"/api/v1/sensors/{sid}", json={"reading": fewer}).status_code == 422
+        assert client.get(f"/api/v1/sensors/{sid}").json()["reading"]["wheel_boxes"] == wheel_boxes
 
 
 @requires_reader
@@ -1149,43 +1223,60 @@ def test_wheel_counter_sensor_flow(settings):
         )
         assert client.get(f"/api/v1/history/{row_id}/image", params={"size": "huge"}).status_code == 422
 
-        def export(meter: str = "") -> dict:
-            with zipfile.ZipFile(
-                io.BytesIO(client.get(f"/api/v1/sensors/{sid}/reading-export", params={"meter": meter}).content)
-            ) as archive:
+        def export(meter: str = "", new: bool = False) -> dict:
+            got = client.get(f"/api/v1/sensors/{sid}/reading-export", params={"meter": meter, "new": new})
+            with zipfile.ZipFile(io.BytesIO(got.content)) as archive:
                 manifest = json.loads(archive.read("readings.json"))
                 assert len({r["file"] for r in manifest["readings"]}) == len(manifest["readings"])
                 assert all(r["file"] in archive.namelist() for r in manifest["readings"])
                 return manifest
 
         manifest = export()
-        assert manifest["format"] == 7 and manifest["meter"] is None and manifest["left_out"] == 0
+        assert manifest["format"] == 10 and manifest["meter"] is None and manifest["left_out"] == 0
+        assert manifest["only_new"] is False
         assert manifest["reader"] == readers.DEFAULT_WHEEL_READER
         assert manifest["settings"]["counter_reader"] == "wheels"
         # The checked reading first, then the accepted one nobody checked, marked as such.
         entry, unchecked = manifest["readings"]
         assert (unchecked["answer"], unchecked["value"], unchecked["right_value"]) == ("unchecked", "90.100", None)
         assert entry["reader"] == readers.DEFAULT_WHEEL_READER and entry["app"] == VERSION
-        assert entry["answer"] == "read correctly" and entry["seconds"] == 0 <= unchecked["seconds"]
+        # "seconds" since the sensor was made: the same in every export, so several go together.
+        assert entry["answer"] == "read correctly" and 0 <= entry["seconds"] <= unchecked["seconds"] < 600
         assert entry["lamp"] is False and entry["greyscale"] is False and entry["frame_size"] == [800, 360]
         assert round(entry["wheels"]["value"]) == 89950 and len(entry["wheels"]["per_wheel"]) == 7
         assert export(meter="  Gas meter, white on black  ")["meter"] == "Gas meter, white on black"
-        verified = client.get(f"/api/v1/sensors/{sid}/reading-quality").json()["verified"]
-        assert verified["unchecked"] == 1
+        quality = client.get(f"/api/v1/sensors/{sid}/reading-quality").json()
+        assert quality["verified"]["unchecked"] == 1
+        # Both were exported (sent): an export of the new ones has nothing.
+        assert quality["export"] == {"new": 0, "shared": 2}
+        nothing = client.get(f"/api/v1/sensors/{sid}/reading-export", params={"new": True})
+        assert nothing.status_code == 404 and "No new readings" in nothing.json()["detail"]
+        assert export()["readings"][0]["seconds"] == entry["seconds"]  # everything, as before
 
         # A rejected reading nobody answered goes in too, newest first among the unchecked ones.
         with client.app.state.runtime.db.session() as s:
             frame = s.scalars(select(Prediction.frame).where(Prediction.sensor_id == sid)).first()
             details = {"text": "0099999", "value": "99.999", "reason": "went down"}
             s.add(Prediction(sensor_id=sid, state_key="reading", confidence=0.5, probs=details, frame=frame))
+        quality = client.get(f"/api/v1/sensors/{sid}/reading-quality").json()
+        assert quality["verified"]["unchecked"] == 2 and quality["export"] == {"new": 1, "shared": 2}
+        # Only the new one, then nothing new; a reading answered after it was exported is new again.
+        new = export(new=True)
+        assert new["only_new"] is True and [r["rejected"] for r in new["readings"]] == ["went down"]
+        assert client.get(f"/api/v1/sensors/{sid}/reading-quality").json()["export"] == {"new": 0, "shared": 3}
+        with client.app.state.runtime.db.session() as s:
+            row = s.get(Prediction, row_id)
+            assert row is not None and row.probs["shared"] == [True, None] and "wheels" in row.probs
+            row.read_ok, row.correct_value = False, "89951.000"
+        again = export(new=True)["readings"]
+        assert [(r["answer"], r["right_value"]) for r in again] == [("misread", "89951.000")]
         rejected = export()["readings"][1]
         assert (rejected["answer"], rejected["rejected"], rejected["value"]) == ("unchecked", "went down", "99.999")
-        assert client.get(f"/api/v1/sensors/{sid}/reading-quality").json()["verified"]["unchecked"] == 2
 
-        # The ZIP stays small enough for GitHub: what does not fit is left out (the oldest) and counted.
+        # The ZIP stays small enough for GitHub: what does not fit (the unchecked ones here) is left out and counted.
         with patch.dict(READING, {"export_max_mb": 0.0001}):  # room for one image only
             small = export()
-        assert [r["answer"] for r in small["readings"]] == ["read correctly"] and small["left_out"] == 2
+        assert [r["answer"] for r in small["readings"]] == ["misread"] and small["left_out"] == 2
 
         # A sensor export keeps the choice; one made before the wheel reader keeps the text reader.
         exported = client.get(f"/api/v1/sensors/{sid}/export").content
@@ -1250,6 +1341,7 @@ def test_each_counter_reads_with_the_wheel_reader_it_names(settings):
             assert [w["id"] for w in client.get("/api/v1/config").json()["wheel_readers"]] == [
                 "wheels-v1",
                 "wheels-v2",
+                "wheels-v3",
                 other.id,
             ]
             unknown = {**body, "name": "Bad", "reading": {**reading, "wheel_reader": "wheels-nope"}}

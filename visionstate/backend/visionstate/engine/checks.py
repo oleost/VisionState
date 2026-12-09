@@ -11,15 +11,15 @@ from urllib.parse import urlsplit
 
 from PIL import Image
 
-from .. import backbones, esphome, imaging, timing
+from .. import backbones, esphome, faces, imaging, plates, timing
 from ..db import Prediction
 from ..mqtt import topics
 from ..redact import redact
-from ..settings import ESPHOME, RUNTIME, UNKNOWN_STATE, camera_settings
+from ..settings import ESPHOME, PLATES, RUNTIME, UNKNOWN_STATE, VEHICLE_CLASSES, camera_settings
 from ..shared_frames import SharedFrame
-from ..sources import SourceError
+from ..sources import Scan, SourceError
 from .base import RuntimeBase
-from .logic import next_check_at, percent, review_reason
+from .logic import burst_until, in_burst, next_check_at, percent, review_reason, trigger_for_ha
 from .objects import ObjectChecksMixin
 from .reading import ReadingChecksMixin
 from .sound import SoundMixin
@@ -48,8 +48,8 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
                 last_error = ""
             finally:
                 self._steps_running -= 1
-            if timeout is False:
-                return  # the sensor was deleted
+            if timeout is False or sensor_id in self._stopping:
+                return  # the sensor was deleted, or is being
             try:
                 await asyncio.wait_for(event.wait(), timeout=timeout)
             except TimeoutError:
@@ -96,10 +96,12 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
 
     def _note_camera(self, cfg: SensorConfig, live: LiveState) -> None:
         """Whether this sensor shares its camera with another, at every pass. A sensor with a light
-        does not: its frames are taken in the light, a frame without it would be no baseline. One
-        alone on its camera takes its frames and keeps its moments as if nothing was shared."""
+        does not: its frames are taken in the light, a frame without it would be no baseline. Nor
+        does one that keeps its stream open (keeps_stream: faces or plates): its own grabs look
+        between the checks, a shared frame would leave its looks out. One alone on its camera takes
+        its frames and keeps its moments as if nothing was shared."""
         key = (cfg.source_type, cfg.source)
-        if cfg.enabled and not cfg.triggers["light_entity"]:
+        if cfg.enabled and not cfg.triggers["light_entity"] and not self.keeps_stream(cfg):
             self._camera_of[cfg.id] = key
         else:
             self._camera_of.pop(cfg.id, None)
@@ -144,7 +146,9 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         with timing.step("grab"):
             flash_ms = round(min(cfg.triggers["light_delay_s"], ESPHOME["flash_max_s"]) * 1000)  # the camera's limit
             dark = RUNTIME["light_dark_below"] if only_dark else None
-            data = await self.grabber.grab(cfg.source_type, cfg.source, flash_ms, dark, self.camera_for(cfg))
+            data = await self.grabber.grab(
+                cfg.source_type, cfg.source, flash_ms, dark, self.camera_for(cfg), cfg.triggers["flash_level"]
+            )
         lit = self.camera_uses.flashed.get(cfg.source, True) if only_dark else True
         return self.live_state(cfg.id).remember(data), data, lit
 
@@ -214,7 +218,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         live = self.live_state(cfg.id)
         if not entity or live.light_off_task or not self.lights.held(entity, f"check:{cfg.id}"):
             return
-        wait = max(0.0, max(live.burst_until, live.face_burst.until) - time.time())
+        wait = max(0.0, burst_until(live, cfg.face_burst_on, cfg.plate_burst_on) - time.time())
 
         async def off() -> None:
             await asyncio.sleep(wait)
@@ -224,9 +228,19 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         live.light_off_task = self._spawn(off())
 
     async def _light_sweep_loop(self) -> None:
+        last_error = ""
         while True:
             await asyncio.sleep(RUNTIME["light_sweep_s"])
-            await self.lights.sweep()
+            try:
+                await self.lights.sweep()
+                last_error = ""
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001 - the leases of closed views must still end
+                error = redact(str(err)) or type(err).__name__
+                if error != last_error:
+                    log.exception("Letting go of the lights of closed views failed")
+                last_error = error
 
     def frame_for_view(self, sensor_id: int) -> tuple[str, bytes] | None:
         """For a sensor with a light: the frame of its last check, unless the light is on right now.
@@ -235,12 +249,12 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         get bright), it shows fresh frames like any other sensor.
         """
         cfg = self.load_sensor(sensor_id)
-        live = self.live_state(sensor_id)
         if cfg is None or not cfg.triggers["light_entity"]:
             return None
         if self.lights.wait_s(cfg.triggers["light_entity"], cfg.triggers["light_delay_s"]) == 0.0:
             return None
-        return live.frames[-1] if live.frames else None
+        live = self.live.get(sensor_id)
+        return live.frames[-1] if live is not None and live.frames else None
 
     async def probe(self, cfg: SensorConfig) -> None:
         """Cheap check: compare the region with the last classified frame; classify only if it changed."""
@@ -261,8 +275,15 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
             with timing.step("decode"):
                 small = await asyncio.to_thread(imaging.decode_for_signature, data, cfg.roi)
         except (SourceError, OSError) as err:
+            # As a full check (run_once): the page and Home Assistant say the same.
+            if live.available is not False:
+                log.warning("Sensor %s: camera unavailable: %s", cfg.slug, err)
             live.available, live.error = False, redact(str(err))
+            await self._send(cfg, topics(cfg.slug)["availability"], "offline", retain=True)
             return
+        if live.available is False:  # the camera answers again: no check may follow to say so
+            live.available, live.error = True, ""
+            await self._send(cfg, topics(cfg.slug)["availability"], "online", retain=True)
         # With a light, the probe frame (taken without it) is only for comparing: the check
         # itself takes a new frame in the light.
         lit = bool(cfg.triggers["light_entity"])
@@ -277,7 +298,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         signature = await asyncio.to_thread(imaging.region_signature, small, cfg.roi)
         score = imaging.change_score(live.signature, signature)
         live.change_score = score
-        if score >= cfg.triggers["change_threshold"]:
+        if score >= cfg.triggers["change_share"]:
             now = time.time()
             live.burst_until = now + cfg.triggers["burst_duration_s"]
             live.last_trigger = {"source": "change", "detail": f"{score:.1%} of the region changed", "at": now}
@@ -297,9 +318,111 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
 
     async def grab(self, cfg: SensorConfig) -> tuple[str, bytes]:
         timing.captured()
+        live = self.live_state(cfg.id)
+        now = time.time()
+        standby = self.keeps_stream(cfg)
+        burst = standby and in_burst(live, now, cfg.face_burst_on, cfg.plate_burst_on)
+        focus, kinds = self.stream_focus(cfg)
         with timing.step("grab"):
-            data = await self.grabber.grab(cfg.source_type, cfg.source, camera=self.camera_for(cfg))
-        return self.live_state(cfg.id).remember(data), data
+            scan = self.stream_scan(cfg, kinds) if focus else None
+            stream: dict = {"standby": True, "burst": burst} if standby else {}
+            if focus:
+                stream.update(focus=focus, scan=scan)
+            data = await self.grabber.grab(cfg.source_type, cfg.source, camera=self.camera_for(cfg), **stream)
+            looks = self.grabber.looks(cfg.source) if scan is not None else []
+        live.face_looks = [look for look in looks if isinstance(look.found, faces.Face)]
+        live.plate_looks = [look for look in looks if isinstance(look.found, plates.Found)]
+        return live.remember(data), data
+
+    @staticmethod
+    def keeps_stream(cfg: SensorConfig) -> bool:
+        """An object sensor with faces or plates on a stream keeps it open between its checks
+        (RUNTIME["stream_standby_s"]): a burst of checks then has every frame at once. Not when it
+        checks no more often for them (SensorConfig.face_burst_on, plate_burst_on): only its
+        regular checks look."""
+        return cfg.source_type in ("rtsp", "ha_camera") and (cfg.face_burst_on or cfg.plate_burst_on)
+
+    def stream_focus(self, cfg: SensorConfig) -> tuple[list[list[float]], list[str]]:
+        """Where a stream (an RTSP address, or a Home Assistant camera's own stream:
+        FrameGrabber._grab_ha_stream) looks closely between the checks, and for what: the head
+        regions of the last check's persons while looking for a face (FACES["burst_*"]), and its
+        vehicles without a car named surely by its plate while a burst of checks runs (a trigger's,
+        or a face's), at most PLATES["max_vehicles"], the largest first. Normalised boxes, and
+        "face" or "plate" for each; none: nothing is looked for."""
+        live = self.live_state(cfg.id)
+        now = time.time()
+        if cfg.source_type not in ("rtsp", "ha_camera"):
+            return [], []
+        boxes: list[list[float]] = []
+        kinds: list[str] = []
+        if cfg.face_burst_on and live.face_burst.until > now:
+            n = 10000  # faces.head_region works in pixels
+            for d in live.detections:
+                if d["key"] == "person" and not d.get("filtered"):
+                    boxes.append([v / n for v in faces.head_region(d["box"], n, n)])
+                    kinds.append("face")
+        if cfg.plate_burst_on and in_burst(live, now, cfg.face_burst_on, True):
+            vehicles = [
+                d["box"]
+                for d in live.detections
+                if d["key"] in VEHICLE_CLASSES
+                and not d.get("filtered")
+                and (live.plate_frame is None or plates.readable(d["box"], live.plate_frame))
+                and not ((d.get("plate") or {}).get("state") == "match" and (d.get("plate") or {}).get("sure"))
+            ]
+            vehicles.sort(key=lambda b: -(b[2] - b[0]) * (b[3] - b[1]))
+            for box in vehicles[: PLATES["max_vehicles"]]:
+                boxes.append(list(box))
+                kinds.append("plate")
+        return boxes, kinds
+
+    def stream_scan(self, cfg: SensorConfig, kinds: list[str]) -> Scan | None:
+        """How a stream looks between two checks (RtspStream) in the regions of ``kinds``
+        (stream_focus): the face detector in a head region, each face ranked by faces.look_rank;
+        the plate finder in a vehicle's, its best plate ranked by plates.look_rank. None: neither
+        model is loaded yet."""
+        face_model = self.wanted_faces() if "face" in kinds else None
+        plate_model = self.wanted_plates() if "plate" in kinds else None
+        if face_model is None and plate_model is None:
+            return None
+        min_px = self.face_limits(cfg)["min_face_px"] if face_model is not None else 0.0
+
+        sem = self._sem
+        plates_at = [0.0]  # when the plate finder last ran (PLATES["scan_interval_s"])
+        counts = self.live_state(cfg.id).scan_counts
+
+        def scan(
+            crops: list, offsets: list[tuple[int, int]], size: tuple[int, int], regions: list[int], steps: list[int]
+        ) -> list:
+            result: list[tuple[tuple, object] | None] = [None] * len(crops)
+            counts["frames"] += 1
+            if sem.locked():
+                # As many model runs as RUNTIME["max_concurrent_inferences"] allows are running (the
+                # checks'): this frame is not looked at, rather than one more model's memory at once.
+                counts["busy"] += 1
+                return result
+            heads = [n for n, region in enumerate(regions) if kinds[region] == "face"]
+            if face_model is not None and heads:
+                for n, face in zip(heads, face_model.detector.detect([crops[n] for n in heads]), strict=True):
+                    if face is not None:
+                        moved = face.moved(offsets[n][0], offsets[n][1], float(steps[n]))
+                        result[n] = (faces.look_rank(moved, min_px, size), moved)
+            if plate_model is not None and time.monotonic() - plates_at[0] >= PLATES["scan_interval_s"]:
+                plates_at[0] = time.monotonic()
+                for n, region in enumerate(regions):
+                    if kinds[region] != "plate":
+                        continue
+                    found = plate_model.finder.find(crops[n])
+                    if found:
+                        counts["plates"] += 1
+                        best = max(found, key=plates.look_rank)
+                        (dx, dy), k = offsets[n], steps[n]
+                        x1, y1, x2, y2 = best.box
+                        moved = plates.Found((x1 * k + dx, y1 * k + dy, x2 * k + dx, y2 * k + dy), best.score)
+                        result[n] = (plates.look_rank(moved), moved)
+            return result
+
+        return scan
 
     async def _grab_for_check(self, cfg: SensorConfig) -> tuple[str, bytes, SharedFrame | None]:
         """A frame for a check without a light: together with the other sensors on the camera asking now."""
@@ -426,7 +549,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
                 "probabilities": {k: round(v, 2) for k, v in probs.items()},
                 "top_state": top,
                 "trained": bool(probs),
-                "last_trigger": live.last_trigger,
+                "last_trigger": trigger_for_ha(live.last_trigger),
             },
             retain=True,
         )

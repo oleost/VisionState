@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from .. import bundle, faces, readers
 from ..db import ModelInfo, Prediction, ReadingStat, Sample, Sensor, State
 from ..engine import Runtime, SensorConfig
+from ..engine.reading import forget_published
 from ..mqtt import MqttNotConfirmed, SensorDescriptor, entity_options
 from ..redact import redact
 from ..settings import (
@@ -37,6 +38,7 @@ from ..settings import (
     SOUND_SENSOR_DEFAULTS,
     STATE_PALETTE,
     merge_objects,
+    merge_reading,
     merge_teach,
 )
 from ..sources import SOUND_SOURCE_TYPES, SOURCE_TYPES, SourceError, check_source
@@ -292,6 +294,8 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
     if body.states is not None:
         validate_states(body.states)
 
+    mode_changed: list[bool] = []
+
     def change() -> bool:
         with rt.db.session() as s:
             sensor = get_sensor(s, sensor_id)
@@ -333,7 +337,11 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
                 check_teach(merge_teach(rt.backbone_id, rt.global_teach, merged["teach"]))
                 check_faces(faces.merge_limits(rt.face_choice, rt.global_faces, merged["faces"]))
             if body.reading is not None:
+                old_mode = merge_reading(sensor.reading)["mode"]
                 sensor.reading = body.reading.model_dump()
+                if merge_reading(sensor.reading)["mode"] != old_mode:
+                    forget_published(s, sensor.id)  # a flow or a value is no number to judge a counter by
+                    mode_changed.append(True)
             if body.sound is not None:
                 # Merged, so own sounds (made by teaching) and fields an older UI does not send stay.
                 sound = {**(sensor.sound or {}), **body.sound.stored(exclude_unset=True)}
@@ -355,6 +363,8 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
 
     await _remove_from_home_assistant(rt, sensor_id, body)
     retrain = await asyncio.to_thread(change)
+    if mode_changed:
+        rt.reading_mode_changed(sensor_id)
     await rt.sensor_updated(sensor_id, retrain=retrain)
     return await asyncio.to_thread(get_one, sensor_id, request)
 
@@ -372,6 +382,7 @@ async def delete_sensor(sensor_id: int, request: Request) -> Response:
         with rt.db.session() as s:
             s.delete(get_sensor(s, sensor_id))
 
+    await rt.stop_loop(sensor_id)  # a check under way finishes first: nothing of it is left behind
     await asyncio.to_thread(delete)
     await rt.sensor_deleted(sensor_id, cfg.descriptor)
     return Response(status_code=204)
@@ -631,17 +642,19 @@ def reading_quality(sensor_id: int, request: Request) -> dict:
             "periods": periods,
             "daily": daily,
             "verified": verified,
+            "export": bundle.readings_to_share(rt.db, sensor_id),
             "items": [prediction_view(p) for p in items],
         }
 
 
 @router.get("/{sensor_id}/reading-export")
 async def reading_export(
-    sensor_id: int, request: Request, background: BackgroundTasks, meter: str = ""
+    sensor_id: int, request: Request, background: BackgroundTasks, meter: str = "", new: bool = False
 ) -> FileResponse:
-    """A ZIP of the readings to share (checked ones, then accepted ones nobody checked), under
+    """A ZIP of the readings to share (checked ones, then the ones nobody checked), under
     GitHub's file size: only the region of each, what was read, the answer.
-    ``meter``: what the user says the meter is."""
+    ``meter``: what the user says the meter is; ``new``: only the readings not exported before (or
+    answered since). Once the file was sent, its readings are noted as exported."""
     rt = runtime(request)
     await asyncio.to_thread(check_sensor, rt, sensor_id, KIND_READING)
     reader = await asyncio.to_thread(rt.db.get_text, "reader", readers.DEFAULT_READER)
@@ -649,11 +662,17 @@ async def reading_export(
     os.close(fd)
     tmp = Path(name)
     try:
-        filename = await asyncio.to_thread(bundle.export_readings, rt.db, rt.storage, sensor_id, tmp, reader, meter)
+        filename, shared = await asyncio.to_thread(
+            bundle.export_readings, rt.db, rt.storage, sensor_id, tmp, reader, meter, new
+        )
     except LookupError as err:
         tmp.unlink(missing_ok=True)
         raise HTTPException(404, str(err)) from err
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # the export failed: nothing to send, no file left behind
+        raise
     background.add_task(tmp.unlink, missing_ok=True)
+    background.add_task(bundle.mark_shared, rt.db, shared)  # after it was sent (a thread: not on the loop)
     return FileResponse(tmp, media_type="application/zip", filename=filename)
 
 

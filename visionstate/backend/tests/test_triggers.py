@@ -19,7 +19,7 @@ from visionstate.engine import LiveState, SensorConfig, entity_triggers, next_ch
 from visionstate.engine.logic import steer_face_burst
 from visionstate.ha_events import HaEventListener, parse_trigger_event, trigger_subscription
 from visionstate.main import create_app
-from visionstate.settings import FACES, TRIGGER_DEFAULTS, Settings, merge_triggers
+from visionstate.settings import FACES, KIND_OBJECTS, TRIGGER_DEFAULTS, Settings, merge_objects, merge_triggers
 
 from .conftest import requires_model, requires_reader
 from .displays import render
@@ -70,12 +70,20 @@ def test_merge_triggers_fills_defaults():
     assert merged["burst_duration_s"] == TRIGGER_DEFAULTS["burst_duration_s"]
 
 
+def test_a_mean_threshold_from_before_becomes_the_default_share():
+    """Until 0.16.0b15 a change was a mean difference: its threshold means nothing for the share."""
+    merged = merge_triggers({"change_detection": True, "change_threshold": 0.01})
+    assert "change_threshold" not in merged
+    assert merged["change_share"] == TRIGGER_DEFAULTS["change_share"]
+    assert merge_triggers({"change_share": 0.02})["change_share"] == 0.02
+
+
 def test_trigger_model_validates_entities():
     assert Triggers(entities=["binary_sensor.a", " binary_sensor.a "]).entities == ["binary_sensor.a"]
     with pytest.raises(ValueError):
         Triggers(entities=["not an entity"])
     with pytest.raises(ValueError):
-        Triggers(change_threshold=5)
+        Triggers(change_share=5)
 
 
 def test_change_score():
@@ -86,12 +94,27 @@ def test_change_score():
     b = imaging.region_signature(half, None)
     assert imaging.change_score(None, a) == 0.0
     assert imaging.change_score(a, a) == 0.0
-    assert imaging.change_score(a, b) == pytest.approx(0.5, abs=0.02)
+    assert imaging.change_score(a, b) == pytest.approx(0.5, abs=1 / 48 + 0.001)  # the edge row counts too
     # Only the region counts: a change outside it scores 0.
     top = imaging.region_signature(half, {"x": 0, "y": 0.6, "w": 1, "h": 0.4})
     bottom = imaging.region_signature(black, {"x": 0, "y": 0.6, "w": 1, "h": 0.4})
     assert imaging.change_score(bottom, top) == 0.0
     assert isinstance(a, np.ndarray)
+
+
+def test_a_small_thing_that_changes_a_lot_counts_and_noise_everywhere_does_not():
+    """A car far down a driveway is a few cells that change a lot; light and noise change every cell
+    a little. A mean over the region hid the first (docs/SCOPE.md, change detection)."""
+    rng = np.random.default_rng(1)
+    street = Image.fromarray(rng.integers(60, 120, (480, 640, 3), dtype=np.uint8))
+    car = street.copy()
+    car.paste((230, 230, 230), (500, 300, 560, 330))  # 60x30 px: 0.6 % of the frame
+    brighter = Image.fromarray(np.clip(np.asarray(street, dtype=np.int16) + 15, 0, 255).astype(np.uint8))
+    base = imaging.region_signature(street, None)
+    with_car = imaging.change_score(base, imaging.region_signature(car, None))
+    assert with_car >= TRIGGER_DEFAULTS["change_share"]
+    assert float(np.abs(imaging.region_signature(car, None) - base).mean()) < 0.01  # the mean did not see it
+    assert imaging.change_score(base, imaging.region_signature(brighter, None)) == 0.0  # 6 % brighter everywhere
 
 
 def event(entity, old, new):
@@ -487,7 +510,6 @@ def test_change_detection_with_a_light_reads_a_new_frame_in_the_light(tmp_path, 
             "regular": False,
             "change_detection": True,
             "change_interval_s": 0.5,
-            "change_threshold": 0.005,  # the drawn display changes little (thin segments)
             "burst_duration_s": 0,
             "light_entity": "light.flash",
             "light_delay_s": 0.2,
@@ -567,7 +589,13 @@ def test_a_face_burst_follows_a_person_walking_up_to_the_door():
     fb = live.face_burst
     assert steer_face_burst(fb, [], t) is None  # nobody there
     assert steer_face_burst(fb, [person(0.1, {"problem": "none"})], t) == "start"  # far away, no face yet
-    assert next_check_at(config(), live, t + 0.1) == (100 + FACES["burst_interval_s"], "full")
+    faces = config()
+    faces.kind = KIND_OBJECTS
+    faces.objects = merge_objects({"classes": ["person"], "faces": {"enabled": True}})
+    assert next_check_at(faces, live, t + 0.1) == (100 + FACES["burst_interval_s"], "full")
+    # "Check more often while someone is there" off: the visit is followed, but at the regular pace.
+    faces.objects = merge_objects({"classes": ["person"], "faces": {"enabled": True, "burst": False}})
+    assert next_check_at(faces, live, t + 0.1) == (160, "full")
     for n in range(1, 10):  # coming closer: no face for longer than burst_idle_checks, but growing
         assert steer_face_burst(fb, [person(0.1 * 1.15**n, {"problem": "small"})], t + n) is None
     usable = {"problem": None, "box": [0.45, 0.2, 0.5, 0.25], "face_px": 60, "state": "ask"}
@@ -581,6 +609,84 @@ def test_a_face_burst_follows_a_person_walking_up_to_the_door():
     for n in range(FACES["burst_absent_checks"]):
         assert steer_face_burst(fb, [], t + 40 + n) is None
     assert steer_face_burst(fb, [person(0.2)], t + 50) == "start"
+
+
+def test_a_face_burst_starts_again_when_someone_turns_back_to_the_door():
+    """Someone walks out with their back to the camera (the burst runs out without a face), turns
+    and comes back: coming FACES["burst_again_closer"] times closer than they were starts another."""
+    fb, t = LiveState().face_burst, 0.0
+    back = {"problem": "none"}
+    assert steer_face_burst(fb, [person(0.6, back)], t) == "start"  # at the door, walking away
+    for n in range(1, 10):  # walking away keeps it going: they may turn
+        assert steer_face_burst(fb, [person(0.6 * 0.8**n, back)], t + n) is None
+    low = 0.6 * 0.8**9
+    stops = [steer_face_burst(fb, [person(low, back)], t + 10 + n) for n in range(FACES["burst_idle_checks"])]
+    assert stops[-1] == "stop"  # standing there with their back to the camera: over
+    assert steer_face_burst(fb, [person(low, back)], t + 20) is None  # still there: no new one
+    assert steer_face_burst(fb, [person(low * 1.2, back)], t + 21) is None  # a step: not enough
+    assert steer_face_burst(fb, [person(low * FACES["burst_again_closer"] * 1.01, back)], t + 22) == "start"
+    # Named meanwhile: coming closer again starts nothing.
+    named = {"problem": None, "box": [0.45, 0.2, 0.5, 0.25], "face_px": 60, "state": "match", "label": "kari"}
+    assert steer_face_burst(fb, [person(0.5, named)], t + 23) == "stop"
+    assert steer_face_burst(fb, [person(0.3, named)], t + 24) is None
+    assert steer_face_burst(fb, [person(0.6, named)], t + 25) is None
+
+
+def test_a_face_burst_keeps_its_best_look_and_its_closest_unconfirmed_name():
+    """What a burst that named nobody leaves behind (engine.objects.note_look): the best look at a
+    face for the history (a whole face before a turned one, then the widest), and the closest name
+    not yet confirmed (a "pending" match), which is asked about when the burst ends."""
+    from visionstate.engine.objects import note_look
+
+    fb = LiveState().face_burst
+    turned = person(0.5, {"problem": "turned", "box": [0.4, 0.1, 0.5, 0.2], "face_px": 300})
+    poor = person(0.4, {"problem": "poor", "box": [0.4, 0.1, 0.5, 0.2], "face_px": 120})
+    note_look(fb, "a", [turned])  # type: ignore[arg-type]
+    note_look(fb, "b", [poor])  # type: ignore[arg-type]
+    assert fb.best_look is not None and fb.best_look[1] == "b" and fb.pending is None and not fb.named
+    maybe = {"id": 1, "label": "kari", "similarity": 0.45, "face": True}
+    pending = {**person(0.6, {"problem": None, "box": [0.4, 0.1, 0.5, 0.2], "face_px": 200, "state": "pending"})}
+    note_look(fb, "c", [{**pending, "maybe": maybe}])  # type: ignore[arg-type]
+    note_look(fb, "d", [{**pending, "maybe": {**maybe, "similarity": 0.4}}])  # type: ignore[arg-type]
+    assert fb.best_look[1] == "c" and fb.pending is not None and fb.pending[:2] == (0.45, "c")
+    # A name seen only between the checks, this frame's face turned: no question (it could not be taught).
+    between = person(0.6, {"problem": "turned", "box": [0.4, 0.1, 0.5, 0.2], "face_px": 200})
+    note_look(fb, "t", [{**between, "maybe": {**maybe, "similarity": 0.9}}])  # type: ignore[arg-type]
+    assert fb.pending[:2] == (0.45, "c")
+    named = person(0.7, {"problem": None, "box": [0.4, 0.1, 0.5, 0.2], "face_px": 220, "state": "match"})
+    note_look(fb, "e", [named])  # type: ignore[arg-type]
+    assert fb.named
+
+
+def test_a_visit_asks_about_a_name_it_never_confirmed_unless_someone_was_named():
+    """A burst that ends with a "pending" name nobody confirmed asks about it (the person went in
+    before a second look agreed); not when someone was named on this visit, also in an earlier
+    burst of it (named, then a burst started again as they came closer)."""
+    from visionstate.engine.objects import follow_face_burst
+
+    maybe = {"id": 1, "label": "kari", "similarity": 0.45, "face": True}
+    face = {"problem": None, "box": [0.4, 0.1, 0.5, 0.2], "face_px": 200}
+    pending = {**person(0.4, {**face, "state": "pending"}), "maybe": maybe}
+
+    def visit(fb, checks: list[list[dict]], t0: float) -> list:
+        return [follow_face_burst(fb, "frame", found, t0 + n, 0.0) for n, found in enumerate(checks)]  # type: ignore[arg-type]
+
+    gone = [[], []]  # FACES["burst_absent_checks"]
+    fb = LiveState().face_burst
+    steps = visit(fb, [[person(0.2, {"problem": "none"})], [pending], *gone], 0)
+    assert steps[0][0] == "start" and steps[-1][1] is not None and steps[-1][1][0] == "ask"
+    assert steps[-1][1][2][0]["maybe"] == maybe  # the check with the pending face is asked about
+    # Named, the burst over; coming closer starts one again, which ends with a pending face.
+    fb = LiveState().face_burst
+    named = person(0.3, {**face, "state": "match", "label": "kari"})
+    steps = visit(fb, [[person(0.2, {"problem": "none"})], [named], [person(0.25, {"problem": "none"})]], 100)
+    assert steps[1][0] == "stop" and fb.named
+    steps = visit(fb, [[{**pending, "box": [0.4, 0.3, 0.5, 0.9]}], *gone], 110)
+    assert steps[0][0] == "start" and fb.named
+    assert all(left is None for _, left in steps)  # named on this visit: nothing to ask
+    # The next visit starts afresh: a pending face is asked about again.
+    steps = visit(fb, [[person(0.2, {"problem": "none"})], [pending], *gone], 200)
+    assert steps[-1][1] is not None and steps[-1][1][0] == "ask"
 
 
 def test_a_face_burst_ends_without_progress_and_after_its_time():

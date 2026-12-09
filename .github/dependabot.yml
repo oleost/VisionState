@@ -38,7 +38,8 @@ updates:
       docker:
         patterns: ["*"]
     ignore:
-      # Python is upgraded deliberately together with the CI test version (see CLAUDE.md).
+      # Python is upgraded deliberately together with the CI test version (see CLAUDE.md). 3.15
+      # waits for the NumPy hold above: NumPy 2.3 has no wheels for it.
       - dependency-name: python
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
 

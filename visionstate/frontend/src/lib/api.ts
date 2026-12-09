@@ -217,8 +217,18 @@ export const api = {
     return { frameId: resp.headers.get('X-Frame-Id'), url: URL.createObjectURL(await resp.blob()) };
   },
   /** What the number reader makes of a fresh frame's region (new sensor wizard). */
-  previewRead: (sourceType: string, source: string, roi: Roi | null, reading: ReadingSettings) =>
-    request<ReadPreview>('preview/read', send('POST', { source_type: sourceType, source, roi, reading })),
+  // sensorId: a sensor's own settings (a counter read as it reads, with the wheel lead it learned).
+  previewRead: (sourceType: string, source: string, roi: Roi | null, reading: ReadingSettings, sensorId?: number) =>
+    request<ReadPreview>(
+      'preview/read',
+      send('POST', { source_type: sourceType, source, roi, reading, sensor_id: sensorId ?? null }),
+    ),
+  /** The upright reading region before it is split into digit wheels. */
+  previewReadingRegion: (sourceType: string, source: string, roi: Roi | null, straighten: boolean, signal: AbortSignal) =>
+    request<{ image: string; width: number; height: number }>('preview/reading-region', {
+      ...send('POST', { source_type: sourceType, source, roi, straighten }),
+      signal,
+    }),
   /** The image the reader saw in the last check; `at` busts the browser cache per check. */
   readingImageUrl: (id: number, at: number) => `${BASE}sensors/${id}/reading/image?${qs({ t: at })}`,
   /** The exact frame a check analysed (while cached); stable URL, so the browser can cache it. */
@@ -313,8 +323,13 @@ export const api = {
   readingQuality: (id: number) => request<ReadingQuality>(`sensors/${id}/reading-quality`),
   /** ZIP of the readings to share (checked, then accepted ones nobody checked; only the region of
    * each), small enough for GitHub; `meter` = what the user says the meter is. */
-  readingExportUrl: (id: number, meter = '') =>
-    `${BASE}sensors/${id}/reading-export${meter.trim() ? `?${new URLSearchParams({ meter: meter.trim() })}` : ''}`,
+  /** onlyNew: only the readings not exported before, or answered since. */
+  readingExportUrl: (id: number, meter = '', onlyNew = false) => {
+    const query = new URLSearchParams();
+    if (meter.trim()) query.set('meter', meter.trim());
+    if (onlyNew) query.set('new', 'true');
+    return `${BASE}sensors/${id}/reading-export${query.toString() ? `?${query}` : ''}`;
+  },
 
   /** Object sensors: what was taught, and teaching one box (or forgetting it). */
   taught: (id: number) => request<Taught>(`sensors/${id}/taught`),

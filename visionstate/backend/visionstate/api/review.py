@@ -186,8 +186,9 @@ async def review_answer(prediction_id: int, body: ReviewIn, request: Request) ->
                 if body.action != "skip":
                     row.read_ok = body.action == "read_ok"
                     row.correct_value = None
-                    if body.action == "misread" and body.value and body.value.strip():
-                        settings = merge_reading(sensor.reading)
+                    settings = merge_reading(sensor.reading)
+                    flow = settings["mode"] == "flow"  # a turning dial: no value to type, none to anchor
+                    if body.action == "misread" and body.value and body.value.strip() and not flow:
                         number = readers.right_value(body.value, settings)  # digits only: placed like the reader
                         if number is None:
                             raise HTTPException(400, f"Not a number: {body.value!r}")
@@ -196,7 +197,7 @@ async def review_answer(prediction_id: int, body: ReviewIn, request: Request) ->
                     probs = row.probs or {}
                     kept = probs.get("reason") in ANCHOR_REASONS
                     right = row.correct_value if body.action == "misread" else probs.get("value") if kept else None
-                    if right is not None and _newest_rejected(s, row):
+                    if right is not None and not flow and _newest_rejected(s, row):
                         anchor = (row.sensor_id, right, row.created_at)
                 row.reviewed = True
             elif body.action not in ("confirm", "label", "skip"):
@@ -324,13 +325,27 @@ async def _answer_face(
     elif body.action == "new":
         new_person = (body.value or "").strip() or None
         if new_person is None:
+            await asyncio.to_thread(_put_back, rt, prediction_id)
             raise HTTPException(400, "Give the new person a name")
     if person is None and new_person is None:
         return
     face = FaceTeachIn(history_id=prediction_id, box=question["box"], score=score, person=person, new_person=new_person)
-    result = await teach_face_from(rt, sensor_id, face, answer=True)
+    try:
+        result = await teach_face_from(rt, sensor_id, face, answer=True)
+    except HTTPException:
+        await asyncio.to_thread(_put_back, rt, prediction_id)  # not answered: it waits again
+        raise
     if result["id"] is not None:  # None: a full person's face that adds nothing; the answer stands
         await asyncio.to_thread(_link_answer, rt, prediction_id, result["id"])
+
+
+def _put_back(rt: Runtime, prediction_id: int) -> None:
+    """A question whose answer could not be taught (a name already taken, a face that cannot be
+    taught) back in the review queue, unanswered."""
+    with rt.db.session() as s:
+        if (row := s.get(Prediction, prediction_id)) is not None:
+            row.reviewed = False
+            row.probs = {k: v for k, v in (row.probs or {}).items() if k != "answer"}
 
 
 def _sound_names(sensor: Sensor) -> list[dict]:

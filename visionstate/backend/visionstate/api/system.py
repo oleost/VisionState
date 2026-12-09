@@ -39,6 +39,7 @@ from ..settings import (
     FACES,
     HISTORY,
     HISTORY_EVENTS,
+    KIND_OBJECTS,
     LIGHT_DOMAINS,
     LIGHT_WHEN,
     MAX_STATES,
@@ -59,6 +60,7 @@ from ..settings import (
     READING_LIMITS,
     READING_MODES,
     READING_NEW_SENSOR,
+    READING_RATE_UNITS,
     READING_SENSOR_DEFAULTS,
     REMINDER_DEFAULTS,
     REMINDER_LIMITS,
@@ -87,6 +89,8 @@ from ..settings import (
     VEHICLE_CLASSES,
     VERSION,
     VIDEO,
+    faces_on,
+    merge_objects,
     merge_review,
     merge_teach,
     teach_defaults,
@@ -148,20 +152,26 @@ def ui_config() -> dict:
             "tunable": list(TEACH_TUNABLE),
             "limits": TEACH_TUNABLE_LIMITS,
         },
-        "face_defaults": {k: FACE_DEFAULTS[k] for k in ("enabled", "ask_unknown")},  # the limits: face-limits
+        "face_defaults": {k: FACE_DEFAULTS[k] for k in ("enabled", "ask_unknown", "burst")},  # the limits: face-limits
         "face_limits": FACE_LIMITS,
         "face_unknown_key": FACE_UNKNOWN_KEY,
         "plate_defaults": PLATE_DEFAULTS,
         "plates": {
             "vehicles": list(VEHICLE_CLASSES),
             "max_cars": PLATES["max_cars"],
+            "small_frame_px": PLATES["small_frame_px"],
             "events": list(PLATE_EVENTS),
             "limits": PLATE_LIMITS,
+            "burst_interval_s": PLATES["burst_interval_s"],
         },
-        "faces": {k: FACES[k] for k in ("max_people", "max_faces_per_person", "suggest_faces", "stats_window")},
+        "faces": {
+            k: FACES[k]
+            for k in ("max_people", "max_faces_per_person", "suggest_faces", "stats_window", "burst_interval_s")
+        },
         "reading_sensor_defaults": READING_SENSOR_DEFAULTS,
         "reading_defaults": {**READING_DEFAULTS, "wheel_reader": readers.DEFAULT_WHEEL_READER, **READING_NEW_SENSOR},
         "reading_limits": READING_LIMITS,
+        "reading_rate_units": READING_RATE_UNITS,
         "counter_standard_steps_per_min": COUNTER_LIMIT["standard_steps_per_min"],
         "counter_standard_steps_per_min_dials": COUNTER_LIMIT["standard_steps_per_min_dials"],
         "reading_modes": READING_MODES,
@@ -249,16 +259,16 @@ async def status(request: Request) -> dict:
     """The header and the Settings page: version, counts, MQTT, Home Assistant and model state."""
     rt = runtime(request)
 
-    def counts():
+    def counts():  # all of it in a thread: the header asks for it all the time
         with rt.db.session() as s:
-            return (
+            found = (
                 s.scalar(select(func.count()).select_from(Sensor)) or 0,
                 s.scalar(select(func.count()).select_from(Prediction).where(Prediction.reviewed.is_(False))) or 0,
                 s.scalar(select(func.count()).select_from(Person)) or 0,
             )
+        return *found, len(rt.face_sensor_ids()), len(rt.cars()), len(rt.plate_sensor_ids())
 
-    sensors, review, people = await asyncio.to_thread(counts)
-    face_sensors = await asyncio.to_thread(rt.face_sensor_ids)
+    sensors, review, people, face_sensors, cars, plate_sensors = await asyncio.to_thread(counts)
     mqtt = rt.mqtt
     return {
         "version": VERSION,
@@ -281,9 +291,9 @@ async def status(request: Request) -> dict:
         "sound_model_name": rt.sound_model.spec.name if rt.sound_model else None,
         "sound_model_error": rt.sound_model_error,
         # The face model, the people and how many sensors recognise them (the People page).
-        "faces": {**rt.face_status(), "people": people, "sensors": len(face_sensors)},
+        "faces": {**rt.face_status(), "people": people, "sensors": face_sensors},
         # The plate model, the household's cars and how many sensors read plates.
-        "plates": {**rt.plate_status(), "cars": len(rt.cars()), "sensors": len(rt.plate_sensor_ids())},
+        "plates": {**rt.plate_status(), "cars": cars, "sensors": plate_sensors},
         "mqtt": {
             "connected": mqtt.connected,
             "host": mqtt.config.host if mqtt.config else None,
@@ -437,15 +447,18 @@ async def put_settings(body: SettingsIn, request: Request) -> dict:
         raise HTTPException(400, "Unknown reader")
     if body.face_model is not None and body.face_model not in faces.RECOGNISERS:
         raise HTTPException(400, "Unknown face model")
-    if body.plate_model is not None:
-        if body.plate_model not in plates.MODELS:
-            raise HTTPException(400, "Unknown plate model")
-        if not plates.MODELS[body.plate_model].open and not body.plate_model_accepted:
-            raise HTTPException(400, "This plate model states no licence for its weights: accept that to use it")
-    if body.inference_threads is not None and not 0 <= body.inference_threads <= (os.cpu_count() or 1):
-        raise HTTPException(400, "Threads must be between 0 (automatic) and the number of CPUs")
+    if body.plate_model is not None and body.plate_model not in plates.MODELS:
+        raise HTTPException(400, "Unknown plate model")
     current = await asyncio.to_thread(get_settings, request)
-    threads_changed = body.inference_threads is not None and body.inference_threads != current["inference_threads"]
+    # Only a change is judged: the page sends every choice again, the ones made before included (a
+    # plate model accepted then, threads chosen on a machine with more CPUs than this one).
+    plate, threads = body.plate_model, body.inference_threads
+    plate_changed = plate is not None and plate != current["plate_model"]
+    if plate is not None and plate_changed and not plates.MODELS[plate].open and not body.plate_model_accepted:
+        raise HTTPException(400, "This plate model states no licence for its weights: accept that to use it")
+    threads_changed = threads is not None and threads != current["inference_threads"]
+    if threads is not None and threads_changed and not 0 <= threads <= (os.cpu_count() or 1):
+        raise HTTPException(400, "Threads must be between 0 (automatic) and the number of CPUs")
     if threads_changed and rt.benchmark_running():
         raise HTTPException(409, "The speed test is running. Change the threads when it has finished.")
     # Only reload what changed: a new backbone retrains every state sensor.
@@ -466,7 +479,8 @@ async def put_settings(body: SettingsIn, request: Request) -> dict:
             raise HTTPException(500, f"Could not load reader: {redact(str(err))}") from err
     if body.face_model is not None and body.face_model != current["face_model"]:
         await rt.set_face_model(body.face_model)  # loads in the background when a sensor uses faces
-    if body.plate_model is not None and body.plate_model != current["plate_model"]:
+    if plate_changed:
+        assert body.plate_model is not None
         await rt.set_plate_model(body.plate_model)  # loads in the background when a sensor reads plates
     if threads_changed:
         assert body.inference_threads is not None
@@ -580,8 +594,30 @@ def get_teach_limits(request: Request) -> dict:
 async def put_teach_limits(body: TeachLimits, request: Request) -> dict:
     rt = runtime(request)
     check_teach(merge_teach(rt.backbone_id, body.stored(), None))
+    for name, own in await asyncio.to_thread(_own_limits, rt, "teach"):
+        _check_own(name, check_teach, merge_teach(rt.backbone_id, body.stored(), own))
     await asyncio.to_thread(rt.set_global_teach, body.stored())
     return _teach_view(rt)
+
+
+def _own_limits(rt: Runtime, part: str) -> list[tuple[str, dict]]:
+    """Each object sensor's own teaching or face limits (``part``), where it has any: a sensor
+    inherits the global limits for the rest, and the two together must make sense too. Face limits
+    only of the sensors that recognise faces (turned on again, its own page checks them)."""
+    with rt.db.session() as s:
+        rows = s.scalars(select(Sensor).where(Sensor.kind == KIND_OBJECTS).order_by(Sensor.name)).all()
+        merged = [(row.name, merge_objects(row.objects)) for row in rows]
+        found = [(name, objects[part]) for name, objects in merged if part == "teach" or faces_on(objects)]
+    tunable = TEACH_TUNABLE if part == "teach" else FACE_TUNABLE
+    found = [(name, {k: v for k, v in own.items() if k in tunable}) for name, own in found]
+    return [(name, own) for name, own in found if own]
+
+
+def _check_own(name: str, check, limits: dict) -> None:
+    try:
+        check(limits)
+    except HTTPException as err:
+        raise HTTPException(400, f"{err.detail} on {name}, with its own limits") from err
 
 
 # --- face limits --------------------------------------------------------------
@@ -607,6 +643,8 @@ def get_face_limits(request: Request) -> dict:
 async def put_face_limits(body: FaceLimits, request: Request) -> dict:
     rt = runtime(request)
     check_faces(faces.merge_limits(rt.face_choice, body.stored(), None))
+    for name, own in await asyncio.to_thread(_own_limits, rt, "faces"):
+        _check_own(name, check_faces, faces.merge_limits(rt.face_choice, body.stored(), own))
     await asyncio.to_thread(rt.set_global_faces, body.stored())
     return _faces_view(rt)
 
@@ -642,7 +680,7 @@ def get_reminder(request: Request) -> dict:
 @router.put("/review-reminder")
 async def put_reminder(body: ReminderIn, request: Request) -> dict:
     rt = runtime(request)
-    await asyncio.to_thread(rt.set_reminder, body.model_dump())
+    await rt.set_reminder(body.model_dump())
     return _reminder_view(rt)
 
 

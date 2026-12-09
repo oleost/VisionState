@@ -109,9 +109,13 @@ and a direction (`ccw`, clockwise by default); the order gives the factor (×0.1
    (red less the larger of green and blue, against the face's median), so a pale needle in a
    picture with a colour cast counts as well as a bright red one — the first real meter (issue
    #59) had pale pink, drop-shaped needles and a greenish picture, and a fixed threshold found
-   none of them. Where there is no red (an infrared camera at night sees a red needle grey), the
-   pixels darker than half way between the darkest and the face, between the hub and the numbers
-   (which are dark too).
+   none of them; and red at all (more red than green and blue), so a black needle on a blue-grey
+   face is not taken for red. Where there is no red (a black needle, or a red one an infrared camera
+   sees grey), the pixels darker than half way between the darkest and the face that are joined to
+   the middle (`dials._dark_needle`): print inside the dial is not joined to it, and a needle that
+   touches print or the circle is read again with thin lines taken away
+   ([`TURNING_DIAL_PLAN.md`](TURNING_DIAL_PLAN.md) §2: black needles with a counterweight). In an
+   infrared picture where that finds none, a pale pointer by its shape (`dials._pale_pointer`, §10).
 3. Its hub (`dials._hub`): the middle of the needle's thick part, what is left with
    `dial_hub_erode` peeled off its edges — a hub, or a drop's round body. The needle is looked for
    again round it, so a circle placed up to half a radius beside the dial reads the same; a thin
@@ -149,9 +153,23 @@ the last wheel stands on its digit until the ×0.1 dial is at about 9.8. A place
 therefore accepts a wheel within `dial_wheel_slack_bins` behind it and `dial_wheel_ahead_bins` ahead,
 or standing on its digit at `dial_wheel_stand_weight` (`readers.dial_wheel_weights`), so that a
 wheel that could be either follows. From `dial_wheel_exact_from` of a digit on it may not be ahead:
-there a wheel standing on the next digit would pass for one nearly there. How far the region is off
+there a wheel standing on the next digit would pass for one nearly there. On some meters the last
+wheel runs ahead of the needle instead (issue #96: by up to 0.17 of a digit before 8, and at x.9
+with the needle at 7.7–8.5), and those limits read it a digit too high. So each counter learns how
+far its own runs ahead (`readers.wheel_lead`, `dial_wheel_lead_*`): every accepted new value says
+how many bins further ahead than the default allows there the wheel was seen (`readers.lead_sample`,
+when the ×0.1 needle was clear; before and from `dial_wheel_exact_from` alike, so they add up), and
+from `dial_wheel_lead_min` of them on, the default grows by the fewest bins that leave at most
+`dial_wheel_lead_outside` of them further ahead, never less than the default. (A first try counted
+the bins ahead without the default: a wheel one bin ahead from 0.8 on — his main case — then counted
+as much as one in the middle of the digit, and on the dev test's frames it never learned.) A wheel that is seen ahead is no wheel that stands on its digit, so
+the guard is only lifted where the meter's own readings show it. The engine keeps the last
+`dial_wheel_lead_samples` (`LiveState.wheel_leads`) and takes them from the history after a restart
+(`engine/reading.py`); nothing new is stored. How far the region is off
 is found from the wheels before the last, not by fitting the last one to the needle. The confidence
-counts the share of each wheel that fits.
+counts the share of each wheel that fits, and is never more than the least clear wheel's share,
+whatever the reader's rule: a needle says the last wheel's tenth, not its digit, and wheels-v1's
+"mean" let five clear wheels hide a last one torn between 0 and 6 (issue #96, below).
 
 One picture can still not tell two of these meters apart: a last wheel on a clean 8 with the ×0.1 dial
 at 9.9 is 7.99 where the wheel gets there early and 8.99 where it stands on its digit (issue #59: 188.99
@@ -198,7 +216,8 @@ like the wheel readers (`readers.json`). The decode and the interface stay the s
 
 - **Small dials.** About 60 pixels across in the issue's picture: enough for a needle, not for much
   less. DOCS.md says how close the camera should be.
-- **Night.** A red needle under infrared is grey; the dark-needle path has to carry it, or phase 3.
+- **Night.** A red needle under infrared is grey; the dark-needle path has to carry it, a pale one
+  the shape (§10), or phase 3.
 - **How a meter's last wheel moves.** Both kinds are read (§5). In the last tenth of a digit they
   look alike, and a standing wheel may be read one too low there.
 - **More to set up.** Every dial is a circle to place; the defaults (size, direction) must make the
@@ -213,7 +232,7 @@ like the wheel readers (`readers.json`). The decode and the interface stay the s
 | 1 | The last wheel's fraction, `floor` instead of rounding (§4) | taken out |
 | 2 | Drawn dials in the tests, the needle reader, the decode with *smooth* links (§5) | **built** (in the betas) |
 | 3 | Dials in the settings, the editor (*Edit: Counter \| Dials*, *Add dial*), Live, History, export (§5) | **built** (in the betas) |
-| 4 | Tried on more real meters, by day and at night, and on a phone (§10) | started: real meters by day |
+| 4 | Tried on more real meters, by day and at night, and on a phone (§10) | started: real meters by day, one under infrared |
 | 5 | A dial model, only if step 4 shows the needle reader is not good enough (§6) | if needed |
 
 ## 9. References
@@ -247,8 +266,10 @@ Left (for whoever takes it on):
   one dial, and four dials with a wide pointer). The photo in issue #59 (thin red needles on red
   hubs, not CC0: tried locally only) reads right too. More exports, by day and by night, from other meters: are the needles found under glass with glare, is the
   confidence sensible, does the last wheel agree with the ×0.1 dial?
-- **Night pictures.** The dark-needle path is tested on a drawn dial made grey; a real infrared
-  picture has glare and a dark rim. If it fails, that is the case for phase 3 (§6).
+- **Night pictures.** The dark-needle path is tested on a drawn dial made grey, on drawn black needles
+  and on a real US gas meter's black test dials (`tests/assets/gas_test_dials.jpg`); one real
+  infrared meter, with a pale pointer, glare and a dark rim, is read by its shape (below). Red needles
+  under infrared are not yet seen on a real meter; if they fail, that is the case for phase 3 (§6).
 - **A pink picture hides the needle, and the reader is still sure** (issue #86, an export of
   2026-11-16: an ESP32-CAM with its flash, about 5 % of its pictures pink). When the dial's face is
   itself reddish (its median redness 16–24 where a normal picture has 0–5), the needle's thin part
@@ -266,6 +287,101 @@ Left (for whoever takes it on):
   The cast came when that camera moved to our ESP32 firmware (1 of the same meter's 173 pictures
   before it; two other ESP32-CAMs with it show none), so the camera is where it is fixed first; the
   reader's part waits until after the next stable release.
+- **A dim picture hides the needle the same way** (issue #86, exports of 2026-11-18 and -20: the
+  same camera, a third to a half of its pictures at half the usual brightness, the flash on). Built:
+  when what is red enough does not reach `dial_needle_reach` of the radius, it grows into what is
+  joined to it and `dial_red_weak` of the contrast redder (`dials._needle_mask`). Tried on the dial
+  pictures of both exports (about 1,800, the wheel's fraction as truth) and tolbag's 1,446: the 5
+  dim needles not found and 1 read opposite were read right, 10 others moved by 0.3 at most (the
+  larger moves nearer the needle by eye, one less sure), none of tolbag's. On bright pictures made
+  dim (half the brightness, a purple cast) the needles read sure and wrong went from 11 to 4. Not built: a lower threshold for a dim face —
+  on the whole dial (the cast became needle) or only when nothing is red enough (more needles
+  found, but more of them sure and wrong) — and the reach alone as a safety net (it turned 10
+  needles read right into none). Neither the pink pictures' needles (the same mechanism) nor the
+  reason for the dim pictures (asked in #86) are settled by it.
+- **A pale pointer under infrared** (discussion #92, issue #96, an export of 2026-12-03: IR all the
+  time, a wide grey drop-shaped ×0.1 pointer on a white face). The pointer is only about 30 grey
+  levels darker than the face (about 150 against 185), the numerals about 90, and the light falls off
+  to one side, so no grey level parts pointer and face: `_dark_needle` found only print, no needle in
+  any of its 17 dial pictures, and every reading was held as *unsure*. Tried on single pictures first
+  and not good enough: a lower line when the middle is not dark (the hub has glare and is as light as
+  the face); the picture divided by the face's brightness round it, or with a fitted plane of light
+  taken away, then what is joined to the middle (the shadowed side of the hub's glass and the ring
+  round the glare become needle, the pointer's outer half fades into the face); the darkest
+  direction in one ring between hub and numerals (the numerals win).
+
+  Built (`dials._pale_pointer`, the `dial_pale_*` settings): the darkest drop-shaped wedge, each
+  band of distances from the centre compared with the face beside it at the same distance, so the
+  light's fall-off cancels; thin print is closed away first, and the median of the bands counts, so
+  print or glare at one distance does not make a pointer. First it was looked for only where the
+  picture had no colour (infrared), then also where the dial itself had none (the same meter by day),
+  for fear that in a picture with colour a glare or a camera turned away would pass for one. His
+  export of 2026-12-08 (evening light, a slight purple tint: colourfulness about 10 where 4 counted
+  as grey) left all 8 dials unread again, so it is now looked for whenever no needle is found: on
+  every exported dial picture of grandalos, pedromfa and tolbag only his readings change (tolbag's
+  one dial without a needle, a glare, gets a pointer at 0.55, its reading unsure as before), and of
+  issue #88's 692 turning-dial pictures two, nearly black (its light off), got a pointer that is not
+  there, sure of it — so not on a face whose median is darker than `dial_pale_face`, which leaves
+  all 692 as they were. A colour cast over the whole dial is taken away first (each colour scaled to
+  the same mean), so a tinted dial reads like the grey one. How sure: how much the wedge
+  stands out over the darkest direction away from it. Measured with the dial benchmark (every
+  exported dial picture of grandalos, pedromfa 2026-11-18 and tolbag, 2,328): only grandalos's 17
+  change, all read as by eye within about 0.2; on the 1,892 needles the reader finds by colour the
+  wedge alone is within half a digit for 91-96 % of those that stand out by half and more than a
+  digit off for 0.6 % at any certainty, which set `dial_pale_sure`. Read with the wheels, his 17
+  readings give a value that only goes up (1288.257 to .275, the last wheel agreeing), 9 of them
+  over the default threshold; the 8 others stand out less and stay *unsure*. By day (that meter's exports
+  of 2026-12-06 and -07: the camera's picture with colour, the dial grey) no dial had been read in
+  any of 202 pictures; read as a dial without colour, 198 are within the readings' values (all 66
+  of 12-06, 132 of 135 of 12-07; the misses stand out little and are less sure). On pedromfa's and
+  tolbag's 1,886 dial pictures by day the dial always has colour, so nothing changes there.
+
+  His answers round where the reader does not: on the readings he checked the pale pointer sits
+  about half a digit below the middle of the digit he gave, the same all round the dial (not a
+  circle placed off centre), and his digit is the nearest number to the pointer for 84–100 % of
+  them, the number it has passed for 0–71 %. By eye on enlarged pictures the read follows the
+  pointer, so a dial gives the digit passed (like the wheels) and a pointer on its number may be a
+  digit below his answer; the evening export's 8 read 1290.694 with the pointer at 4.7–4.9 where he
+  gave .695.
+
+  Not built, an alternative if single pictures are not enough on another meter: an *empty dial*,
+  the median of the sensor's history frames of a dial (print, glare and shading stand still, the
+  needle moves), a picture minus it leaving the needle's outer half (on the 13 pictures with the
+  same region it agreed with the pointer by eye).
+
+  Not proposed: the last wheel's fraction (§4) in place of a dial without a needle. Measured against
+  needles read with certainty 0.8 or more, the wheel lags the needle by its own amount on each meter
+  — pedromfa's by a median 1.8 tenths (p10–p90 −2.4 to −0.6, 827 pictures), tolbag's by 0.5 (−1.0 to
+  +0.1, 363) — and zapadee's stands on its digit until about 9.8, so the tenth would be wrong in a way
+  each meter has its own, and on a meter where the needle is only sometimes missing the value would
+  move between the two.
+- **A last wheel that runs ahead of its needle** (issue #96, grandalos's second export of
+  2026-12-06: 204 readings under infrared, 126 accepted and none of them wrong, 77 held, about 12 of
+  those wrong). The wrong ones were a digit too high: his wheel shows x.9 with the needle at 7.7–8.5,
+  which the default limits take for a wheel standing on the next digit (in many the wheel model had
+  read the wheel right). Measured against needles read with certainty 0.8 or more, his wheel is
+  ahead of the needle by up to 0.17 of a digit, pedromfa's lags (median −0.18, standing as far as −0.9
+  at needle 6–9) and tolbag's lags a little. Built: each counter learns how far its wheel runs ahead
+  (§5). Replayed in time order on every reading with dials of the three meters, each learning from
+  its own accepted values: grandalos's learns (2, 1) after a few dozen and its wrong readings go from
+  11 to 1 (one answer in the export is a slip: 1289.368 where the readings before and after say
+  .357–.360), 131 to 141 accepted, none of them wrong; pedromfa's and tolbag's keep the default and read
+  as before. Tried and not built: `dial_wheel_exact_from` 9 for every meter (as good for grandalos,
+  but 2 of pedromfa's 865 then read a digit low and accepted); the last wheel's confidence from all of
+  it that fits instead of its probability where the value puts it (with wheels-v1's "mean" rule 4
+  wrong readings became sure). Fixed with it: `settle_turning_wheel` missed a wheel seen at 1.9, 2.9
+  or 3.9 (in floats 3 − 2.9 is more than 0.1), and a dark dial whose only dark parts were thin lines
+  crashed the search for a wide pointer (6 of his dial pictures) — the lines alone now are no
+  needle, and the pale pointer is looked for. Then on a running app (the dev app on a test Home
+  Assistant): his 203 pictures put back at their place in a camera picture and shown one after
+  another as a snapshot camera. The sensor learned (2, 1) after about 40, kept it over a restart, and
+  its value only went up. One picture there (his 0163, re-encoded) read its last wheel's 0 as a 6 with
+  wheels-v1 (6 of 10 against 0's 3 — the needle on 1 fits either) and was accepted as sure (0.84,
+  the "mean" over the wheels), 0.06 m³ too high, so the next 30 right readings were held as lower.
+  Since then the least clear wheel caps the confidence of a counter with dials (§5); none of the
+  1,400 exported readings of the three meters changes, and those pictures in a row give 144 accepted,
+  none wrong, where they gave 119 and one wrong. Still left on that meter: about 35 readings held
+  because the pale pointer stands out too little.
 - **By hand on a phone** (the UI routine in CLAUDE.md): placing four dials on a real meter face at
   390 px, and how small the face gets when the region is small in the picture.
 - **A meter whose last wheel snaps** instead of turning with the ×0.1 dial (§7): the *smooth* link

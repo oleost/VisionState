@@ -11,12 +11,14 @@
     triggers = $bindable(),
     interval_s = $bindable(),
     liveScore = null,
-  }: { triggers: Triggers; interval_s: number; liveScore?: number | null } = $props();
+    turning = false,
+  }: { triggers: Triggers; interval_s: number; liveScore?: number | null; turning?: boolean } = $props();
 
   const limits = $derived(app.config?.trigger_limits);
   const intervalLimits = $derived(app.config?.sensor_limits.interval_s);
   const maxEntities = $derived(app.config?.trigger_max_entities ?? 20);
-  const burstUsed = $derived(triggers.entities.length > 0 || triggers.change_detection);
+  // A turning dial checks this often while it moves, triggers or not.
+  const burstUsed = $derived(turning || triggers.entities.length > 0 || triggers.change_detection);
 </script>
 
 {#if limits && intervalLimits}
@@ -90,18 +92,18 @@
           <span class="col" style="gap:2px">
             <span class="small">React when this much of the region changes</span>
             <span class="xsmall faint">
-              {#if liveScore !== null}Measured just now: <span class="mono">{pct(liveScore, 1)}</span> — keep the threshold above normal noise.{:else}Save and wait a moment to see the measured change here.{/if}
+              {#if liveScore !== null}Changed just now: <span class="mono">{pct(liveScore, 1)}</span> — keep the threshold above what changes when nothing happens.{:else}Save and wait a moment to see the measured change here.{/if}
             </span>
           </span>
           <span class="row"
             ><input
               class="input sm num"
               type="number"
-              min={limits.change_threshold[0] * 100}
-              max={limits.change_threshold[1] * 100}
-              step="0.5"
-              value={+(triggers.change_threshold * 100).toFixed(1)}
-              oninput={(e) => (triggers.change_threshold = Number(e.currentTarget.value) / 100)}
+              min={limits.change_share[0] * 100}
+              max={limits.change_share[1] * 100}
+              step="0.1"
+              value={+(triggers.change_share * 100).toFixed(1)}
+              oninput={(e) => (triggers.change_share = Number(e.currentTarget.value) / 100)}
             /> %</span
           >
         </label>
@@ -110,8 +112,15 @@
 
     <div class="block col" class:dim={!burstUsed}>
       <span class="col" style="gap:2px">
-        <strong>After a trigger</strong>
-        <span class="xsmall faint">Keep checking for a while to catch both the movement and the final state.</span>
+        <strong>{turning ? 'While it turns' : 'After a trigger'}</strong>
+        <span class="xsmall faint">
+          {#if turning}
+            The dial is read this often while the needle moves (or after a trigger), until it has stood still for
+            this long.
+          {:else}
+            Keep checking for a while to catch both the movement and the final state.
+          {/if}
+        </span>
       </span>
       <div class="row wrap small">
         <!-- Each value stays with its unit when the line wraps on a phone. -->

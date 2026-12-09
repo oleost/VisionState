@@ -97,7 +97,12 @@ async def _restore(request: Request) -> dict:
         try:
             staged = await asyncio.to_thread(backup.stage, settings, upload)
             after = await asyncio.to_thread(_staged_sensors, staged)
-        except (ValueError, KeyError, OSError, zipfile.BadZipFile) as err:
+        except (
+            ValueError,
+            KeyError,
+            OSError,
+            zipfile.BadZipFile,
+        ) as err:  # a member it can not read is a ValueError (bundle.UNREADABLE): a bug stays a 500
             raise HTTPException(400, f"Restore failed: {redact(str(err))}") from err
         upload.unlink(missing_ok=True)
         await _swap(request, old, staged, after)

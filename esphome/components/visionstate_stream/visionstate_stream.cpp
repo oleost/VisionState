@@ -49,9 +49,9 @@ static const int32_t CLIP_LEVEL = 32700;  // a sample this loud counts as clippe
 static const uint8_t SETTLE_PICTURES = 1;
 static const uint8_t SETTLE_PICTURES_RESIZED = 3;
 static const uint8_t SETTLE_PICTURES_CLOCK = 3;
-// Before those, the pictures the camera took before the change and keeps in its buffers
-// (frame_buffer_count in camera-*.yaml): they come at once (2026-11-16: after 7 and 42 ms).
-static const uint8_t KEPT_PICTURES = 2;
+// Before those, the pictures the camera took before the change and keeps: as many as it has frame
+// buffers (frame_buffer_count, set by set_kept_pictures): one waits in ESPHome's queue, a second
+// buffer holds the newest. They come at once (2026-11-16, two buffers: after 7 and 42 ms).
 // The picture sizes a snapshot can ask for (?size=), up to the one the camera's buffers were made for.
 struct PictureSize {
   const char *name;
@@ -83,6 +83,11 @@ static RTC_NOINIT_ATTR uint32_t restarted_for_camera;
 // picture takes 0.2-0.5 s, and the first one after the flash came on was lit already (2026-11-15).
 static const uint32_t FLASH_SETTLE_MAX_MS = 10000;
 static const uint32_t FLASH_ON_TIMEOUT_MS = 1000;  // the main loop switches it on
+// How strong the flash is (&flash_level=<1-100>, percent of full) when a snapshot does not say: 35 %
+// (the most light without the white of a meter's face burning out, measured close up, 2026-11-20).
+// Full is too much close up: the meter's glass reflects it into the lens and the bright parts burn
+// out, the LED gets hot and the board draws a lot (issue #86). VisionState asks for each sensor's.
+static const int FLASH_LEVEL_DEFAULT = 35;
 
 // How light a picture is: the mean of its pixels (0-255), decoded at 1/8 of its size (a 1600x1200
 // picture as 200x150: quick, and little memory). -1 when it cannot be decoded.
@@ -395,6 +400,9 @@ void VisionStateStream::dump_config() {
 }
 
 void VisionStateStream::on_shutdown() {
+#ifdef USE_VISIONSTATE_CAMERA
+  this->stopping_.store(true);
+#endif
   if (this->httpd_ != nullptr) {
     httpd_stop(this->httpd_);
     this->httpd_ = nullptr;
@@ -522,12 +530,18 @@ void VisionStateStream::apply_flash_() {
   if (this->flash_ == nullptr)
     return;
   bool wanted = this->flash_holders_.load() > 0;
+  int level = this->flash_level_.load();
   if (wanted && !this->flash_lit_.load()) {
     if (!this->flash_->remote_values.is_on()) {
-      this->flash_->turn_on().set_brightness(1.0f).set_transition_length(0).perform();
+      this->flash_->turn_on().set_brightness(level / 100.0f).set_transition_length(0).perform();
       this->flash_ours_ = true;
+      this->flash_level_lit_ = level;
     }
     this->flash_lit_.store(true);
+  } else if (wanted && this->flash_ours_ && level != this->flash_level_lit_) {
+    // Another snapshot wants it stronger or weaker while it is on: the one asked last.
+    this->flash_->turn_on().set_brightness(level / 100.0f).set_transition_length(0).perform();
+    this->flash_level_lit_ = level;
   } else if (!wanted && this->flash_lit_.load()) {
     if (this->flash_ours_)
       this->flash_->turn_off().set_transition_length(0).perform();
@@ -651,6 +665,15 @@ static CameraSettings asked_settings(const char *query) {
     if (asked.gain < 0)
       ESP_LOGW(TAG, "Unknown gain ceiling: %s", value);
   }
+  if (httpd_query_key_value(query, "ae", value, sizeof(value)) == ESP_OK) {
+    char *end = nullptr;
+    long level = strtol(value, &end, 10);
+    if (end != value && *end == '\0' && level >= -2 && level <= 2) {
+      asked.ae_level = static_cast<int>(level);
+    } else {
+      ESP_LOGW(TAG, "Exposure level out of -2 to 2: %s", value);
+    }
+  }
   return asked;
 }
 
@@ -667,9 +690,12 @@ static std::string settings_text(const CameraSettings &now) {
   } else if (now.exposure_ms == 0) {
     snprintf(exposure, sizeof(exposure), "auto");
   }
-  char text[112];
-  snprintf(text, sizeof(text), "size=%s&quality=%d&clock=%d&exposure=%s&gain=%d", size, now.quality, now.clock_mhz,
-           exposure, now.gain >= 0 ? 2 << now.gain : -1);
+  char ae[8] = "unknown";
+  if (now.ae_level != AE_LEVEL_UNKNOWN)
+    snprintf(ae, sizeof(ae), "%d", now.ae_level);
+  char text[128];
+  snprintf(text, sizeof(text), "size=%s&quality=%d&clock=%d&exposure=%s&gain=%d&ae=%s", size, now.quality,
+           now.clock_mhz, exposure, now.gain >= 0 ? 2 << now.gain : -1, ae);
   return text;
 }
 
@@ -740,8 +766,7 @@ uint8_t VisionStateStream::apply_settings_(const CameraSettings &asked) {
   }
   if (asked.exposure_ms >= 0 && (asked.exposure_ms != now.exposure_ms || (timing && asked.exposure_ms > 0))) {
     if (asked.exposure_ms == 0) {
-      s->set_exposure_ctrl(s, 1);
-      s->set_ae_level(s, 0);
+      s->set_exposure_ctrl(s, 1);  // its level is the sensor's own (?ae=), or as the device's file set it
     } else {
       // Fixed, so something moving stays sharp; the automatic gain keeps it bright.
       float line_us = LINE_US_20MHZ * 20.0f / static_cast<float>(now.clock_mhz > 0 ? now.clock_mhz : 20);
@@ -750,6 +775,13 @@ uint8_t VisionStateStream::apply_settings_(const CameraSettings &asked) {
       s->set_aec_value(s, std::max(1, std::min(lines, MAX_EXPOSURE_LINES)));
     }
     now.exposure_ms = asked.exposure_ms;
+    settle = std::max(settle, SETTLE_PICTURES);
+  }
+  // How bright the automatic exposure aims (?ae=, -2 to 2): the target it settles in. Not asked for
+  // (an older VisionState), it stays as the device's file set it (esp32_camera ae_level, 0 when not).
+  if (asked.ae_level != AE_LEVEL_UNKNOWN && asked.ae_level != now.ae_level) {
+    s->set_ae_level(s, asked.ae_level);
+    now.ae_level = asked.ae_level;
     settle = std::max(settle, SETTLE_PICTURES);
   }
   if (settle > 0) {
@@ -761,7 +793,7 @@ uint8_t VisionStateStream::apply_settings_(const CameraSettings &asked) {
 
 void VisionStateStream::settle_(uint8_t pictures) {
   App.wake_loop_threadsafe();
-  for (uint8_t n = 0; n < KEPT_PICTURES; n++)
+  for (uint8_t n = 0; n < this->kept_pictures_; n++)
     this->take_image_(IMAGE_TIMEOUT_MS);
   uint32_t first = 0;
   for (uint8_t n = 0; n < pictures; n++) {
@@ -803,9 +835,11 @@ void VisionStateStream::on_ota_global_state(ota::OTAState state, float progress,
   // afresh after the restart (the camera driver powers it up at start-up). Up again if it failed.
   if (state == ota::OTA_STARTED) {
     ESP_LOGI(TAG, "Firmware is installed: the camera is powered down until the restart");
+    this->stopping_.store(true);
     gpio_set_level(static_cast<gpio_num_t>(this->camera_power_down_pin_), 1);
   } else if (state == ota::OTA_ERROR || state == ota::OTA_ABORT) {
     gpio_set_level(static_cast<gpio_num_t>(this->camera_power_down_pin_), 0);
+    this->stopping_.store(false);
   }
 }
 #endif
@@ -822,13 +856,15 @@ std::shared_ptr<camera::CameraImage> VisionStateStream::take_image_(uint32_t tim
   // - the camera hands pictures out in the main loop, which sleeps while nothing happens.
   // Both only showed with nobody listening: a listener's sound keeps the cores and the loop busy.
   bool got = false;
-  while (!got && millis() - asked < timeout_ms) {
+  while (!got && millis() - asked < timeout_ms && !this->stopping_.load()) {
     this->camera_->request_image(camera::WEB_REQUESTER);
     App.wake_loop_threadsafe();
     got = xSemaphoreTake(this->image_ready_, pdMS_TO_TICKS(WAKE_EVERY_MS)) == pdTRUE;
   }
   if (!got) {
     this->waiting_for_image_ = false;
+    if (this->stopping_.load())
+      return nullptr;
     ESP_LOGW(TAG, "The camera gave no picture in %" PRIu32 " ms", timeout_ms);
     return nullptr;
   }
@@ -847,6 +883,11 @@ esp_err_t VisionStateStream::handle_snapshot_(httpd_req_t *req) {
 #else
   if (this->camera_ == nullptr)
     return not_found(req, HTTPD_404_NOT_FOUND);
+  if (this->stopping_.load()) {
+    httpd_resp_set_status(req, "503 Service Unavailable");
+    httpd_resp_set_hdr(req, "Retry-After", "60");
+    return httpd_resp_sendstr(req, "Firmware is being installed");
+  }
   // The sensor's settings (?size=&quality=&clock=&exposure=&gain=): the camera set up so first (it
   // stays so until a snapshot asks otherwise), and the pictures taken before it settled thrown away.
   char query[160];
@@ -871,7 +912,8 @@ esp_err_t VisionStateStream::handle_snapshot_(httpd_req_t *req) {
   bool kept_taken = false;
 #ifdef USE_VISIONSTATE_FLASH
   // ?flash=<ms>: the picture taken with the flash, that long after it came on (the pictures taken
-  // meanwhile thrown away); the flash goes off again after it. With &dark=<0-255>, only when the
+  // meanwhile thrown away); the flash goes off again after it. &flash_level=<1-100>: how strong, in
+  // percent of full (FLASH_LEVEL_DEFAULT when not said). With &dark=<0-255>, only when the
   // picture the camera keeps ready is darker than that (its mean brightness): the camera looks all
   // the time, so it knows whether it is dark without a picture taken for it. Said to VisionState,
   // which asks so (X-VisionState-Flash), and whether the flash was used (X-VisionState-Flashed).
@@ -893,10 +935,14 @@ esp_err_t VisionStateStream::handle_snapshot_(httpd_req_t *req) {
       }
       httpd_resp_set_hdr(req, "X-VisionState-Flashed", wanted ? "1" : "0");
       if (wanted) {
+        int level = FLASH_LEVEL_DEFAULT;
+        if (httpd_query_key_value(query, "flash_level", value, sizeof(value)) == ESP_OK)
+          level = std::clamp<int>(atoi(value), 1, 100);
+        this->flash_level_.store(level);
         this->flash_holders_++;
         flashed = true;
         uint32_t asked = millis();
-        while (!this->flash_lit_.load() && millis() - asked < FLASH_ON_TIMEOUT_MS) {
+        while (!this->flash_lit_.load() && millis() - asked < FLASH_ON_TIMEOUT_MS && !this->stopping_.load()) {
           App.wake_loop_threadsafe();
           delay(WAKE_EVERY_MS);
         }
@@ -907,7 +953,7 @@ esp_err_t VisionStateStream::handle_snapshot_(httpd_req_t *req) {
           this->take_image_(IMAGE_TIMEOUT_MS);  // thrown away: taken before the camera caught up
           if (taken++ == 0)
             first = millis();
-        } while (millis() - lit < settle);
+        } while (millis() - lit < settle && !this->stopping_.load());
         if (taken >= 2)
           this->frame_ms_ = (millis() - first) / (taken - 1);
         kept_taken = false;  // the one after these is thrown away as well (taken as the light came)

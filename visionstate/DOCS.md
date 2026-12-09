@@ -18,7 +18,18 @@ number** from a display, or **listen** for sounds — sirens, a smoke alarm, a d
   generic camera…), or a direct HTTP snapshot URL (`http://` or `https://`) or stream URL
   (`rtsp://`, `rtsps://`, also an `http://` video stream). A stream is kept open while frames
   are asked for often (a burst of checks, the live view), so those come at once instead of after
-  a new connection each time.
+  a new connection each time. A sensor that recognises faces or reads plates keeps its stream open
+  all the time, decoding a frame every second or two (cheap) until something comes: then every
+  frame, from the second or two before. While it looks for a face or a plate, it looks at the
+  stream's frames between its checks too, where the face or the vehicle was: the check takes the
+  frame with the best look, and recognises or reads a few other good looks with it. A camera in
+  Home Assistant is read over WebRTC for that, as Home Assistant's own camera card plays it live
+  (snapshots while it opens, about a second or two, and for a camera Home Assistant cannot stream
+  that way). For faces and plates pick the camera's entity that streams its main stream: a Reolink
+  camera's *Clear* entity (switched off in Home Assistant at first: turn it on there), not its
+  *Snapshots* one, which cannot stream. A *generic* camera (one set up in Home Assistant with a
+  stream address) lost many frames over WebRTC when tried: give VisionState that `rtsp://` address
+  directly instead.
   A sound sensor needs a stream with sound: a camera's stream with its microphone on, or an HTTP
   audio stream (an ESP32 microphone).
 - amd64 (Intel/AMD) or aarch64 (Raspberry Pi 4/5, 64-bit OS). Any 64-bit Intel/AMD CPU works,
@@ -40,6 +51,9 @@ number** from a display, or **listen** for sounds — sirens, a smoke alarm, a d
       For an object that sits at an angle, shape the box: drag a corner to move it, drag a **+** on
       an edge to add a corner, and double-click / double-tap (or press and hold) a corner to remove
       it. Everything outside the shape is ignored. **Reset to rectangle** goes back to a plain box.
+      Once a box is placed, the picture zooms in on it, so its corners are easy to set on a phone;
+      it moves along only when a corner comes near its edge. **Whole picture** (in the picture's
+      corner) shows all of it again, **Zoom in** goes back.
    3. Optionally choose when it should check the camera — for example when your motion
       sensor or garage opener changes (see *When it checks* below) — and whether it should stay
       out of Home Assistant for now (see *What a sensor has in Home Assistant* below). You can skip
@@ -291,7 +305,10 @@ everyone.
   names in the app's `models` folder by hand.
 - **Does my camera see faces well enough?** The **Live** tab draws a small rounded box around
   each face it finds in a person, and says for each person what it saw: a name, *face too small*,
-  *face turned away*, *face cut off by the edge*, *face blurry* or *no face seen*, and how many of
+  *face turned away*, *face cut off by the edge*, *face too blurry, dark or grainy to tell who*
+  (often a face against a bright sky: the camera's HDR or backlight compensation helps; or someone
+  moving fast in poor light: more light helps) or
+  *no face seen*, and how many of
   the last people it looked at had a usable face. A face it cannot use counts as no face, never as
   an unknown person. When faces are rarely usable, the card says the likely reason (for faces too
   small, also the size of the camera's pictures).
@@ -321,7 +338,8 @@ everyone.
   replaces one of two that are nearly the same, or teaches nothing when it adds nothing new).
   Someone who was only there for a moment (at a doorbell) can be named afterwards: a
   face nobody is named for keeps a frame in the history (*Face seen, not named*; at most one a
-  minute, or a closer one).
+  minute, or a closer one). A visit that showed no usable face still keeps its best look at one
+  there, with why it could not be used (too dark, turned away…): what the camera saw.
 - **From photos**: on the **People** page, **Add a person** (a name, then **Add photos**) or
   **Add photos** on a person takes photos from the phone — its camera or gallery — or a short video
   turning the head a little (a frame every half second), or a ZIP of photos. The best face of each
@@ -330,11 +348,25 @@ everyone.
   from another angle and in other light. Photos can be added once a sensor recognises faces.
 - **When someone comes**: a person walking up to the camera shows a usable face for only a few
   seconds. When a check finds a person nobody is named for, the sensor checks about every second
-  for a while (*Person seen* on the **Live** tab): while they come closer or show their face,
-  until they are named or gone, and for half a minute at most. Someone who stays (on the steps,
-  in the garden) gets one such burst, not one every few minutes.
+  for a while (*Person seen* on the **Live** tab): while they come closer, walk away (they may
+  turn) or show their face, until they are named or gone, and for half a minute at most. Someone
+  who stays (on the steps, in the garden) gets one such burst, not one every few minutes; someone
+  who comes clearly closer again (out with their back to the camera, then back to the door) gets
+  another. On a camera's stream (`rtsp://`, or a camera in Home Assistant over WebRTC) the face detector also looks at several frames a second between these
+  checks: each check takes the frame with the best look at the face (one that can be used, then
+  the widest and most straight at the camera) and recognises the best looks of the moments before
+  it too, and two that agree name the person in that check. A stream therefore sees many more
+  faces than snapshots, which can also be a few seconds old. Each check takes a little longer for
+  it, while someone is there. A car that comes is checked about every second too (see *Reading
+  licence plates*), so whoever gets out of it is seen as they walk up. **Check more often while
+  someone is there** (on the **Faces** card, on by default) turns this off: only the sensor's
+  regular checks (and its triggers' bursts) look for faces, the stream is not kept open between
+  them, and it uses less CPU but misses more faces of people passing by. A visit is still followed:
+  a name it never confirmed is asked about when the person has gone.
 - **How it decides**: each face is compared with the faces you taught for each person. A clear
-  match names the person; a less certain one needs a second check that agrees. A person who stays
+  match names the person; a less certain one needs a second check that agrees (one of the last
+  few with a usable face). When the person goes before one does, it asks in the review queue
+  instead (*Is this Kari?*): an answer teaches the face that came closest. A person who stays
   where they were keeps the name while their face is turned away. Close to someone, but not
   clearly, it asks in the review queue: *Is this Kari?* — **Yes**, another person, a new person or
   *No, someone I do not know*. A face seen clearly (close enough, and nearly straight at the
@@ -381,8 +413,8 @@ helps its plate, and the plate decides (below).
 and choose **Kind → The same look as → Tesla**. The first car then stands for the look they share:
 it is on whenever one of them is seen, also side-on with no plate in view, and each car under it
 is on only when its own plate is read (and stays on while that car stays where it is); seen by
-its look alone, the Live tab says so (*Detected by its look (Tesla, Tesla EJ86876 or Tesla 2)*).
-Its plates move to a car of their own under it (*Tesla EJ86876*). Each car keeps what was taught
+its look alone, the Live tab says so (*Detected by its look (Tesla, Tesla EK24680 or Tesla 2)*).
+Its plates move to a car of their own under it (*Tesla EK24680*). Each car keeps what was taught
 of it; they only count as one look. So it is undone by choosing the car's kind (**Car**) again —
 and it is only for cars that really look the same: two different cars made one look are both
 named by it. Teaching on the **Live** tab offers only the shared look. On the Live tab and the
@@ -417,8 +449,22 @@ neighbour's drive may not be allowed to record the plates of passers-by where yo
 - **The Live tab** says what was read on each vehicle: *VS12345 · Our car*, *checking whose car*,
   *not one of your cars* or *reading*. The **History** keeps a row with the frame for each plate
   event (*Licence plate read* in the filter).
+- **When a car comes**: a car turning in shows its plate for a few seconds only. When a check
+  finds a vehicle not yet named by its plate that came or moved, the sensor checks about every
+  second until it has stood still for a while (*Vehicle seen* on the **Live** tab), for a minute
+  and a half at most; a parked car does not, nor one half hidden that is found only now and then,
+  nor one too far away for its plate to be read (a car passing on a road far off). On a camera's stream (as for faces, above) the plate finder also looks at the
+  vehicles several times a second between these checks: each check takes the frame with the best
+  look at a plate (the widest and surest) and reads a few other good looks too. **Check more
+  often while a car comes** (on by default) turns this off: only the regular checks (and the
+  triggers' bursts) read plates, with less CPU, but a car that comes between two checks may be
+  named by its look alone, or not at all.
+- **Plates need pixels**: on a camera's low-resolution stream (such as 640×480) a car is read only
+  when it is very close. The card warns when the camera's picture is that small: choose the
+  camera's main stream as the source.
 - **How it decides**: a plate read exactly as one of your cars names the car at once. A read one
-  character off (a reader takes O for 0, I for 1, B for 8) names it when the next check agrees. A
+  character off (a reader takes O for 0, I for 1, B for 8) names it when the next check agrees,
+  or a read of another moment does (the check's own frame or one between the checks). A
   car that stays keeps its name while its plate is not seen (from the side, too far). A plate
   that is not yours counts as unknown after it was read the same way twice. Each car or plate
   makes one event per visit: a car parked in view makes no new one until it has been gone for five
@@ -429,7 +475,7 @@ neighbour's drive may not be allowed to record the plates of passers-by where yo
   the car at once (*VS12845 · Our car (plate and look)*). *No* leaves the plate alone in charge.
   The plate still decides: read exactly as another of your cars it is that car, and a plate far
   from the car's read the same way twice is another car that only looks the same.
-  A car with no plate given keeps the name its look gives it whatever plate is read (*BR85853 ·
+  A car with no plate given keeps the name its look gives it whatever plate is read (*BX84847 ·
   Our car by its look (no plate given)*), and that plate makes no *unknown_plate* event; give the car
   its plate with the pencil to have it named by the plate too.
 - **How it was known**: on the **Live** tab a car that is there says so (*Detected by its
@@ -448,7 +494,8 @@ neighbour's drive may not be allowed to record the plates of passers-by where yo
   under **What you taught**, where a wrong one is forgotten like any other. A car that overlaps
   another vehicle is not learned from (the plate may be the other one's).
 - **Which camera works?** The plate must be sharp and big enough: at least about 80 pixels wide in
-  the camera's picture, straight on or a little from the side (a plate seen at an angle is
+  the camera's picture (a car, truck, bus or motorcycle too small in the picture for that is not
+  looked at for a plate), straight on or a little from the side (a plate seen at an angle is
   straightened before it is read), in daylight or under a light. Use
   the camera's **main stream**. A camera at the gate or drive, at car height, sees plates best;
   one high above a road sees them from above and too small. Infrared at night makes reflecting
@@ -468,7 +515,8 @@ neighbour's drive may not be allowed to record the plates of passers-by where yo
 ## Reading sensors
 
 A reading sensor reads a **number** from a display or counter — the kWh on a power meter, a fuel
-price, the minutes left on a washing machine, the wheels of a water or gas meter. Nothing to
+price, the minutes left on a washing machine, the wheels of a water or gas meter — or how fast a
+meter's dial goes round. Nothing to
 label: pick what it looks like and what the number is, and the wizard reads a fresh frame right
 away, showing both the value and the image the reader saw. You can also draw or adjust the
 region right on that test image; it is read again straight away.
@@ -487,9 +535,18 @@ First choose **what it looks like**:
     together, the way they turn: a wheel only moves on while the wheel to its right goes from 9
     to 0, so a reading where they do not fit together is never chosen. A counter keeps the wheel
     reader it was set up with; should a better one come, its Live tab suggests it.
+    When the wheels are not evenly spaced (on many water meters the red decimal wheels sit in a
+    window of their own, narrower or further apart), a field can take in a divider or cut a
+    digit. Open **Individual wheel crops** under *Read with*, choose the wheel from left to right
+    and set its edges as percentages of the reading region (as it looks after straightening).
+    The wheel's outline on the region and its enlarged crop follow every change; **Refresh
+    image** takes a new picture from the camera, **Reset this wheel** gives it its equal field
+    again. Changing the number of digits resets every wheel. Only the wheel reader uses the crops.
   - *Text reader* — reads the wheels as text with the number reader (Settings → AI model). Only
     the middle of each field is read, so the dividers between the wheels are never mistaken for
     digits, and a reading with another number of digits than the counter has is rejected.
+- **Turning dial** — a needle that goes round while gas, water or power flows, read for **how fast**
+  it turns (below).
 
 **Pointer dials** — the small dials many water meters have beside the wheels (×0.1, ×0.01, ×0.001,
 ×0.0001 m³), each a needle turning over the numbers 0–9. A mechanical counter read by the wheel
@@ -501,15 +558,52 @@ dial whose numbers go the other way (on some gas and electricity meters every se
 Each dial is one more digit after the counter's own decimals, and the wheels and dials are read
 together: the last wheel's digit is settled by the ×0.1 dial, a needle standing on a number by the
 dial after it — the way a person reads a meter — so a last wheel that already shows the next digit
-coming is read right. A wide pointer across a whole dial is read too: the dial before it settles
+coming is read right. Meters differ in how far their last wheel runs ahead of or behind the ×0.1
+dial: each sensor learns how far its own runs ahead from the values it accepts, so on a meter whose
+wheel gets to the next digit early, readings near the end of a digit become surer after a few dozen
+new values (it starts again after a restart from what History kept). With dials a reading is unsure
+when any one wheel is unclear, whichever wheel reader the sensor uses (the needle shows the last
+wheel's tenth, not which digit it is on). A wide pointer across a whole dial is read too: the dial before it settles
 which of its ends counts. The needle is found by being redder than the dial's face — pale needles and
-pictures with a colour cast too — or by being the darkest part of the dial when the picture has no
-colour (an infrared camera at night). Its direction is taken from its own hub, so a circle placed
+pictures with a colour cast too — or, without colour (a black needle, or a red one seen by an
+infrared camera at night), as the dark part of the dial joined to its middle, so print inside the
+dial and a long needle's counterweight are not taken for its tip. When neither is found, a pale
+pointer only a little darker than the face is looked for by its shape — under infrared, by day and in
+a picture with a slight colour cast alike, but not on a face too dark to tell (a camera whose light
+is off: there it is *No needle found*); such a reading is less sure
+when the pointer hardly stands out, and the wheels then count for more. A dial gives the digit its
+pointer has passed, as the wheels do: a pointer standing right on its number may give one less than
+reading it by eye as the nearest number. Its direction is taken from its own hub, so a circle placed
 a little beside the dial still reads right. *What the reader sees* shows
 each dial after the wheels with the needle it found drawn on it; the list of dials says where
 each needle was found, or *No needle found*. The review queue and the Quality tab show the same
 picture for each stored reading, so the dials' digits can be checked too. A dial needs a few dozen pixels across in the picture
 to be read: move the camera closer, or use its zoom, if the dials are tiny.
+
+**Turning dials** — the test dial of a gas meter ("½ FOOT", "2 FEET"), the sweep hand of a water
+meter, a dial of an electricity meter (not its spinning disc): a needle whose position says nothing
+by itself, but how fast it goes round does. Choose **Turning dial** and draw the region round the
+whole dial, its circle touching the sides (with *Correct rotation and perspective*, four corners
+when the camera sees it at an angle). Set what **one turn** is — as printed on the dial (2 with
+`ft³` for "2 FEET", 10 with `gal` for a 10 gallon sweep hand; *Kh 7.2* on an electricity meter is
+7.2 with `Wh`) or as **turns per unit** (150 rev/kWh) — and which way it **turns**. At every check
+the needle is read and how far it turned since the last check is counted; the sensor's value is the
+**flow** over the last minute (Settings → Sensor output: *Flow over the last*), in the flow unit of
+its unit: `ft³` gives ft³/min (Home Assistant takes no ft³/h), `gal` gal/min, `m³` m³/h, `L` L/min,
+`kWh` kW — and `0` when it stands still. `binary_sensor.<name>_running` is on while it turns, for
+example to warn of water running for hours. While the dial turns it is read every few seconds
+(*While it turns* in *When to check*: that often, until it has stood still that long), so it never
+turns half a round between two checks unseen; standing still it is read at the sensor's interval,
+and the first turn after a long stillness may be counted short. A move it cannot count for sure — more than about half a turn between two checks, a needle
+that jumps and is not where the next reading puts it, a gap in the checks — is left out (*problem*
+`too_fast` or `jumped`): the flow may be too low for a moment, but never more than flowed. A move
+counts once the needle has gone about a twentieth of a turn: a needle that stands still is read a
+little differently in every picture, more so in a blurred one, and that is no flow. A very slow
+flow therefore shows in steps. The flow
+is not a meter reading: for the meter's total, read its wheels with a mechanical counter (a second
+sensor on the same camera). Without a light at night no needle is found, and the flow stays as it
+was until the dial is seen again; *problem* says why. A dial needs a few dozen pixels across in the
+picture.
 
 **A display or meter seen turned or at an angle** — a camera that cannot hang straight above it:
 with **Correct rotation and perspective** (with the region: under the picture in the wizard, in
@@ -529,11 +623,17 @@ objects the region stays a border.
 | **Counter** | Power, water and gas meters — only goes up | `state_class: total_increasing`, works in the Energy dashboard |
 | **Value** | Prices and other numbers that go up and down | `measurement` (none for money, as Home Assistant requires) |
 | **Time left** | Countdowns like `1:25` on appliances | minutes (`1:25` = 85 min), device class *duration* |
+| **Flow** | A turning dial only: how fast it goes round | `measurement` in the flow unit of its unit (ft³/min, L/min, m³/h, kW …), plus *running* |
+
+A sensor given another mode starts over: its next good reading is its new value, not judged by the
+one it had in the old mode.
 
 - **Unit** and **Home Assistant type**: Home Assistant only takes certain units for a type
   (water: m³, L, gal, ft³, CCF, MCF). VisionState sends `m3` as `m³` and `kwh` as `kWh`; a unit
   the type does not take at all is sent without the type, so the entity still appears, only not
-  in the Energy dashboard (the app's log says so).
+  in the Energy dashboard (the app's log says so). The unit field suggests the usual ones and, for
+  most, the type: `gal` water, `MCF` gas. `ft³` and `CCF` are used for water and gas alike, so
+  choose the type yourself.
 
 - **Digits after the decimal point** decide where the decimal point is. Dots and commas on the
   display are ignored, because a stray dot is the most common misread. When the test read shows
@@ -610,28 +710,31 @@ objects the region stays a border.
   each dial as it was read and where its needle was found. Each image is cut with the region the reading was
   made in, so moving the region later does not spoil the readings from before. Write what the
   meter is in *What meter is this?* (make, type, camera, light) first. The ZIP stays under 24 MB
-  so GitHub takes it (about 1,000 readings, newest first). Look through the ZIP, then share it in
+  so GitHub takes it (about 1,000 readings): the checked ones first, then the rejected ones, then
+  accepted ones from all through the time when not all of them fit. Once you have exported,
+  **Export new readings** makes a ZIP of only the readings not exported yet, and of those you
+  answered since — the next one to share; **All readings** makes one of everything again. Look through the ZIP, then share it in
   [GitHub Discussions](https://github.com/oleost/VisionState/discussions): that shows what goes
   wrong where. Shared, the images are public domain (CC0; the README and LICENSE inside the ZIP
   say so). Nothing leaves your Home Assistant unless you share the file yourself.
 - **Spot checks** (Settings → Sensor output, off by default): a share of the *accepted*
   readings also goes to the review queue, to find misreads that passed every check.
 - The entity is `sensor.<name>` with the value, plus `…_confidence`, `image.…_last_frame`,
-  `button.…_read_now` and `switch.…_enabled`. Attributes: the text read and why the
+  `button.…_read_now` and `switch.…_enabled` (a turning dial also `binary_sensor.…_running`). Attributes: the text read and why the
   last reading was rejected, if it was.
 - More entities, for those who tick them under the sensor's **Settings → Home Assistant**:
 
   | Entity | What it is |
   |---|---|
   | `sensor.<name>_raw_reading` | What the reader read last, also when it was rejected |
-  | `sensor.<name>_problem` | `ok`, or why the last reading was rejected (`went_down`, `unsure`, `nothing_read`, `wrong_digit_count`, `changed_too_much`, `camera_changed`) |
+  | `sensor.<name>_problem` | `ok`, or why the last reading was rejected (`went_down`, `unsure`, `nothing_read`, `wrong_digit_count`, `changed_too_much`, `camera_changed`; a turning dial `jumped`, `too_fast`) |
   | `sensor.<name>_accepted_24_h` | Share of the readings of the last 24 hours that were accepted, in % |
-  | `sensor.<name>_rate` | Counters only: how fast it goes up, over the last 15 minutes (Settings → Sensor output). kWh gives **kW**, m³ gives **m³/h**, L gives **L/min**, other units *unit*/h — for example to spot a water leak. It shows as many decimals as the counter's smallest step over those 15 minutes needs; change it under the entity's settings in Home Assistant |
+  | `sensor.<name>_rate` | Counters only: how fast it goes up, over the last 15 minutes (Settings → Sensor output). kWh gives **kW**, m³ gives **m³/h**, L gives **L/min**, ft³, CCF and MCF give **ft³/min**, gal gives **gal/min**, other units *unit*/h — for example to spot a water leak. It shows as many decimals as the counter's smallest step over those 15 minutes needs; change it under the entity's settings in Home Assistant |
   | `image.<name>_reader_image` | What the reader saw at the last reading: the region after display processing (*What the reader sees* on the Live tab) |
 - Works best on LCD and LED displays, printed signs and mechanical counters. The wheel reader
   has been tried on three kinds of real water meter and a public set of 2,400 meter photos;
   other meters may need a tighter region. Pointer dials are read without a model (by the needle's
-  colour or darkness): drawn dials and the first real meters are read to about a tenth of a
+  colour, darkness or, at night, shape): drawn dials and the first real meters are read to about a tenth of a
   number; glare, dirt on the glass or a needle as dark as the numbers can still fool it — an
   export of such readings helps.
 - Feedback on reading helps a lot, above all from meters and displays it has not seen yet: what
@@ -680,8 +783,10 @@ quality (lower is sharper and larger), the camera's clock (20 MHz, or 10 MHz: fe
 second and longer exposures, worth a try when its pictures have a colour cast; at 1280×1024 and
 larger, 20 MHz can give thin lines across a detailed picture, and 10 MHz does not), the exposure
 (automatic, or fixed for a time in milliseconds, about: short keeps what moves sharp; at most
-the time the camera takes for one picture, about 70 ms at 1600×1200 and 20 MHz) and the gain
-ceiling (higher is brighter in poor light, and noisier). A *Preset* fills them in — *Meters and
+the time the camera takes for one picture, about 70 ms at 1600×1200 and 20 MHz), with automatic
+exposure its *Exposure level* (-2 to +2: how bright it aims, 0 the camera's own; firmware 1.7.0
+on; it only has room to work below the gain ceiling — at a low ceiling such as 4× in a dim spot
+the camera is already at full gain and the level changes nothing) and the gain ceiling (higher is brighter in poor light, and noisier). A *Preset* fills them in — *Meters and
 displays* for a reading sensor, *People, cars and animals* for an object sensor, *States* for a
 state sensor, which is where a new sensor starts — and a setting changed by hand makes them
 *Custom*. Below them is how the camera said it is set up with its last picture, how often it
@@ -840,14 +945,15 @@ Set up per sensor under **Settings → When to check**:
 |---|---|---|
 | Regular check | every 10 s | The safety net. It is counted from the last check, whatever caused it, so with frequent triggers it rarely runs. Switch it **off** to check only when triggered (plus once after start-up). |
 | Check when these change | none | Any state change of these entities starts a check — a motion sensor, a door contact, the garage opener, a Frigate motion sensor… For each entity you can enter the one state that should count (*only when it becomes* `on`, `Flow finished` …). |
-| Detect changes in the image | off | Compares the region every *N* seconds (cheap) and only runs the AI when at least *X* % of it changed. The measured change is shown next to the setting so you can pick a threshold above normal noise. |
+| Detect changes in the image | off | Compares the region every *N* seconds (cheap) with the last check and only runs the AI when at least *X* % of it changed clearly (got much lighter or darker). Noise and light that change the whole picture a little do not count, so the default of 0.5 % is enough to see a car turning in at the far end of a driveway. The change measured just now is shown next to the setting: keep the threshold above what it shows when nothing happens. |
 | After a trigger | every 2 s for 30 s | Keeps checking faster for a while, so both the moving door and its final state are seen. Set the time to 0 for a single check per trigger. |
 
 Sensors on the exact same camera or address take their pictures together: their regular checks
 fall on the same moments (a sensor every 30 s and one every 60 s meet every minute), and they share
 one fresh picture, each checking its own region with its own model. A check can therefore come a
-little sooner than its interval after a trigger, never later. A sensor with a light, or alone on its
-camera, takes its pictures by itself.
+little sooner than its interval after a trigger, never later. A sensor with a light, one that looks
+for faces or plates in a stream (it keeps the stream open to look between its checks), or one alone
+on its camera, takes its pictures by itself.
 
 A typical garage setup: regular check every 300 s, the garage motion sensor and the opener as
 trigger entities, and change detection on for cameras without a motion sensor.
@@ -871,7 +977,10 @@ the camera (the first step of the wizard, or **Settings → General**). VisionSt
   in daylight needs none);
 - **an ESP32 camera of ours with its own flash** (firmware 1.4.0 on) takes the picture with the
   flash itself, that long after it came on (*Flash on before the picture*, at most 10 s), and
-  switches it off again: nothing goes through Home Assistant for it, so the picture is lit even
+  switches it off again. *Flash strength* sets how strong (default 35 %; firmware 1.6.0 on, older
+  firmware lights it fully): close up, a full flash is reflected by the glass over a meter and
+  burns out the bright parts, and the LED gets hot. Lower it when the picture has bright spots or
+  glare, raise it when it is dark. Nothing goes through Home Assistant for it, so the picture is lit even
   while the device is away from Home Assistant. With *Only when it is dark*, the camera decides
   from what it sees anyway (it keeps a picture ready), in the same request. The first check finds
   out that the camera can. When a sensor takes its pictures from such a camera, its flash is
@@ -1043,9 +1152,9 @@ The models, chosen under **Settings → AI model** for all sensors of a kind (sm
   detector is only loaded while at least one object sensor exists.
 - **Faces** (object sensors that recognise faces): never included — downloaded when a sensor
   first turns face recognition on. Faces are found with **YuNet** (OpenCV Zoo, MIT) and told
-  apart by **SFace** (Apache-2.0, 39 MB with YuNet, about 10 ms per face; fine on a Raspberry Pi 4)
-  or, for a fast PC, **AuraFace v1** (Apache-2.0, 261 MB, about 600 MB of memory, about six
-  times as slow per face), which tells faces apart better in poor light and at an angle. YuNet
+  apart by **SFace** (Apache-2.0, 39 MB with YuNet, a few tens of ms per face; fine on a
+  Raspberry Pi 4) or, for a fast PC, **AuraFace v1** (Apache-2.0, 261 MB, about 600 MB of memory, three to
+  four times as slow per face), which tells faces apart better in poor light and at an angle. YuNet
   was trained on a research data set and SFace's paper names research data sets too (their
   terms are not commercial); AuraFace's makers say its data allows commercial use. Switching
   computes every taught face again with the new model (*Learning faces… 12/40* on the sensors'
@@ -1059,10 +1168,12 @@ The models, chosen under **Settings → AI model** for all sensors of a kind (sm
   PP-OCRv6 small is larger and reads unusual fonts more reliably (downloaded on first use,
   21 MB). Mechanical counters are read by an included **VisionState wheel reader** (listed under
   *Reading sensors: mechanical counters*) unless a sensor is set to the text reader. New
-  counters use **v2** (6 MB, about 10 milliseconds per reading): it also looks at each wheel's
-  neighbours, so a region that does not quite fit is still read right, and it holds back a
-  reading when any one wheel is unclear. **v1** (2 MB) stays for the counters set up with it;
-  their Live tab suggests v2, and *Read with* under Settings → Region and reading switches.
+  counters use **v3** (6 MB, about 10 milliseconds per reading): it also looks at each wheel's
+  neighbours, so a region that does not quite fit is still read right, it holds back a
+  reading when any one wheel is unclear, and it reads a wheel the camera caught turning (with
+  infrared at night a turning wheel can show two digits at once). **v2** (the same size, without
+  that) and **v1** (2 MB) stay for the counters set up with them; their Live tab suggests v3,
+  and *Read with* under Settings → Region and reading switches.
   Only loaded while at least one reading sensor exists.
 - **Sound sensors:** **CED-Tiny** (Apache-2.0, 7 MB, about 8 milliseconds per second of sound on a
   desktop CPU) — never included: downloaded when the first sound sensor is made, loaded while one
@@ -1071,8 +1182,9 @@ The models, chosen under **Settings → AI model** for all sensors of a kind (sm
   on); the file is published by VisionState.
 
 **Compare and manage the models** (under the choices) lists every model, from the smallest to
-the largest, with its rough memory use, time per check, how accurate it is compared with the
-others and whether it is included, downloaded or still to download. A downloaded model that is
+the largest, with its rough memory use, time per check (for a face model: per face), how
+accurate it is compared with the others and whether it is included, downloaded or still to
+download. A downloaded model that is
 not in use can be deleted there to free the disk (it is downloaded again when chosen); a face
 model only while no sensor recognises faces with it. A choice you made stays when a later
 version recommends another model.
@@ -1087,7 +1199,7 @@ again to see; the change applies at once, without a restart.
 
 | Option | Description |
 |---|---|
-| `log_level` | Amount of logging. At `debug`, every check also logs how long it took and where the time went, e.g. `Sensor driveway: check 3.10 s (grab 0.35, decode 0.07, detect 0.90, taught 1.20, faces 0.25, publish 0.08, history 0.10; waited 0.15)`; *waited* is time spent waiting while other sensors used the AI models. |
+| `log_level` | Amount of logging. At `debug`, every check also logs how long it took and where the time went, e.g. `Sensor driveway: check 3.10 s (grab 0.35, decode 0.07, detect 0.90, taught 1.20, faces 0.25, publish 0.08, history 0.10; waited 0.15)`; *waited* is time spent waiting while other sensors used the AI models. A sensor that reads plates or recognises faces also logs what each check made of them, e.g. `Sensor driveway: car 412 px, 3 reads (2 between, of 4 looks; scan: 9 frames, 0 busy, 3 plates): VS12345 0.99 64 px, …  -> match our_car` (*scan*: frames looked at between the checks, left alone while the AI models were busy, plates found) or `Sensor driveway: face 96 px, ask kari 0.33 (3 looks, 1 named between: kari 0.41 match)`, when a burst of checks for a vehicle or a face started and ended, and for a camera in Home Assistant what each WebRTC session brought (frames, key frames, packets lost), and for an `rtsp://` stream every minute how far behind the camera it is read and how many frames it skipped to keep up: send these lines along when a plate or a face was missed. |
 | `discovery_prefix` | MQTT discovery prefix (normally `homeassistant`). |
 | `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` | Only needed for a broker that Home Assistant does not provide. |
 

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from .. import bundle, detectors, faces, imaging, readers, sounds
 from ..db import Person, Sample, keep_change_step, keep_text_reader, keep_wheel_reader
 from ..engine import Runtime
+from ..mqtt import key_clashes
 from ..redact import redact
 from ..settings import (
     KIND_OBJECTS,
@@ -213,7 +214,7 @@ def _import_face(rt: Runtime, path: Path, sensor_id: int, item: dict) -> None:
             person = next((p for p in s.scalars(select(Person)) if p.name.lower() == name.lower()), None)
         if person is None:
             person = new_person(s, name)
-            if key not in taken_keys(s) and slugify(key, "") == key:
+            if not key_clashes(key, taken_keys(s)) and slugify(key, "") == key:
                 person.key = key  # the same entity IDs as where it was exported
         filename = rt.storage.save_face(image)
         add_face_row(s, person.id, sensor_id, filename, image, face, "import")

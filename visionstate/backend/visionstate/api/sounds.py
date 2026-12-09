@@ -18,6 +18,7 @@ from ..db import Prediction, Sample, Sensor
 from ..engine import Runtime
 from ..engine.sound import RecordingError
 from ..engine.state import SoundRecording
+from ..mqtt import key_clashes
 from ..settings import KIND_SOUND, SOUND, SOUND_LIMITS, UPLOAD_LIMITS, merge_sound
 from ..sources import SOUND_SOURCE_TYPES, SourceError, check_source, open_audio
 from ..storage import CLIP_SUFFIX, is_clip
@@ -102,7 +103,7 @@ def own_sound(sound: dict, name: str) -> dict:
     taken = set(sounds.SOUNDS) | {c["key"] for c in sound["custom"]} | {sounds.OTHER}
     base = slugify(name, "sound")
     key, n = base, 2
-    while key in taken:
+    while key_clashes(key, taken, objects=False):
         key, n = f"{base}_{n}", n + 1
     return {"key": key, "name": name}
 

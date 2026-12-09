@@ -6,8 +6,8 @@ from __future__ import annotations
 import math
 import zlib
 
-from .. import detectors, imaging, readers, teach
-from ..settings import DETECTION, FACES, RUNTIME, SOUND
+from .. import detectors, imaging, plates, readers, teach
+from ..settings import DETECTION, FACES, PLATES, RUNTIME, SOUND, TEACH, VEHICLE_CLASSES
 from .state import FaceBurst, LiveState, ObjectTrack, SensorConfig, SoundTrack
 
 
@@ -164,7 +164,7 @@ def next_check_at(cfg: SensorConfig, live: LiveState, now: float) -> tuple[float
     """When the sensor loop should wake up next, and whether that is a full check or a cheap probe."""
     if live.last_run is None:
         return now, "full"
-    pace = burst_pace(cfg, live, now)
+    pace = burst_pace(cfg.triggers["burst_interval_s"], live, now, cfg.face_burst_on, cfg.plate_burst_on)
     if pace is not None:
         full_at = live.last_run + pace
     elif cfg.triggers["regular"]:
@@ -184,12 +184,81 @@ def next_check_at(cfg: SensorConfig, live: LiveState, now: float) -> tuple[float
     return full_at, "full"
 
 
-def burst_pace(cfg: SensorConfig, live: LiveState, now: float) -> float | None:
-    """Seconds between checks while a burst runs (a trigger's, or looking for a face), or None."""
-    paces = [cfg.triggers["burst_interval_s"]] if now < live.burst_until else []
-    if now < live.face_burst.until:
+def burst_pace(
+    trigger_interval: float, live: LiveState, now: float, faces: bool = True, plates: bool = True
+) -> float | None:
+    """Seconds between checks while a burst runs (a trigger's, every ``trigger_interval``; looking
+    for a face; reading a plate), or None. ``faces`` / ``plates``: whether the sensor checks more
+    often for them (SensorConfig.face_burst_on, plate_burst_on): a face burst of a sensor that does
+    not still follows the visit (what to ask about when it ends), without the extra checks."""
+    paces = [trigger_interval] if now < live.burst_until else []
+    if faces and now < live.face_burst.until:
         paces.append(FACES["burst_interval_s"])
+    if plates and now < live.plate_burst_until:
+        paces.append(PLATES["burst_interval_s"])
     return min(paces) if paces else None
+
+
+def burst_until(live: LiveState, faces: bool = True, plates: bool = True) -> float:
+    """Until when a burst of checks runs (a trigger's, looking for a face, reading a plate; see burst_pace)."""
+    return max(live.burst_until, live.face_burst.until if faces else 0.0, live.plate_burst_until if plates else 0.0)
+
+
+def in_burst(live: LiveState, now: float, faces: bool = True, plates: bool = True) -> bool:
+    """Whether any burst of checks runs (see burst_until)."""
+    return now < burst_until(live, faces, plates)
+
+
+def steer_plate_burst(
+    until: float, found: list[dict], seen: list[tuple[list[float], float]], now: float, frame: tuple[int, int]
+) -> float:
+    """After a check of a sensor that reads plates: until when to check every
+    PLATES["burst_interval_s"]. A vehicle not named surely by its plate where no vehicle was in
+    the last PLATES["burst_seen_s"] (``seen``: the vehicle boxes of the checks and when, kept up to
+    date here; the same place: teach.box_iou) came or moved, and holds it PLATES["burst_hold_s"]
+    longer: a car turning in shows its plate for a few seconds only, maybe between two regular
+    checks, and a small change far away does not trigger a burst of its own. A parked car does
+    not, nor one the detector finds only now and then (half hidden behind another), nor one too
+    far for its plate to be read (plates.readable in a frame of ``frame`` pixels: cars passing on
+    a road); a burst ends when every vehicle is named surely."""
+    vehicles = [
+        d for d in found if d["key"] in VEHICLE_CLASSES and not d.get("filtered") and plates.readable(d["box"], frame)
+    ]
+
+    def known(box: list[float]) -> bool:
+        return any(teach.box_iou(b, box) >= TEACH["keep_iou"] for b, _ in seen)
+
+    seen[:] = [(b, at) for b, at in seen if now - at <= PLATES["burst_seen_s"]]
+    moving = [d for d in vehicles if not _named_by_plate(d) and not known(d["box"])]
+    seen[:] = [(b, at) for b, at in seen if not any(teach.box_iou(b, d["box"]) >= TEACH["keep_iou"] for d in vehicles)]
+    seen.extend((list(d["box"]), now) for d in vehicles)
+    if all(_named_by_plate(d) for d in vehicles):
+        return 0.0
+    return max(until, now + PLATES["burst_hold_s"]) if moving else until
+
+
+def follow_plate_burst(live: LiveState, found: list[dict], now: float, frame: tuple[int, int]) -> bool:
+    """After a check of a sensor that reads plates: start, hold or end its burst
+    (steer_plate_burst). A burst lasts PLATES["burst_max_s"] at most, and then none comes for
+    PLATES["burst_seen_s"]: vehicles moving about all the time (a busy road in view) must not keep
+    the sensor checking every second. True: a burst started."""
+    running = live.plate_burst_until > now
+    until = steer_plate_burst(live.plate_burst_until, found, live.vehicles_seen, now, frame)
+    started = False
+    if not running and until > now:
+        if now < live.plate_burst_rest_until:
+            until = 0.0
+        else:
+            live.plate_burst_started, started = now, True
+    elif until > now and now - live.plate_burst_started > PLATES["burst_max_s"]:
+        until, live.plate_burst_rest_until = 0.0, now + PLATES["burst_seen_s"]
+    live.plate_burst_until = until
+    return started
+
+
+def _named_by_plate(det: dict) -> bool:
+    plate = det.get("plate") or {}
+    return plate.get("state") == "match" and bool(plate.get("sure"))
 
 
 def steer_face_burst(burst: FaceBurst, found: list[dict], now: float) -> str | None:
@@ -199,7 +268,7 @@ def steer_face_burst(burst: FaceBurst, found: list[dict], now: float) -> str | N
     if not people:
         burst.absent += 1
         if burst.absent >= FACES["burst_absent_checks"]:
-            burst.spent = False  # gone: the next visit gets a burst of its own
+            burst.spent, burst.low_height = False, 0.0  # gone: the next visit gets a burst of its own
             return _end_face_burst(burst, spent=False)
         return None
     burst.absent = 0
@@ -207,17 +276,30 @@ def steer_face_burst(burst: FaceBurst, found: list[dict], now: float) -> str | N
     height = max(d["box"][3] - d["box"][1] for d in people)
     width = max(float((d.get("face") or {}).get("face_px") or 0) for d in people)
     if burst.until == 0.0:
-        if burst.spent or not unnamed:
+        if burst.spent:
+            # Spent on this visit, unless they come clearly closer than they have been since:
+            # someone who walked out with their back to the camera and turns to come back.
+            again = burst.low_height > 0 and height >= burst.low_height * FACES["burst_again_closer"]
+            burst.low_height = min(burst.low_height, height) if burst.low_height else height
+            if not (again and unnamed):
+                return None
+        if not unnamed:
             return None
         burst.until, burst.idle, burst.best_height, burst.best_face = now + FACES["burst_max_s"], 0, height, width
+        burst.started, burst.low_height, burst.last_height = now, 0.0, height
         return "start"
     if not unnamed or now >= burst.until:
+        burst.low_height = height
         return _end_face_burst(burst, spent=True)  # everyone named, or the time is up
     usable = any((d.get("face") or {}).get("box") and not (d.get("face") or {}).get("problem") for d in unnamed)
     closer = height > burst.best_height * FACES["burst_progress"] or width > burst.best_face * FACES["burst_progress"]
-    burst.idle = 0 if usable or closer else burst.idle + 1
+    # Walking away (the box shrinking) is no reason to stop: they may turn and come back.
+    away = height * FACES["burst_progress"] < burst.last_height
+    burst.idle = 0 if usable or closer or away else burst.idle + 1
+    burst.last_height = height
     burst.best_height, burst.best_face = max(burst.best_height, height), max(burst.best_face, width)
     if burst.idle >= FACES["burst_idle_checks"]:
+        burst.low_height = height
         return _end_face_burst(burst, spent=True)  # standing turned away, or no face to be had
     return None
 
@@ -255,6 +337,16 @@ def reading_verdict(
     if reason == "went down" and readers.settling(value, last, settings):
         return None, True
     return reason, False
+
+
+def trigger_for_ha(trigger: dict | None) -> dict | None:
+    """What started the last check (LiveState.last_trigger) as Home Assistant gets it: without its
+    time, and a change without how much of the region changed. Home Assistant stores every change of
+    an entity's attributes as a new row; these would change at every trigger (docs/SCOPE.md §8)."""
+    if trigger is None:
+        return None
+    detail = "the region changed" if trigger["source"] == "change" else trigger["detail"]
+    return {"source": trigger["source"], "detail": detail}
 
 
 def percent(share: float) -> str:

@@ -19,6 +19,9 @@
   const settings = $derived<PlateSettings>({ ...app.config!.plate_defaults, ...(sensor.objects?.plates ?? {}) });
   const looksForVehicles = $derived(!!sensor.objects?.classes.some((c) => vehicles.includes(c)));
   const status = $derived(app.status?.plates ?? null);
+  // A picture too small to read plates but very close: most often the camera's low-resolution stream.
+  const frame = $derived(sensor.live?.frame_size ?? null);
+  const smallFrame = $derived(!!frame && Math.max(...frame) < (app.config?.plates.small_frame_px ?? 0));
   const lookSteps = $derived.by(() => {
     const [low, high] = app.config?.plates.limits.look_distance ?? [0, 0];
     return Array.from({ length: Math.floor(high - low) + 1 }, (_, i) => low + i);
@@ -177,6 +180,25 @@
       </span>
     </label>
 
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={settings.burst}
+        disabled={busy}
+        onchange={(e) =>
+          save({ burst: e.currentTarget.checked }, e.currentTarget.checked ? 'Checks more often for plates' : 'Only the regular checks read plates')}
+        data-testid="plate-burst"
+      />
+      <span class="col" style="gap:2px">
+        <strong class="small">Check more often while a car comes</strong>
+        <span class="xsmall faint">
+          Checks every {app.config?.plates.burst_interval_s} s while a vehicle it has not named by its plate comes or moves, and reads plates on the
+          camera's stream between the checks. Off: only the regular checks read, which uses less CPU but misses more
+          plates.
+        </span>
+      </span>
+    </label>
+
     <label class="col field">
       <strong class="small">Let a car's look help</strong>
       <select
@@ -193,6 +215,16 @@
         plate read a little off still names it at once (a reader often misses a character).
       </span>
     </label>
+
+    {#if smallFrame && frame}
+      <div class="notice warn small" data-testid="plates-small-frame">
+        <Icon name="alert" />
+        <span>
+          The camera's picture is {frame[0]}×{frame[1]}: too small to read plates unless a car is very close. If the
+          camera has a higher resolution, this is likely its low-resolution stream: choose its main stream as the source.
+        </span>
+      </div>
+    {/if}
 
     {#if status?.error}
       <div class="notice warn col" style="gap:6px">

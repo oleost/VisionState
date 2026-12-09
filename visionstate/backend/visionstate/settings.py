@@ -79,14 +79,17 @@ READING_SENSOR_DEFAULTS = {
     "debounce": 1,  # a counter in use changes every reading: 2 held it back until the water stopped
 }
 # counter: only goes up (energy/water/gas meters); value: any number (prices);
-# time_left: "h:mm" or minutes on an appliance display, reported in minutes.
-READING_MODES = ("counter", "value", "time_left")
+# time_left: "h:mm" or minutes on an appliance display, reported in minutes; flow: how fast a turning
+# dial goes round, as a flow (only with the "dial" display: docs/TURNING_DIAL_PLAN.md).
+READING_MODES = ("counter", "value", "time_left", "flow")
 # How the reader treats the region: "auto" reads it as it is and falls back to removing faint
 # unlit segments when unsure; "led" (light digits on dark) and "lcd" (dark digits on light)
 # always remove unlit segments, for displays where they show clearly; "counter" is a mechanical
 # counter with rolling digit wheels: the region is split into ``digits`` equal cells and only the
 # middle of each cell is read, so the dividers between the wheels are never read as digits.
-READING_DISPLAYS = ("auto", "led", "lcd", "counter")
+# "dial" is a turning dial: the region is the dial, its needle is read (dials.read_needle) and its
+# turns counted (turns.py); it goes with the "flow" mode.
+READING_DISPLAYS = ("auto", "led", "lcd", "counter", "dial")
 # What reads a "counter" display: "wheels" gives each wheel's position (readers.WheelReader, a wheel
 # half way between two digits is read as such); "ocr" reads the wheels as text with the number reader.
 COUNTER_READERS = ("wheels", "ocr")
@@ -105,6 +108,8 @@ READING_DEFAULTS = {
     # The wheel reader (an id in readers.json) a counter read by "wheels" uses. A new sensor
     # stores the registry's default, so a later default never changes it; "" = that default.
     "wheel_reader": "",
+    # Optional crop overrides by zero-based wheel index, relative to the upright reading region.
+    "wheel_boxes": {},
     # Read the region straightened (imaging.region_image): a four-cornered region, its top edge
     # marked, is turned upright and its perspective undone — a meter the camera sees at an angle or
     # turned. Off for sensors saved before it was offered (they read as they did); a new sensor
@@ -116,6 +121,12 @@ READING_DEFAULTS = {
     # (imaging.reading_plane), in units of the region's height from its top-left corner — {"x", "y",
     # "r", "ccw"} (ccw: the dial turns anticlockwise).
     "dials": [],
+    # A turning dial ("dial" display, "flow" mode): what one turn is in ``unit`` (2 for a gas meter's
+    # 2 ft³ dial; 1/150 for an electricity meter's 150 turns a kWh), whether it turns anticlockwise,
+    # and the flow is the turns over about this many seconds.
+    "per_turn": 1.0,
+    "ccw": False,
+    "flow_window_s": 60.0,
     # Values and times left: the largest plausible change between two readings (0 = no limit).
     # Counters use change_limit instead (see COUNTER_LIMIT).
     "max_step": 0.0,
@@ -139,6 +150,25 @@ READING_LIMITS = {
     "max_rate": (0.0, 1e9),
     "spot_rate": (0.0, 1.0),
     "rate_window_min": (1.0, 1440.0),
+    "per_turn": (1e-6, 1e6),
+    "flow_window_s": (10.0, 3600.0),
+}
+# Counting a turning dial's turns (turns.py). Between two readings it may turn at most max_turn of a
+# turn: as a new position counts only once the next reading agrees with it, two moves in a row must
+# stay under one turn. A move smaller than deadband is none; a reading up to jitter behind the
+# counted position (or short of a waiting one) is the same position read a little off. Both stand
+# above how much a still needle's reading varies on a blurred camera picture (a real ½ ft³ dial,
+# issue #88: ±0.03 of a turn, now and then 0.07 back), so a still dial never runs. After
+# max_gap_s without a reading, or longer than the last speed allows, the count starts again. No flow
+# until its readings span min_span_s. Any move (one too far to count too) and the first reading start
+# a burst of checks (the sensor's trigger settings: burst_interval_s for burst_duration_s), so the
+# dial is read often while it turns.
+TURNING = {
+    "max_turn": 0.45,
+    "deadband": 0.05,
+    "jitter": 0.1,
+    "max_gap_s": 300.0,
+    "min_span_s": 10.0,
 }
 # The limit on how fast a counter may go up (change_limit.py). The time since the last accepted
 # reading allows more change, but only time the counter was not seen: down, or read unsure.
@@ -187,14 +217,22 @@ READING_PROBLEMS = (
     "went_down",
     "changed_too_much",
     "camera_changed",
+    "jumped",
+    "too_fast",
 )
 # Unit of a counter -> (unit of its rate, Home Assistant device class, factor from "per hour").
 # Other units get "<unit>/h" without a device class.
+# A turning dial's flow is the same rate of its unit. Home Assistant's volume_flow_rate takes no
+# ft³/h: cubic feet go per minute; CCF and MCF (100 and 1,000 ft³) too.
 READING_RATE_UNITS = {
     "kWh": ("kW", "power", 1.0),
     "Wh": ("W", "power", 1.0),
     "m³": ("m³/h", "volume_flow_rate", 1.0),
     "L": ("L/min", "volume_flow_rate", 1 / 60),
+    "ft³": ("ft³/min", "volume_flow_rate", 1 / 60),
+    "CCF": ("ft³/min", "volume_flow_rate", 100 / 60),
+    "MCF": ("ft³/min", "volume_flow_rate", 1000 / 60),
+    "gal": ("gal/min", "volume_flow_rate", 1 / 60),
 }
 # The units Home Assistant accepts per device class of READING_DEVICE_CLASSES (its sensor
 # DEVICE_CLASS_UNITS; classes not listed take any unit). MQTT discovery refuses an entity whose
@@ -228,6 +266,8 @@ READING = {
     "wheel_slack_bins": 1,
     "wheel_max_shift_bins": 2,
     "wheel_shift_penalty": 0.3,
+    # With pointer dials the shift is found from the wheels at rest alone, each bin of it costing this.
+    "dial_wheel_fit_penalty": 1.0,
     # Wheel readers whose confidence is the weakest wheel ("confidence": "weakest" in the
     # registry): a wheel's share is the model's probability within this many bins of where the
     # value puts it.
@@ -248,19 +288,30 @@ READING = {
     # cast counts too. Its hub is what is left of it with dial_hub_erode of the dial picture's size
     # peeled off its edges (the thick part round the axis: a hub, or a drop-shaped needle's body);
     # its direction is that of the dial_tip_share of its pixels farthest from the hub. A wide pointer
-    # across the dial instead reaches dial_wide_pointer[0] of the radius to both sides of the centre
-    # and is at least dial_wide_pointer[1] times as long as it is wide. With dials, a wheel's position
+    # across the dial instead reaches dial_wide_pointer[0] of the radius to both sides of the centre,
+    # its shorter side at least dial_wide_pointer[2] of its longer one, and is at least
+    # dial_wide_pointer[1] times as long as it is wide. With dials, a wheel's position
     # may be dial_wheel_slack_bins behind where the value puts it and dial_wheel_ahead_bins ahead (from
     # dial_wheel_exact_from tenths of a digit on, not ahead; it says the digit, the needle the rest), or
     # stand on its digit, which counts dial_wheel_stand_weight. A last wheel on a whole digit with the
     # ×0.1 dial from dial_wheel_exact_from on can be either side of that digit: the last value decides
     # (readers.settle_turning_wheel); without one the reading's confidence is at most this.
     "dial_wheel_undecided_score": 0.5,
-    "dial_wide_pointer": (0.6, 1.3),
+    "dial_wide_pointer": (0.6, 1.3, 0.8),
     "dial_wheel_slack_bins": 4,
     "dial_wheel_ahead_bins": 1,
     "dial_wheel_exact_from": 8,
     "dial_wheel_stand_weight": 0.3,
+    # A meter's last wheel may be further ahead of its ×0.1 dial than dial_wheel_ahead_bins (and from
+    # dial_wheel_exact_from on, than none): each counter learns how far from its last
+    # dial_wheel_lead_samples accepted readings whose dial's needle was found with at least
+    # dial_wheel_lead_certainty, once there are dial_wheel_lead_min: the fewest bins that leave at
+    # most dial_wheel_lead_outside of them further ahead, at most dial_wheel_lead_max (readers.wheel_lead).
+    "dial_wheel_lead_samples": 300,
+    "dial_wheel_lead_certainty": 0.8,
+    "dial_wheel_lead_min": 20,
+    "dial_wheel_lead_outside": 0.03,
+    "dial_wheel_lead_max": 3,
     "max_dials": 6,
     "dial_radius": (0.1, 4.0),
     "dial_reach": 6.0,
@@ -271,16 +322,57 @@ READING = {
     "dial_min_needle": 0.01,
     "dial_spread_floor": 0.5,
     "dial_red_contrast": 20,
+    # In a dim picture often only the hub is that much redder: when what is found does not reach
+    # dial_needle_reach of the radius, it grows into what is joined to it and dial_red_weak of the
+    # contrast redder (docs/POINTER_DIAL_PLAN.md §10, issue #86).
+    "dial_needle_reach": 0.5,
+    "dial_red_weak": 0.5,
     "dial_hub_erode": 0.07,
     "dial_tip_share": 0.05,
+    "dial_tip_reach": 0.9,  # and at least this share of the farthest one's distance (a thin tip: not its counterweight)
+    # A needle without colour (black, or red seen grey at night: dials._dark_needle): looked for
+    # inside dial_dark_face of the radius, the part joined to the middle (within dial_dark_seed of the
+    # radius) kept. Where its tip does not point one way (its mean direction shorter than
+    # dial_dark_sure: print or the dial's circle joined to it) it is read again with thin lines taken
+    # away first by an opening dial_dark_open of the dial picture's size, and the surer counts. A wide
+    # pointer is looked for in the one without thin lines.
+    "dial_dark_face": 0.9,
+    "dial_dark_seed": 0.35,
+    "dial_dark_open": 0.04,
+    "dial_dark_sure": 0.9,
+    # A pale pointer without colour (a grey drop on a white face, discussion #92, issue #96) is
+    # not dark enough for that: when no needle is found at all, the pointer is the direction in which a
+    # drop-shaped wedge is darkest against the face beside it at the same distance from the centre
+    # (dials._pale_pointer). The picture is first closed by dial_pale_close of its size (thin print
+    # gone, the pointer kept); the wedge is dial_pale_width[0] of the radius wide to each side at
+    # the inner end of dial_pale_bands, dial_pale_width[1] at the outer end, compared with the face
+    # dial_pale_flank[0] to dial_pale_flank[1] radians beside it, in each band (the median of the
+    # bands counts: print or a glare in one band does not make a pointer). At least dial_pale_contrast
+    # grey levels darker, or no pointer. How sure: how much it stands out over the darkest direction
+    # at least dial_pale_apart bins away (the share of its contrast left over), from not at all at
+    # dial_pale_sure[0] to fully at dial_pale_sure[1] — measured on 1,892 needles the reader finds
+    # by colour: from 0.5 on, 91-96 % within half a digit, and at any share 0.6 % more than a digit off.
+    # Not on a face darker than dial_pale_face grey levels (its median): in a picture whose light is
+    # off, noise passed for a pointer, sure of it (issue #88's gas meter: faces about 30; the pale
+    # pointers of issue #96 on faces of 175 and more).
+    "dial_pale_close": 0.05,
+    "dial_pale_bands": (0.3, 0.5, 0.7, 0.85),
+    "dial_pale_width": (0.2, 0.04),
+    "dial_pale_flank": (0.1, 0.6),
+    "dial_pale_contrast": 8.0,
+    "dial_pale_apart": 15,
+    "dial_pale_sure": (0.1, 0.5),
+    "dial_pale_face": 100.0,
     "accepted_window_s": 86_400,  # the "accepted" entity: share of the readings in the last 24 h
     "rate_min_span_s": 30.0,  # no rate until two accepted readings are at least this far apart
-    # "Export readings" (to share, e.g. on GitHub): the checked readings, then the accepted ones
-    # nobody checked whose frame is kept, each only the region plus this share of its size around
-    # it — not the whole picture. One ZIP of at most this size (GitHub takes 25 MB per file; about
-    # 1,000 readings).
+    # "Export readings" (to share, e.g. on GitHub): the checked readings, then the rejected and the
+    # accepted ones nobody checked whose frame is kept, each only the region plus this share of its
+    # size around it — not the whole picture. One ZIP of at most this size (GitHub takes 25 MB per
+    # file; about 1,000 readings), its rows read from the database this many at a time (a sensor
+    # can keep tens of thousands of readings; a Raspberry Pi has little memory).
     "export_margin": 0.15,
     "export_max_mb": 24,
+    "export_load_rows": 100,
     "export_meter_max_chars": 300,  # the optional "What meter is this?" text
     "export_wheel_top": 3,  # wheel reader: the most likely positions kept per wheel
     # The notification in Home Assistant when a camera's picture changed size (+ the sensor's slug)
@@ -415,7 +507,7 @@ ESPHOME = {
     "refresh": "0s",
     # The firmware's version (esphome/packages/common.yaml, project version): a device of ours that
     # reports an older one is told to install again.
-    "firmware_version": "1.5.3",
+    "firmware_version": "1.8.1",
     # The action a device of ours (firmware 1.3.0 on, esphome/packages/stream-password.yaml) answers
     # with its stream's password and address: Home Assistant names it esphome.<device>_<action>.
     "password_action": "stream_password",
@@ -602,6 +694,10 @@ FACE_DEFAULTS = {
     # (<=0.31) at a face 28-31 px wide (about 13 px between the eyes); at 21 px it fell to 0.45.
     "min_face_px": 30.0,
     "ask_unknown": False,  # put faces nobody was taught for in the review queue ("Who is this?")
+    # Extra checks while someone nobody is named for is there (FACES["burst_*"]), and looking for
+    # their face on the camera's stream between the checks. Off: only the regular checks (and the
+    # triggers' bursts) look, and the stream is not kept open between them: less CPU.
+    "burst": True,
 }
 # What the user can tune, for all sensors (Settings) and per sensor (its Faces card): a sensor's
 # unset value follows the global one, which follows the default (min_face_px above; the
@@ -625,14 +721,14 @@ FACES = {
     "region_margin": 0.1,
     "detect_score": 0.6,  # a face the face detector finds at all
     "nms_iou": 0.3,
-    # Quality gate. The face detector's score, how far the face is turned sideways (see faces.turn:
-    # 0 straight, ~0.35 about 30 degrees, ~0.6 about 45) and the sharpness of the aligned face
-    # (variance of the Laplacian at 112 px: sharp faces 32+ down to 13 px between the eyes, the
-    # same faces blurred by 2 px at most 19). A profile has its eyes close together for its width:
-    # 0.41-0.50 of it looking at the camera, a profile 0.08; below turned_eye_share it is turned.
+    # Quality gate. The face detector's score and how far the face is turned sideways (see faces.turn:
+    # 0 straight, ~0.35 about 30 degrees, ~0.6 about 45). A profile has its eyes close together for
+    # its width: 0.41-0.50 of it looking at the camera, a profile 0.08; below turned_eye_share it is
+    # turned. A blurry face is left to the recogniser's min_quality (faces.json): a limit on its
+    # sharpness turned away faces of a soft camera that the recogniser named right
+    # (docs/FACE_RECOGNITION_PLAN.md §12).
     "min_score": 0.75,
     "max_turn": 0.55,
-    "min_sharpness": 25.0,
     "turned_eye_share": 0.3,
     # A face that matched nobody counts towards Unknown person only when it is clearly seen: this
     # many times the smallest face, turned at most this far, and found with at least this detector
@@ -640,11 +736,18 @@ FACES = {
     # a bit turned, 0.66-0.78 at 0.26-0.35), but not matching anyone may only mean the angle: "not
     # sure who", never a stranger. On a phone camera real faces scored 0.86-0.94 and things taken
     # for a face (a wall, a second face on a profile with the eyes in the wrong place) 0.60-0.79.
+    # And sharp: the variance of the Laplacian of the aligned face (112 px, only what is inside the
+    # frame) at least unknown_min_sharpness. A blurred face of someone taught can pass the
+    # recogniser's min_quality and look like nobody (AuraFace: a third of strongly blurred faces).
     "unknown_size": 1.5,
     "unknown_max_turn": 0.35,
     "unknown_min_score": 0.85,
+    "unknown_min_sharpness": 25.0,
     "top_k": 3,  # a person's score: the mean similarity to their this many closest taught faces
     "margin": 0.05,  # a match must beat the next person by this much
+    # A match not sure enough on its own is taken when the face before it looked most like the same
+    # person: the last usable face counts for this many checks without one in between.
+    "candidate_keep_checks": 3,
     # Unknown person: a person box whose usable face matched nobody in this many checks in a row
     # (the same box: it overlaps the last check's by keep_iou in TEACH) and that never had a name.
     "unknown_after": 2,
@@ -668,13 +771,33 @@ FACES = {
     # nobody is named for checks again every burst_interval_s (or the sensor's burst pace if
     # faster), until everyone in view is named, nobody was seen in burst_absent_checks checks in a
     # row, burst_idle_checks checks in a row brought neither a usable face nor a person coming
-    # closer (a box or face burst_progress times larger than before), or after burst_max_s. Then not
-    # again until the person has gone: someone sitting on the steps gets one burst, not one an hour.
+    # closer (a box or face burst_progress times larger than before) or walking away (a box that
+    # shrank as much since the last check: they may turn and come back), or after burst_max_s. Then not
+    # again until the person has gone, or their box grew burst_again_closer times the smallest it
+    # was since: someone sitting on the steps gets one burst, not one an hour, but someone who
+    # walked out with their back to the camera gets another as they turn and come back.
     "burst_interval_s": 1.0,
     "burst_max_s": 30.0,
     "burst_idle_checks": 6,
     "burst_absent_checks": 2,
     "burst_progress": 1.1,
+    "burst_again_closer": 1.3,
+    # Looking for a face on a stream kept open (RtspStream): between two checks, the face detector
+    # looks where the faces were in the last check (its head regions, scan_grow of their size wider
+    # on every side: the person moves) in a frame every scan_interval_s, and the best look of every
+    # scan_slot_s (a face it can use first, then the widest, surest and most straight at the camera:
+    # faces.look_rank) is kept, for at most scan_window_s. A check analyses the frame of the best,
+    # and up to scan_faces of the others are recognised too: two of them that agree name the person
+    # in that check. The frame sharpest where the face is was taken before; a face looking down
+    # or away is as sharp, and on a recording of the maintainer walking up three times a check
+    # named them in all three walks this way, against two the sharpest way (one check a second; at
+    # one in two or three seconds, three against one), and named nobody wrongly
+    # (docs/FACE_RECOGNITION_PLAN.md §12).
+    "scan_interval_s": 0.15,
+    "scan_slot_s": 0.5,
+    "scan_window_s": 5.0,
+    "scan_faces": 4,
+    "scan_grow": 0.3,
     # Photos and short videos from a phone (People page; the same upload as a state sensor's, so
     # images, ZIP archives and videos): at most this many faces are added from one upload, and a
     # video gives a frame every this many seconds (turning the head gives several angles).
@@ -705,7 +828,36 @@ PLATES = {
     "straighten_max_shear": 0.6,
     "straighten_gain": 1.1,
     "max_vehicles": 3,  # vehicle boxes looked at per check at most (the largest first)
-    "min_vehicle_px": 60,  # a vehicle box narrower than this (frame pixels) is too far to read
+    # Reading a plate on a stream between the checks: while a burst of checks runs (a trigger's, or
+    # looking for a face), the stream's scan (sources.RtspStream, FACES["scan_interval_s"] and the
+    # other scan_* there) runs the plate finder on the vehicles of the last check, keeps the best
+    # look at a plate of every slot (plates.look_rank), the check analyses the frame of the best,
+    # and up to scan_reads of the others are read too (each read counts like a check's own: two that
+    # agree confirm a close read). A car turning in shows its plate for a few seconds only.
+    "scan_reads": 3,
+    # The plate finder looks between the checks at most this often (more often than faces': a
+    # vehicle's region is larger and the finder's working memory over 100 MB).
+    "scan_interval_s": 0.3,
+    # A vehicle not named surely by its plate that came or moved since the last check makes the
+    # sensor check every burst_interval_s for burst_hold_s more (engine.logic.steer_plate_burst).
+    "burst_interval_s": 1.0,
+    "burst_hold_s": 20.0,
+    "burst_seen_s": 60.0,  # a vehicle where one was within this long has not come or moved
+    # A burst lasts this long at most; then none for burst_seen_s (vehicles moving about all the time).
+    "burst_max_s": 90.0,
+    # A vehicle box narrower than this (frame pixels) is too far to read (plates.readable): it is
+    # not read, starts no burst and is not scanned. Pixels, not a share of the picture: a reader
+    # needs pixels on the plate, whatever the camera. Every vehicle class: a plate is a fifth to a
+    # third of a car's box from the front or back, about a quarter of a motorcycle's from behind,
+    # so at this width it is at most ~50 px, and nothing under ~45 px was read right (a car coming
+    # home on a 2560-px doorbell: first right read at a 248-px box; cars passing on the road:
+    # 35-140 px). Why: docs/PLATE_RECOGNITION_PLAN.md §11.
+    "min_vehicle_px": 160,
+    # A sensor reading plates whose picture's longest side is below this is warned about (the Live
+    # frame's size, Settings → Objects): a car must then fill more than an eighth of the picture's
+    # width to be read at all, so only very close. Most often a camera's low-resolution stream was
+    # picked (a doorbell's 640x480 sub stream read no plate of a car its 2560-px main stream read).
+    "small_frame_px": 1280,
     # A read is a car's plate when it is at most this far from it (plates.distance: a confusable
     # character costs 0.5, any other 1). Only an exact read names the car at once; a close one
     # must be read on two checks while the box stays.
@@ -718,7 +870,7 @@ PLATES = {
     "max_cars": 50,  # cars the household can name
     # The same car or plate makes no new event on a sensor until it was gone this many seconds; an
     # unknown plate read at most same_plate_distance from one announced is that plate (a parked car
-    # read a character off: BR85853, B85853, 885853, 18885853).
+    # read a character off: BX84847, B84847, 884847, 18884847).
     "event_cooldown_s": 300,
     "same_plate_distance": 2.0,
     # Learning a car's look from its plate (objects["plates"]["learn"]): a vehicle whose plate was
@@ -739,6 +891,9 @@ PLATE_DEFAULTS = {
     "look_distance": 1.0,
     # Learn a car's look from its plate: a sure plate on a car its look does not know is taught.
     "learn": True,
+    # Extra checks while a vehicle comes (PLATES["burst_*"]), and reading its plate on the camera's
+    # stream between the checks. Off: only the regular checks (and the triggers' bursts) read.
+    "burst": True,
 }
 PLATE_LIMITS = {"look_distance": (0.0, 2.0)}
 # The events of an object sensor's plate entity: a car of the household, or a plate it does not know.
@@ -769,7 +924,11 @@ TRIGGER_DEFAULTS = {
     "burst_duration_s": 30.0,  # how long a burst lasts after the last trigger
     "change_detection": False,
     "change_interval_s": 2.0,  # how often the region is compared
-    "change_threshold": 0.04,  # mean pixel difference (0-1) in the region that counts as a change
+    # The share of the region that changed that counts as a change: the signature's cells (see
+    # CHANGE_SIGNATURE_SIZE) that differ by more than CHANGE_CELL_DIFFERENCE from the last check's
+    # (imaging.change_score). A car turning in 10-15 m from a doorbell changes 0.3-1 % of it in its
+    # first second or two; the light at dusk and a still night none (docs/SCOPE.md, change detection).
+    "change_share": 0.005,
     # A light or switch that is turned on before a check takes its frame and off afterwards (a
     # lamp or flash next to the camera). Left alone when it is already on.
     "light_entity": "",
@@ -780,6 +939,11 @@ TRIGGER_DEFAULTS = {
     # When the light is switched on: one of LIGHT_WHEN. "dark": a frame is taken without it first,
     # and the light switched on only when that frame is darker than RUNTIME["light_dark_below"].
     "light_when": "always",
+    # How strong an ESP32 camera's own flash is for this sensor's pictures, in percent of full (the
+    # firmware's &flash_level=, 1.6.0 on; older firmware lights it fully). Full is too much close up:
+    # the glass over a meter reflects it and bright parts burn out, and the LED gets hot and the board
+    # draws a lot. 35: the most light before the white of a meter's face burnt out (docs/ESP32_PLAN.md §8).
+    "flash_level": 35,
     # How an ESP32 camera of ours (esphome/) is set up for this sensor's pictures: the keys of
     # CAMERA_SETTING_KEYS, sent with each snapshot. None: its kind's preset (CAMERA_PRESET_BY_KIND).
     # Only for a camera that answers as ours (an X-VisionState-Camera header); ignored for any other.
@@ -794,11 +958,14 @@ CAMERA_SETTING_KEYS = {
     "clock_mhz": "clock",
     "exposure_ms": "exposure",
     "gain": "gain",
+    "ae_level": "ae",
 }
 CAMERA_SIZES = ("640x480", "800x600", "1024x768", "1280x1024", "1600x1200")
 CAMERA_CLOCKS_MHZ = (20, 10)
 CAMERA_GAINS = (2, 4, 8, 16, 32, 64, 128)  # the gain ceiling
-CAMERA_LIMITS = {"quality": (6, 40), "exposure_ms": (1, 500)}  # JPEG quality: lower is better
+# JPEG quality: lower is better. ae_level: how bright the automatic exposure aims (-2 to 2, firmware
+# 1.7.0 on; 0 is the camera's own aim).
+CAMERA_LIMITS = {"quality": (6, 40), "exposure_ms": (1, 500), "ae_level": (-2, 2)}
 # The exposure a sensor gets when its exposure is switched from automatic to fixed: short, so what
 # moves stays sharp (the "movement" preset's until 0.15.0b23).
 CAMERA_FIXED_EXPOSURE_MS = 15
@@ -811,28 +978,35 @@ CAMERA_PRESETS = {
         # JPEG quality 10, as in Espressif's own example (8 until 0.15.0b19: safe too, but no one else's).
         # 10 MHz: at 20 MHz an OV3660 gave thin lines across most detailed 1600x1200 pictures (none in
         # 30 at 10 MHz, 2026-11-17); a meter needs no fast pictures, and gets twice the longest exposure.
-        "settings": {"size": "1600x1200", "quality": 10, "clock_mhz": 10, "exposure_ms": 0, "gain": 4},
+        "settings": {"size": "1600x1200", "quality": 10, "clock_mhz": 10, "exposure_ms": 0, "gain": 4, "ae_level": 0},
     },
     "movement": {
         "name": "People, cars and animals",
         "description": "Automatic exposure: short in good light, so what moves stays sharp, longer in poor light",
         # Automatic since 0.15.0b23: a fixed 15 ms was nearly black in a dim room at any gain, and the
         # automatic exposure as sharp in a lit one (an OV3660, 2026-11-17). Gain up to 32 for the dark.
-        "settings": {"size": "800x600", "quality": 10, "clock_mhz": 20, "exposure_ms": 0, "gain": 32},
+        # 1600x1200 since 0.16.0b8: a face a metre or two away was about 90 px wide at 800x600 and
+        # 185 at 1600x1200, so faces (and plates) stay big enough further away; at 20 MHz (10 MHz
+        # blurred faces: a longer exposure), no line glitches in 60 pictures on an OV3660 (2026-11-23).
+        "settings": {"size": "1600x1200", "quality": 10, "clock_mhz": 20, "exposure_ms": 0, "gain": 32, "ae_level": 0},
     },
     "states": {
         "name": "States",
         "description": "Still things: a door, a gate, a light",
-        "settings": {"size": "800x600", "quality": 10, "clock_mhz": 20, "exposure_ms": 0, "gain": 4},
+        "settings": {"size": "800x600", "quality": 10, "clock_mhz": 20, "exposure_ms": 0, "gain": 4, "ae_level": 0},
     },
 }
-# A preset's values before they were changed: a sensor that has them follows the preset to its new ones.
+# A preset's values before they were changed: a sensor that has them follows the preset to its new ones
+# (written without ae_level, which settings from before 0.16.0b3 do not have).
 CAMERA_PRESETS_BEFORE = {
     "meter": [
         {"size": "1600x1200", "quality": 8, "clock_mhz": 20, "exposure_ms": 0, "gain": 4},
         {"size": "1600x1200", "quality": 10, "clock_mhz": 20, "exposure_ms": 0, "gain": 4},
     ],
-    "movement": [{"size": "800x600", "quality": 10, "clock_mhz": 20, "exposure_ms": 15, "gain": 16}],
+    "movement": [
+        {"size": "800x600", "quality": 10, "clock_mhz": 20, "exposure_ms": 15, "gain": 16},
+        {"size": "800x600", "quality": 10, "clock_mhz": 20, "exposure_ms": 0, "gain": 32},
+    ],
 }
 CAMERA_PRESET_BY_KIND = {KIND_READING: "meter", KIND_OBJECTS: "movement", KIND_STATES: "states"}
 # When a sensor's light is switched on for a check (triggers.light_when), with the names shown.
@@ -841,8 +1015,9 @@ TRIGGER_LIMITS = {
     "burst_interval_s": (0.5, 60.0),
     "burst_duration_s": (0.0, 600.0),
     "change_interval_s": (0.5, 60.0),
-    "change_threshold": (0.005, 0.5),
+    "change_share": (0.001, 0.5),
     "light_delay_s": (0.0, 30.0),
+    "flash_level": (1, 100),
 }
 TRIGGER_MAX_ENTITIES = 20
 TRIGGER_STATE_MAX_LENGTH = 255  # Home Assistant's own limit for a state
@@ -856,6 +1031,10 @@ LIGHT_DOMAINS = ("light", "switch", "input_boolean")
 # New entity states that are ignored (the entity going offline is not a real event).
 TRIGGER_IGNORED_STATES = {"unavailable", "unknown"}
 CHANGE_SIGNATURE_SIZE = 48  # edge length of the greyscale thumbnail used for change detection
+# A cell of the signature has changed when its grey value (0-1) moved by more than this: well above
+# sensor noise and JPEG blocks, below a car or a person (like the per-pixel thresholds of other
+# motion detectors, about 30 of 255).
+CHANGE_CELL_DIFFERENCE = 0.10
 # A probe decodes a JPEG only this many times larger than the signature (over its region), not
 # whole: the same signature (to about 0.001), four to six times faster (imaging.decode_for_signature).
 CHANGE_SIGNATURE_DECODE = 4
@@ -1036,6 +1215,11 @@ PUBLISH = {
 HA_ENTITIES_NOT_BY_DEFAULT = frozenset({"raw", "problem", "accepted", "rate", "reader_image"})
 
 RUNTIME = {
+    # MQTT: the wait before connecting again (six times that while no broker is configured), how
+    # long the broker may take to answer a connect (aiomqtt's own default) and to confirm a removal.
+    "mqtt_reconnect_s": 10.0,
+    "mqtt_connect_timeout_s": 10.0,
+    "mqtt_confirm_timeout_s": 10.0,
     "max_concurrent_inferences": 2,
     # Threads per model run (backbones.inference_threads) until the user chooses (Settings → AI model);
     # 0: one per core (backbones.cpu_cores).
@@ -1056,8 +1240,57 @@ RUNTIME = {
     "rtsp_workers": 4,  # RTSP grabs at once (on threads of their own, see sources.FrameGrabber)
     # An RTSP stream grabbed again within this many seconds is kept open (sources.FrameGrabber); 0: never.
     "rtsp_keep_open_s": 5.0,
+    # An RTSP stream kept open that decoded no frame for this long is closed and opened again
+    # (RtspStream._video_packets): a doorbell's stream once stayed open 14 hours without a frame.
+    # Above a camera's longest gap between key frames (a stream on standby decodes only those).
+    "rtsp_stall_s": 30.0,
+    # An RTSP stream is read in one thread and decoded in another (RtspStream._read_ahead): when
+    # more than rtsp_queue_packets wait to be decoded (about two seconds of a 20 fps camera), they
+    # are dropped at the next key frame; beyond rtsp_queue_max_packets (no key frame comes, or the
+    # decoder hangs) at once. A decoder busy with one packet (a scan on a slow host) does not count as
+    # a stall (rtsp_stall_s) for up to rtsp_decode_hang_s. At debug level how far behind the camera it
+    # is read, and what waited, is logged every rtsp_lag_log_s (sources._StreamLag) and when the
+    # stream ends.
+    "rtsp_queue_packets": 40,
+    "rtsp_queue_max_packets": 200,
+    "rtsp_decode_hang_s": 120.0,
+    "rtsp_lag_log_s": 60.0,
+    # A Home Assistant camera looked at for a face or a plate is read over WebRTC
+    # (FrameGrabber._grab_ha_stream, webrtc.WebRtcFeed), with snapshots meanwhile when it cannot be:
+    # one that cannot stream that way is asked again after ha_stream_retry_s; one that gave no key
+    # frame within webrtc_first_frame_s after webrtc_retry_s (a doorbell's first frame came in 1-2 s,
+    # now and then 15; a generic camera's went through FFmpeg in Home Assistant and lost a tenth of
+    # its packets). A stream that sent no frame for webrtc_stall_s is opened again;
+    # webrtc_queue_frames frames wait for the stream's thread at most. Its UDP sockets get
+    # webrtc_receive_buffer bytes, as far as the system allows (a key frame at 2560 x 1920 is 400 kB
+    # at once; with aioice's own 256 kB, 512 kB in Linux, an app's container dropped 6-8 % of the
+    # packets and never got a key frame whole: docs/SCOPE.md §6).
+    "ha_stream_retry_s": 600.0,
+    "webrtc_first_frame_s": 15.0,
+    "webrtc_retry_s": 60.0,
+    "webrtc_stall_s": 10.0,
+    "webrtc_queue_frames": 120,
+    "webrtc_receive_buffer": 4 * 1024 * 1024,
+    # A sensor with faces or plates on a stream (an RTSP address, or a Home Assistant camera over
+    # WebRTC) keeps it open between the checks, decoding only its key frames, so that a burst of
+    # checks has every frame at once: opening one when something is seen takes a second or two,
+    # and a car's plate can be readable for only three as it turns in. Closed when not asked for
+    # in stream_standby_s; the packets after a key frame kept for a burst are dropped beyond
+    # stream_standby_max_packets (a camera with no key frames).
+    "stream_standby_s": 120.0,
+    # A look between the checks (sources.Look) keeps the face or plate found with this much of its
+    # size around it on every side (aligning a face needs a little room), not its whole region.
+    "look_margin": 0.6,
+    # A region looked at between the checks is cut at every so many pixels that its longest side is
+    # at most this: a vehicle's region at full size made the stream's thread convert megabytes
+    # several times a second (on Linux about 200 MB more held, measured).
+    "scan_side": 960,
+    "stream_standby_max_packets": 600,
     "max_image_megapixels": 60,
     "loop_retry_s": 30.0,  # a sensor's loop failed unexpectedly (database busy): try again after this
+    # A sensor deleted while a check of it runs: its loop is waited for this long at most
+    # (Runtime.sensor_deleted), so that the check does not write history after it is gone.
+    "delete_wait_s": 10.0,
     "night_colorfulness": 4.0,  # mean channel difference below this = greyscale/IR image
     "ha_reconnect_delay_s": 10.0,  # wait before reconnecting to the Home Assistant event stream
     # The entity IDs Home Assistant gave our entities (its entity registry): read again this often,
@@ -1124,7 +1357,7 @@ def merge_faces(stored: dict | None) -> dict:
     """Face settings of an object sensor: whether it is on and asks (stored on top of
     FACE_DEFAULTS), and its own values of FACE_TUNABLE (only the ones it set; see faces.merge_limits)."""
     stored = stored or {}
-    merged = {k: stored.get(k, FACE_DEFAULTS[k]) for k in ("enabled", "ask_unknown")}
+    merged = {k: stored.get(k, FACE_DEFAULTS[k]) for k in ("enabled", "ask_unknown", "burst")}
     merged.update({k: float(stored[k]) for k in FACE_TUNABLE if stored.get(k) is not None})
     return merged
 
@@ -1137,6 +1370,16 @@ def faces_on(objects: dict) -> bool:
 def plates_on(objects: dict) -> bool:
     """Whether an object sensor reads licence plates: switched on, and it looks for a vehicle."""
     return bool(objects["plates"]["enabled"]) and any(c in VEHICLE_CLASSES for c in objects["classes"])
+
+
+def face_burst_on(objects: dict) -> bool:
+    """Whether an object sensor checks more often while looking for a face (FACE_DEFAULTS["burst"])."""
+    return faces_on(objects) and bool(objects["faces"]["burst"])
+
+
+def plate_burst_on(objects: dict) -> bool:
+    """Whether an object sensor checks more often while reading a plate (PLATE_DEFAULTS["burst"])."""
+    return plates_on(objects) and bool(objects["plates"]["burst"])
 
 
 def active_custom(objects: dict) -> list[dict]:
@@ -1183,13 +1426,19 @@ def merge_triggers(stored: dict | None) -> dict:
     merged = {**TRIGGER_DEFAULTS, **(stored or {})}
     merged["entities"] = list(merged.get("entities") or [])
     merged["only_states"] = dict(merged.get("only_states") or {})
+    # Until 0.16.0b15 a change was a mean difference over the region ("change_threshold"): a
+    # threshold of that means nothing for the share, so the sensor gets the default.
+    merged.pop("change_threshold", None)
     old_use = merged.pop("camera_use", "")
     camera = dict(merged.get("camera") or {})
     if not camera and old_use in CAMERA_PRESETS:
         camera = dict(CAMERA_PRESETS[old_use]["settings"])
+    plain = {k: v for k, v in camera.items() if not (k == "ae_level" and v == 0)}
     for key, before in CAMERA_PRESETS_BEFORE.items():
-        if camera in before:
+        if plain in before:
             camera = dict(CAMERA_PRESETS[key]["settings"])
+    if camera:
+        camera.setdefault("ae_level", 0)  # settings from before the exposure level (0.16.0b3)
     merged["camera"] = camera or None
     return merged
 
@@ -1209,6 +1458,9 @@ def camera_preset(settings: dict) -> str | None:
 
 # Query parameters whose values are hidden in logs, error messages and exports (e.g. Reolink ?user=&password=).
 SECRET_QUERY_KEYS = ("user", "username", "password", "pass", "pwd", "token", "access_token", "key", "apikey", "auth")
+# Fields whose values are hidden in log lines, as "key": "value" or key=value: a library's debug log may
+# quote what it sends, such as the websockets client its login to Home Assistant with the app's token.
+SECRET_FIELD_KEYS = ("access_token", "refresh_token", "token", "password", "api_key", "client_secret")
 # Remove camera credentials from exported sensor bundles (the importer re-enters them).
 EXPORT_STRIP_CREDENTIALS = True
 

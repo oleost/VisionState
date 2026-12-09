@@ -19,6 +19,7 @@ from ..settings import (
     RUNTIME,
     TRIGGER_DEFAULTS,
     TRIGGER_LIMITS,
+    extra_digits,
     merge_objects,
     merge_reading,
 )
@@ -132,29 +133,82 @@ async def preview_detect(body: DetectPreviewIn, request: Request) -> dict:
     }
 
 
-class ReadPreviewIn(BaseModel):
+class ReadSourceIn(BaseModel):
     source_type: str
     source: str
     roi: Roi | None = None
+
+
+class ReadingRegionIn(ReadSourceIn):
+    straighten: bool
+
+
+class ReadPreviewIn(ReadSourceIn):
     reading: ReadingIn = ReadingIn()
+    sensor_id: int | None = None  # a sensor's settings: read as it reads (its wheel lead, its last value)
+
+
+async def reading_frame(body: ReadSourceIn, request: Request) -> bytes:
+    if body.source_type not in SOURCE_TYPES:
+        raise HTTPException(400, "Unknown source type")
+    try:
+        return await runtime(request).grabber.grab(body.source_type, body.source)
+    except SourceError as err:
+        raise HTTPException(502, f"Camera unavailable: {redact(str(err))}") from err
+
+
+@router.post("/preview/reading-region")
+async def preview_reading_region(body: ReadingRegionIn, request: Request) -> dict:
+    """The reading region before splitting it into wheels, for adjusting crops without inference."""
+    data = await reading_frame(body, request)
+    roi = body.roi.normalised() if body.roi else None
+
+    def region_preview() -> dict:
+        region = imaging.region_image(imaging.decode(data), roi, body.straighten)
+        jpeg = imaging.encode_jpeg(region, 85)
+        return {
+            "image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(),
+            "width": region.width,
+            "height": region.height,
+        }
+
+    return await asyncio.to_thread(region_preview)
+
+
+def _layout(reading: dict) -> tuple[int, int]:
+    """A counter's digits and wheels in all (its dials add some): what its wheel lead is learned for."""
+    return int(reading["digits"]), int(reading["digits"]) + extra_digits(reading)
 
 
 @router.post("/preview/read")
 async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
     """A frame from a source and what the number reader makes of its region (new sensor wizard)."""
     rt = runtime(request)
-    if body.source_type not in SOURCE_TYPES:
-        raise HTTPException(400, "Unknown source type")
-    try:
-        data = await rt.grabber.grab(body.source_type, body.source)
-    except SourceError as err:
-        raise HTTPException(502, f"Camera unavailable: {redact(str(err))}") from err
+    data = await reading_frame(body, request)
     image = await asyncio.to_thread(imaging.decode, data)
     settings = merge_reading(body.reading.model_dump())
+    dial = settings["display"] == "dial"
+    # A sensor's counter with pointer dials: with the lead its wheel learned, and a wheel on a whole
+    # digit settled by its last value, as its checks read it (engine.reading._run_reading).
+    live = rt.live.get(body.sensor_id) if body.sensor_id is not None else None
+    dials = live is not None and settings["mode"] == "counter" and bool(settings.get("dials"))
+    ahead = None
+    if live is not None and dials:
+        assert body.sensor_id is not None
+        leads = list(live.wheel_leads)
+        saved = await asyncio.to_thread(rt.load_sensor, body.sensor_id)
+        if saved is None or _layout(saved.reading) != _layout(settings):
+            # Other digits or dials, not saved yet: the lead the sensor learns again with them.
+            leads = await asyncio.to_thread(rt._restore_wheel_leads, body.sensor_id, settings)
+        ahead = readers.wheel_lead(leads)
     try:
-        text, used = await rt.read_number(image, body.roi.normalised() if body.roi else None, settings)
+        text, used = await rt.read_number(image, body.roi.normalised() if body.roi else None, settings, ahead)
     except Exception as err:  # noqa: BLE001
         raise HTTPException(503, f"Number reader unavailable: {redact(str(err))}") from err
+    if live is not None and dials and live.reading_mode == "counter":
+        published = live.debouncer.published
+        if published is not None and readers.same_precision(published, settings):
+            text = readers.settle_turning_wheel(text, float(published), settings)
     used_jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
     face = await asyncio.to_thread(meter_face, image, body.roi.normalised() if body.roi else None, settings)
     return {
@@ -163,7 +217,9 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
         "read_image": "data:image/jpeg;base64," + base64.b64encode(used_jpeg).decode(),
         "text": text.text,
         "score": round(text.score, 4),
-        "value": readers.format_value(readers.parse(text.text, settings), settings),
+        # A turning dial reads a needle, not a value: its position is in "needle".
+        "value": None if dial else readers.format_value(readers.parse(text.text, settings), settings),
+        **({"needle": (text.details or {}).get("needle")} if dial else {}),
         # A mechanical counter read with another number of digits than it has wheels.
         "wrong_digit_count": readers.wrong_digit_count(text.text, settings),
         # Its pointer dials as read: where each needle was found (None: none seen) and how sure.

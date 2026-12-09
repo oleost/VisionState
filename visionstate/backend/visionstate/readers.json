@@ -35,7 +35,7 @@
     }
   },
   "wheel_readers": {
-    "default": "wheels-v2",
+    "default": "wheels-v3",
     "readers": {
       "wheels-v1": {
         "name": "VisionState wheel reader v1",
@@ -58,6 +58,25 @@
         "description": "Reads each wheel alone and with its neighbours, so a region that does not quite fit is still read right; it holds back when any wheel is unclear.",
         "url": "https://huggingface.co/oleost/visionstate-wheel-reader/resolve/563f365a5b377c10c7248517ef2576ac5cee3cbf/wheels-v2.onnx",
         "sha256": "5644705e1f0e684b30bf3c7a6cb23e7eb1ddda616cd16b5321423f45bf7fd8b6",
+        "size": 6102872,
+        "cell_width": 32,
+        "cell_height": 48,
+        "bins": 100,
+        "context": 0.5,
+        "context_width": 64,
+        "confidence": "weakest",
+        "license": "Apache-2.0",
+        "source": "https://huggingface.co/oleost/visionstate-wheel-reader",
+        "bundled": true,
+        "ram_mb": 20,
+        "time_ms": 12,
+        "accuracy": 4
+      },
+      "wheels-v3": {
+        "name": "VisionState wheel reader v3",
+        "description": "Reads as v2 does, and also a wheel caught turning while the camera took the picture (common with infrared cameras at night).",
+        "url": "https://huggingface.co/oleost/visionstate-wheel-reader/resolve/0e5ba78aa38cdf43d4c777019d77987f69956362/wheels-v3.onnx",
+        "sha256": "2f992ef69f80b2bc14d268ad24ffc57ab12628af35c09361ce21b76060cfc663",
         "size": 6102872,
         "cell_width": 32,
         "cell_height": 48,

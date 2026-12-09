@@ -23,18 +23,22 @@ from ..settings import (
     KIND_READING,
     KIND_SOUND,
     KIND_STATES,
+    READING,
     RUNTIME,
     SOUND,
     TEACH,
     active_custom,
+    face_burst_on,
     faces_on,
     merge_objects,
     merge_reading,
     merge_sound,
     merge_triggers,
+    plate_burst_on,
     plates_on,
 )
 from ..sources import AudioStream
+from ..turns import Turns
 
 
 @dataclass
@@ -117,6 +121,16 @@ class SensorConfig:
         return self.is_objects and faces_on(self.objects)
 
     @property
+    def face_burst_on(self) -> bool:
+        """Checks more often while looking for a face, and looks on the stream between the checks."""
+        return self.is_objects and face_burst_on(self.objects)
+
+    @property
+    def plate_burst_on(self) -> bool:
+        """Checks more often while reading a plate, and reads on the stream between the checks."""
+        return self.is_objects and plate_burst_on(self.objects)
+
+    @property
     def object_keys(self) -> list[str]:
         """What an object sensor reports: its classes, then its own labels (and, recognising
         faces, the unknown person)."""
@@ -177,7 +191,11 @@ class SensorConfig:
             triggers=merge_triggers(row.triggers),
             review=dict(row.review or {}),
             kind=row.kind or KIND_STATES,
-            objects=with_shared(merge_objects(row.objects), object_session(row), row.id),
+            objects=(
+                with_shared(merge_objects(row.objects), object_session(row), row.id)
+                if row.kind == KIND_OBJECTS
+                else merge_objects(row.objects)
+            ),
             reading=merge_reading(row.reading),
             sound=merge_sound(row.sound),
             entity_prefix=bool(row.entity_prefix),
@@ -283,7 +301,17 @@ class FaceBurst:
     absent: int = 0  # checks in a row without a person
     best_height: float = 0.0  # the tallest person box (share of the frame) of this burst
     best_face: float = 0.0  # the widest face (pixels) of this burst
-    spent: bool = False  # this visit had its burst: none again until the person has gone
+    last_height: float = 0.0  # the tallest person box of the last check
+    spent: bool = False  # this visit had its burst: none again until the person has gone or comes closer
+    low_height: float = 0.0  # spent: the smallest person box since (coming closer than that starts one again)
+    started: float = 0.0  # when the burst (the last one) started
+    named: bool = False  # someone was named on this visit (nothing asked about then)
+    # The best look at a face during it: (rank, frame, what the check found); kept in the history
+    # when the burst ends without anyone named or a usable face kept (engine.objects.note_look).
+    best_look: tuple | None = None
+    # The closest name it never confirmed: (similarity, frame, what the check found); asked about
+    # when the burst ends without anyone named.
+    pending: tuple | None = None
 
 
 @dataclass
@@ -356,8 +384,19 @@ class LiveState:
     changes: deque = field(default_factory=lambda: deque(maxlen=50))
     force: bool = False
     force_paused: bool = False  # the forced check was asked for by the user: also when paused
+    plate_burst_until: float = 0.0  # reading a plate (logic.steer_plate_burst)
+    plate_burst_started: float = 0.0  # when it started (PLATES["burst_max_s"])
+    plate_burst_rest_until: float = 0.0  # a burst that ran too long: none again before then
+    vehicles_seen: list = field(default_factory=list)  # (box, when) of the last minute's vehicles (the same)
     burst_until: float = 0.0
     face_burst: FaceBurst = field(default_factory=FaceBurst)
+    # The looks at faces a stream saw between the last two checks (sources.Look, best first):
+    # recognised too by the check that grabbed them (FacesMixin.apply_faces), then let go.
+    face_looks: list = field(default_factory=list)
+    plate_looks: list = field(default_factory=list)  # the same for plates (PlatesMixin._plates_between)
+    # What the stream's scan did since the last check, for the debug log: frames it was asked to
+    # look at, left alone as the models were busy with checks, and plates the finder found.
+    scan_counts: dict = field(default_factory=lambda: {"frames": 0, "busy": 0, "plates": 0})
     last_probe: float = 0.0
     signature: np.ndarray | None = None  # region thumbnail of the last classified frame
     change_score: float | None = None  # last measured difference, shown in the UI for tuning
@@ -380,12 +419,13 @@ class LiveState:
         default_factory=dict
     )  # own label/person -> when the review asked (this cooldown)
     # Faces: what the face search gave for the last person boxes it looked at ("ok" or the
-    # problem: "none", "cut", "small", "turned", "blurry", "unsure"), for "a usable face in 9 of 40".
+    # problem: "none", "cut", "small", "turned", "unsure", "poor"), for "a usable face in 9 of 40".
     face_stats: deque = field(default_factory=lambda: deque(maxlen=FACES["stats_window"]))
     face_frame: tuple[int, int] | None = None  # the size of the last frame looked at for faces
     face_min_px: float | None = None  # the smallest face (its width) it was looked at with
     face_logged: tuple[float, float] = (0.0, 0.0)  # when a face nobody is named for was last kept, and its width
     plate_events: dict[str, float] = field(default_factory=dict)  # car key or plate announced -> when last seen
+    plate_frame: tuple[int, int] | None = None  # the size of the last frame its plates were looked for in
     # car key -> how it is known (plates.identified_by), and when its look was last learned or checked
     car_identified: dict[str, str | None] = field(default_factory=dict)
     plate_learned: dict[str, float] = field(default_factory=dict)
@@ -394,11 +434,17 @@ class LiveState:
     reading: dict | None = None
     reading_image: bytes | None = None
     reading_restored: bool = False  # last published value loaded from the history after a restart
+    reading_mode: str | None = None  # the mode its last check read with (a new one starts over)
+    anchors: int = 0  # values confirmed in Review (engine.reading.anchor_reading): a check under way ends
     # Reading sensors, for the diagnostic entities: (time, accepted) of the last day's readings,
     # and (time, value) of accepted readings of a counter for its rate (see readers.counter_rate).
     reads: deque = field(default_factory=deque)
     rate_samples: deque = field(default_factory=deque)
     watch: Watch = field(default_factory=Watch)  # counters: how much the value may go up next
+    # Counters with pointer dials: how far the last wheel was seen ahead of the ×0.1 dial in the
+    # last accepted new values (readers.lead_sample), restored from the history after a restart.
+    wheel_leads: deque = field(default_factory=lambda: deque(maxlen=READING["dial_wheel_lead_samples"]))
+    turns: Turns = field(default_factory=Turns)  # turning dials: the turns counted (turns.py)
     # Reading sensors: the camera's picture has another size than the region was drawn on
     # ({"from": [w, h], "to": [w, h], "since": epoch seconds}); readings are held until it is
     # back or the user accepts it (engine/reading.py).

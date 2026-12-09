@@ -7,15 +7,22 @@ substitutions:
   # The largest picture it can give: every size a sensor asks for fits in it.
   camera_resolution: 1600x1200
 
+# The camera's control bus, a bus of its own (esp32_camera's i2c_pins is deprecated, and fails
+# next to a device file's own i2c: block). A list: a device file's own i2c: written as a list is
+# added to it (one written without the dash replaces it).
+i2c:
+  - id: vs_camera_i2c
+    sda: GPIO26
+    scl: GPIO27
+    scan: false
+
 esp32_camera:
   id: vs_camera
   name: Camera
   external_clock:
     pin: GPIO0
     frequency: 20MHz
-  i2c_pins:
-    sda: GPIO26
-    scl: GPIO27
+  i2c_id: vs_camera_i2c
   data_pins: [GPIO5, GPIO18, GPIO19, GPIO21, GPIO36, GPIO39, GPIO34, GPIO35]
   vsync_pin: GPIO25
   href_pin: GPIO23
@@ -26,8 +33,10 @@ esp32_camera:
   # A fresh snapshot waits for the camera's next picture, at most 1 / max_framerate after the last
   # (ESPHome's 10 fps made every snapshot 100 ms slower). Idle, idle_framerate applies.
   max_framerate: 25 fps
-  # Two buffers: a picture asked for is the newest the camera has (CAMERA_GRAB_LATEST).
-  frame_buffer_count: 2
+  # One buffer (ESPHome's default): the camera takes a picture when the last one is given back,
+  # not all the time. A fresh snapshot throws the one kept away and waits up to one picture for the
+  # next; two buffers saved that but kept memory and the camera's bus busy all the time.
+  frame_buffer_count: 1
   idle_framerate: 0.1 fps
 
 visionstate_stream:
@@ -42,6 +51,10 @@ output:
     # Not channel 0: the camera's clock (XCLK) runs on LEDC channel 0 and timer 0, and the flash
     # there took it over, so the camera took no new pictures (only the one it had ready).
     channel: 2
+    # Dimmed by switching it on and off this fast: the camera reads its picture a line at a time
+    # (about 56 µs a line at 20 MHz), and at ESPHome's 1 kHz each line would catch the LED on or off
+    # for a different share of its exposure: stripes across a dimmed picture.
+    frequency: 40kHz
 
 light:
   - platform: monochromatic
@@ -52,3 +65,7 @@ light:
     # Full at once: ESPHome fades a light in over a second, and pictures taken meanwhile were dark or
     # had a colour cast (the exposure and the white balance followed a light that kept changing).
     default_transition_length: 0s
+    # Brightness is the share of the time the LED is on, so half is half the light (ESPHome's default
+    # curve, made for eyes, would give a seventh of it at half). A snapshot asks how strong
+    # (&flash_level=), 35 % when it does not say.
+    gamma_correct: 1.0

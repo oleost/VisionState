@@ -34,7 +34,9 @@ What goes wrong, in order of harm:
    (99–100 % as drawn), with the region's right edge half a cell short v1 read 43–69 % right;
    with half a cell more on each side, 0–94 % depending on the training run; 10 % taller added up
    to 9 too-high readings. The maintainer's region cut the last wheel, which caused most of the
-   misreads of 14–18 Oct.
+   misreads of 14–18 Oct. Wheels that are not evenly spaced (decimal wheels in a window of their
+   own) give the same trouble to single wheels whatever the region: a wheel can have its own crop
+   (`docs/SCOPE.md`, "Why a crop per wheel").
 2. **The last (red) wheel half way, on a meter the model has not seen.** On the maintainer's meter
    a red wheel between 5 and 6 was read as 7.8–8.0 (two steps too high) or as 2.0; the
    second-to-last wheel half way between 1 and 2 was read as 5 (734.156 published for about
@@ -305,6 +307,39 @@ Not tried yet:
 - Text that only shows with two wheel readers had never been seen: look at every notice a new
   reader brings up, on a phone too.
 
+### 4.5 wheels-v3: wheels caught turning (issue #96)
+
+**What it fixes.** A water meter with one pointer dial, seen by an infrared camera (discussion
+#92, issue #96): the camera's long exposure sees the last wheel twice while it turns, and a 0
+rolling to 1 looks like a 6. wheels-v2 read 1289.802 as 1289.862 at every 0.1 m³; the dial agrees
+with either, the value was published, and the correct readings after it were held as *went down*
+for about an hour each time (in the export of 2026-12-07, 163 of 492).
+
+**How it is made.** wheels-v2's recipe (§4.4, the same teacher) with two more kinds of data:
+
+- drawn rows with a *ghost*: the main wheel blended with itself a little further on
+  (`synth.py`, `rows.py ghosts`), its label the interval the wheel swept;
+- that meter's exports (`exports.py`, which now labels exports with dials in steps of the last dial and
+  cuts the crops a sensor sets per wheel, `wheel_boxes`, as the app does).
+
+Labels for a meter with dials count whole steps of the last dial; one first try added the
+app's learnt lead (`ahead`) to the labels as well and read a digit too high (`exports.LEAD` is 0).
+
+**Measured** through the app's rules (`read_counter` with the export's lead, then
+`settle_turning_wheel`, published from 70 %, never down), five training runs each. With its export
+of 2026-12-07 left out of training (published / wrong / *went down*): wheels-v2 208 / 9 / 163; the
+recipe 386 / 0 / 0, 383 / 0 / 0, 383 / 0 / 0, 381 / 4 / 2 and 373 / 7 / 11; with the ghosts only
+and none of his data the runs spread far more (370 / 0 / 0 to 213 / 7 / 151). The other meters
+with dials (pedromfa 2026-11-18, tolbag) are the same for every run, and the benchmark shows no
+significant difference on any other set; one frame of the maintainer's meter with heavy stripes
+is now unsure instead of right.
+
+**Released as `wheels-v3`:** the same recipe with that export trained on too, the run that was
+right on both of its newer exports (383 / 0 / 0 and 153 / 0 / 0; wheels-v2 on the older one: 150 / 1 / 0) and
+the same as the others elsewhere. One of the five runs held 114 of pedromfa's readings as *went
+down* where the benchmark saw nothing: the replay of every export with dials decides, not the
+benchmark alone. Its test is that meter's next export.
+
 ## 5. Labels from shared exports
 
 - An export holds the checked readings and all unchecked ones, accepted or rejected, with
@@ -406,6 +441,7 @@ most:
 | Decoder over the time series (§4.2, 2) | measurement | medium | fewer wrong published values, for v1 too | **dropped** (§7) |
 | Ensemble of training runs (§4.1) | measurement | small | no wrong published value on any set | **done**, too slow to ship as it is |
 | Distillation of the ensemble into one pair (§4.2, 4) | ensemble | medium | the ensemble's results at the app's cost | **done**: `wheels-v2`, the default for new counters (§4.1) |
+| wheels-v3: wheels caught turning, a meter with a dial (§4.5) | wheels-v2 | medium | no 0 read as 6 under infrared | **done**: the default for new counters |
 | Labels, loss, calibration; cylinder wheels (§4.2, 3, 5) | measurement | medium | the next model | planned |
 | Ask for shared meters (§6) | export | ongoing | the data everything else is limited by | next |
 | The rest of §8 | real cases | — | — | when a case asks for it |

@@ -3,6 +3,8 @@ drawn a little off shows the wheel off-centre with a part of its neighbour (digi
 side, and printed text above or below the windows. Photometric steps as ``synth.render``.
 
 python rows.py sheet out.png [seed]     a sheet to look at
+python rows.py ghost-sheet out.png [seed]   the same with every wheel a double exposure
+python rows.py ghosts N                 data/rows_ghost.npz and rows_ghost_ctx.npz: double exposures
 python rows.py build N                  data/rows.npz (one cell, 32 x 48) and data/rows_ctx.npz
                                         (the cell with context, 64 x 48), N cells each
 """
@@ -16,13 +18,14 @@ from multiprocessing import Pool
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
-from synth import FONTS, SCHEMES, font, jitter, wheel_strip
+from synth import FONTS, SCHEMES, font, ghost_label, ghost_of, jitter, wheel_strip
 
 MAX_OFFSET = 0.38  # of the cell width
 
 
-def row_cell(position: float, context: float = 0.0) -> Image.Image:
-    """One cell (``context``: plus that share of a cell on each side) cut from a drawn row of five wheels."""
+def row_cell(position: float, context: float = 0.0, ghost: tuple[float, float] | None = None) -> Image.Image:
+    """One cell (``context``: plus that share of a cell on each side) cut from a drawn row of five
+    wheels; ``ghost`` (synth.ghost_of): the wheel drawn at two places at once."""
     cw = random.randint(40, 90)
     ch = int(cw * random.uniform(1.2, 2.4))
     scheme = random.choice(SCHEMES)
@@ -53,7 +56,8 @@ def row_cell(position: float, context: float = 0.0) -> Image.Image:
     right_s = other if random.random() < 0.5 else scheme
     wheels = ((at_rest(), other), (at_rest(), other), (position, scheme), (right_p, right_s), (random.uniform(0, 10), right_s))
     for j, (p, sch) in enumerate(wheels):
-        strip = wheel_strip(p % 10, wheel_w, win_h, sch, fnt, digit_h, pitch, curve, crossed).resize((wheel_w, win_h))
+        g = ghost if j == 2 else None
+        strip = wheel_strip(p % 10, wheel_w, win_h, sch, fnt, digit_h, pitch, curve, crossed, g).resize((wheel_w, win_h))
         x0 = j * pitch_x + (pitch_x - wheel_w) // 2
         canvas.paste(strip, (x0, window_top))
         if random.random() < 0.5:
@@ -143,40 +147,50 @@ def finish(img: Image.Image, frame_c) -> Image.Image:
 
 
 def _chunk(args):
-    seed, n, context = args
+    seed, n, context, ghosts = args
     from common import cell_input
     from context import CTX, ctx_input
 
     random.seed(seed)
     np.random.seed(seed % 2**32)
-    xs, ps = [], []
+    xs, ps, hs = [], [], []
     for _ in range(n):
         p = random.uniform(0, 10)
-        if random.random() < 0.4:
+        if random.random() < 0.4 and not ghosts:
             p = (round(p) + random.gauss(0, 0.06)) % 10
+        g = ghost_of() if ghosts else None
         if context:
-            xs.append(ctx_input(row_cell(p, context=CTX)))
+            xs.append(ctx_input(row_cell(p, context=CTX, ghost=g)))
         else:
-            xs.append((cell_input(row_cell(p)) * 255).astype(np.uint8))
-        ps.append(p)
-    return np.stack(xs), np.array(ps, np.float32)
+            xs.append((cell_input(row_cell(p, ghost=g)) * 255).astype(np.uint8))
+        mid, half = ghost_label(p, g)
+        ps.append(mid)
+        hs.append(half)
+    return np.stack(xs), np.array(ps, np.float32), np.array(hs, np.float32)
 
 
-def build(n: int) -> None:
+def build(n: int, ghosts: bool = False) -> None:
+    """rows / rows_ctx; with ``ghosts`` rows_ghost / rows_ghost_ctx: every wheel a double exposure."""
     from paths import WORK
 
-    for name, context, seed0 in (("rows", False, 10_000), ("rows_ctx", True, 20_000)):
+    sets = (("rows", False, 10_000), ("rows_ctx", True, 20_000))
+    if ghosts:
+        sets = (("rows_ghost", False, 30_000), ("rows_ghost_ctx", True, 40_000))
+    for name, context, seed0 in sets:
         with Pool() as pool:
-            parts = pool.map(_chunk, [(seed0 + i, 2000, context) for i in range(n // 2000)])
+            parts = pool.map(_chunk, [(seed0 + i, 2000, context, ghosts) for i in range(n // 2000)])
         x = np.concatenate([p[0] for p in parts])
         p = np.concatenate([p[1] for p in parts])
-        np.savez_compressed(WORK / "data" / f"{name}.npz", X=x, mid=p, half=np.full(len(p), 0.05, np.float32))
+        h = np.concatenate([p[2] for p in parts])
+        np.savez_compressed(WORK / "data" / f"{name}.npz", X=x, mid=p, half=h)
         print(name, x.shape)
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "build":
         build(int(sys.argv[2]))
+    elif sys.argv[1] == "ghosts":
+        build(int(sys.argv[2]), ghosts=True)
     else:
         random.seed(int(sys.argv[3]) if len(sys.argv) > 3 else 0)
         cols, nrows = 16, 8
@@ -185,6 +199,7 @@ if __name__ == "__main__":
         for k in range(cols * nrows):
             p = random.uniform(0, 10)
             x, y = (k % cols) * 70, (k // cols) * 110
-            sheet.paste(row_cell(p).resize((60, 90)), (x, y))
+            g = ghost_of() if sys.argv[1] == "ghost-sheet" else None
+            sheet.paste(row_cell(p, ghost=g).resize((60, 90)), (x, y))
             dr.text((x, y + 92), f"{p:.1f}", fill="black")
         sheet.save(sys.argv[2])

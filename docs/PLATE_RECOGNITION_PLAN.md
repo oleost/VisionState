@@ -237,3 +237,102 @@ the household is carried over (`recheck_every`).
 **Left:** real cameras at night on a main stream (infrared on a reflecting plate), the open model's text finder on
 plates at an angle, a plate reader that is open *and* made for plates (trained on plates drawn by
 our own code, like the wheel reader), and letters outside A–Z (Ü, Ø).
+
+## 11. Reading a plate while a car passes (proposed 2026-11-24, built 2026-11-25)
+
+**Status:** built after a test with a car coming home (below), at the maintainer's request: a
+burst while a vehicle comes (`logic.steer_plate_burst`, `PLATES["burst_*"]`), the plate finder
+in the stream's scan (`ChecksMixin.stream_scan`, `plates.look_rank`) and reads between the checks
+(`PlatesMixin._plates_between`, `PLATES["scan_reads"]`) that count like a check's own. Points 1-4
+below were the proposal; the burst is a plate burst of its own beside the face burst rather than
+one shared burst, as the two end for different reasons (a person named or gone; a vehicle named
+or standing still).
+
+**What the test showed** (the maintainer's doorbell, a car turning in and someone walking from it
+to the door, recorded from the camera's stream and replayed; kept locally):
+
+- the plate was read exactly on most frames for about 3.6 s as the car turned in (finder and
+  reader on every fourth frame: the exact plate, reader score 0.85-1.0, plates 47-96 px wide),
+  and not at all once it was parked (side-on);
+- change detection did not see the car coming: its measure then, the mean difference over the
+  region, moved by 0.001-0.002 (the threshold was 0.04) until the car was in the drive, and by
+  0.004-0.014 as the person walked up; the regular checks (every 10 s there) found the car only
+  after its plate could no longer be read. Change detection now counts the share of the region
+  that changed a lot, which fires as the car comes into view (docs/SCOPE.md, triggers); without
+  it, a shorter interval or a camera that looks along the drive helps;
+- the whole app replayed against a copy of that Home Assistant's sensors, people and cars (the
+  camera faked as a Home Assistant camera whose stream comes 6-8 s late, as measured there):
+  with the stream kept open (`RUNTIME["stream_standby_s"]`) and the plate burst holding for
+  `PLATES["burst_hold_s"]`, the car was named by its plate and the person by their face in the
+  runs after these were added; before the hold was long enough, one run missed the person (found
+  only at the door).
+
+**On the maintainer's Home Assistant (0.16.0b13):** two parked cars, one half behind the other,
+which the detector found only now and then, kept a burst going for an hour (each time it was
+found again it counted as come), and with every frame decoded and the plate finder running the
+app grew until the host (8 GB, Home Assistant itself using 3.2) ran out of memory and killed it.
+Since 0.16.0b14 a vehicle where one was in the last `PLATES["burst_seen_s"]` has not come, and a
+burst lasts `PLATES["burst_max_s"]` at most. The plate scan adds about 60 MB at the peak of a burst
+(measured on the recording).
+
+**Too far to read (measured 2026-11-27):** on the same doorbell (2560 px wide) a car
+somewhere far in view was found and lost 66 times in a day, 35-140 px wide; each time it could
+start a burst, and a burst that ran its `burst_max_s` then rested, starting none for a car that
+came home in that minute. The only reads of boxes that narrow were nonsense. On the recording the
+car coming home was 100-117 px on the road like the cars passing, and read right first at a 248-px
+box (a 47-px plate: about a fifth of the box); reads below that scored under `PLATES["min_score"]`.
+Since then a vehicle narrower than `PLATES["min_vehicle_px"]` (`plates.readable`) is not read,
+starts no burst and is not scanned between the checks (before, the limit was 60 px and only for
+reading). Change detection still checks the far car while it comes, and the first check that finds
+it near enough starts the burst: on the recording that check came before the plate could be read.
+The limit is in pixels of the picture, not a share of it, because what a reader needs is pixels on
+the plate, whatever the camera: on a 640-px sub-stream a vehicle must fill a quarter of the picture,
+where its plate is still too small to read. It is the same for every class in
+`settings.VEHICLE_CLASSES`, and set well below what can be read, not at it: a car's plate is a fifth
+to a third of its box seen from the front or the back (less from an angle), a motorcycle's (at the
+back only, two lines of smaller characters) about a quarter of its box seen from behind, a truck's
+or a bus's less; at the limit every one of them has a plate of at most about 50 px, below the 80 px
+DOCS.md asks of a camera and close to the 45 px under which nothing was read right. Not measured on
+a real motorcycle yet (no recording of one).
+
+**Why.** A car driving in shows a readable plate for a few seconds, like a face walking up to a
+door; the regular checks (every `interval_s`, or a change-detection burst) may miss them all. Faces
+had the same problem, and what fixed it there:
+
+- *a burst of checks* while someone nobody is named for is there (`logic.steer_face_burst`,
+  `FACES["burst_*"]`): about one a second, going on while they walk away and starting again when
+  they come closer. Plates have no burst of their own;
+- *looking between the checks* on a stream kept open (`sources.RtspStream` with a `Scan`, the
+  `Look`s it keeps, `FACES["scan_*"]`): a cheap detector (YuNet for faces) on the region where the
+  thing was in the last check, in a frame every `FACES["scan_interval_s"]`, keeping the best look
+  of each `FACES["scan_slot_s"]`; the check analyses the frame of the best look and recognises a few
+  of the others too. On a recording of three walks the sharpest-frame pick named the person in two,
+  the scan in all three (at a check every 1, 2 or 3 s), and nobody wrongly. A Home Assistant camera
+  is read over WebRTC for this (`FrameGrabber._grab_ha_stream`, `webrtc.WebRtcFeed`);
+- *agreement across observations*: two looks that agree name the person in the same check; a
+  name never confirmed is asked about when the visit ends.
+
+**Proposal.**
+
+1. Make the burst general: "something to identify is there and not identified yet" (an unnamed
+   face, or a vehicle without a known plate) keeps the burst going; `steer_face_burst` and
+   `FaceBurst` become a shared burst with the reasons as inputs, not a copy for plates.
+2. A plate `Scan`: the plate finder (`plates.PlateModel`'s detector; YOLO finders are fast) on each
+   vehicle box of the last check, grown as the vehicle moves, ranked by the plate's width in pixels,
+   its finder score and how level it is (`plates.straighten` gives the angle). `RtspStream` already
+   takes any `Scan`; the focus would be the vehicles' boxes instead of the head regions (one stream,
+   one scan: a scan that runs both finders when both are looked for).
+3. Read the best few looks of each check (the reader is the expensive part) and count agreement
+   the way `PLATES["same_plate_distance"]` already does for reads in a row: two reads of the same
+   plate from different moments name the car in that check.
+4. Keep everything that already exists for plates: events and their cooldown, `recheck_every`
+   for a car named by an exact read, unknown plates, learning a car's look.
+
+**How to test it first** (as for faces): record a car driving in and out a few times from the
+stream, replay the recording through the ways of picking frames, and compare (plates read right,
+how soon, wrong reads). Recording tool and replay scripts: the maintainer's local folder
+(not in the repository); the recordings stay local.
+
+**Open questions for the maintainer:** which camera sees cars arrive; whether a vehicle without a known plate should start a burst at all on a busy road
+(a limit per hour, or only in the sensor's region); whether to do it before or after faces at
+night.

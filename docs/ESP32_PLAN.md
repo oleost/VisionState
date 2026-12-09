@@ -340,8 +340,16 @@ clock): *Camera use* on the device is replaced by six settings that belong to ea
   pictures (2026-11-16: 80 flash pictures in the dark, 268 readings since October). The user whose
   camera does (an OV2640, they believe; not the test camera's OV3660) had run it at 20 MHz before
   our firmware, at 1024×768, JPEG quality 12, `ae_level: 1` and ESPHome's single frame buffer (ours
-  keeps two, so the camera takes pictures all the time). The first three are now their sensor's to
-  try; the frame buffers are not a setting.
+  kept two until firmware 1.8.0, see the next point). The first four are now their sensor's to try.
+- **One frame buffer (firmware 1.8.0, 2026-11-20):** with two buffers the camera took pictures all
+  the time, and a snapshot after a pause could still be one the camera kept from its last idle
+  picture: on the test camera (OV3660) pointed at a clock, two of six snapshots asked 9 s apart
+  were 9-10 s old (the idle interval is 10 s), although the one kept in ESPHome's queue was thrown
+  away. With one buffer (ESPHome's and AI on the Edge's default) the camera takes a picture only
+  when the last is given back; the snapshot throws the kept one away and waits for the next: 18 of
+  18 fresh (a second or less, the clock's step), at about one picture's time more (about 450 ms
+  against 300 ms at 1600×1200, 10 MHz). The pictures thrown away follow `frame_buffer_count`, so a
+  device file that keeps two still gets fresh ones. Flash pictures were lit and fresh as before.
 - **No picture after an install (issue #86, firmware 1.5.0):** that OV2640 gave no picture after
   every install of our firmware ("Got invalid frame from camera" from the start) until the device
   was restarted; not with their old firmware, and not with one frame buffer either. The
@@ -353,6 +361,17 @@ clock): *Camera use* on the device is replaced by six settings that belong to ea
   that user confirmed on 2026-11-16 that the camera now comes up after an install (0.15.0b22).
   Not known yet which of the two did it: the device's log after an install says so ("The camera
   gave no picture … restarting once" is the safety net; without it, the power-down was enough).
+- **A crash at the restart after an install (firmware 1.8.1, 2026-11-21):** the maintainer's test
+  camera reported "Task wdt" on core 1 after an install. A snapshot that came while the camera was
+  powered down waited for its pictures (5 s each, several after a change of settings), and the
+  restart waited for the snapshot server to stop. Reproduced on the test camera with snapshots
+  switching between two sizes during an install (the device restarts anyway, so nothing was lost
+  but the clean restart). Since 1.8.1 a snapshot is refused (503) from the start of an install and
+  during the restart, and one that is waiting stops waiting: two installs under the same load
+  restarted cleanly.
+- **The camera's control bus (firmware 1.8.1):** the camera packages give it an `i2c:` bus of its
+  own (`vs_camera_i2c`) instead of esp32_camera's deprecated `i2c_pins`, which also failed next to
+  a device file's own `i2c:` block.
 
 **Measured on an OV3660 (2026-11-17), changed in firmware 1.5.3 and 0.15.0b23:**
 - **The gain ceiling did nothing:** the camera driver's `set_gainceiling` writes the gainceiling_t
@@ -385,3 +404,96 @@ clock): *Camera use* on the device is replaced by six settings that belong to ea
 3. The dial misreads that the pink pictures cause, in the reader: `POINTER_DIAL_PLAN.md` §10,
    after the stable release (the maintainer).
 4. Before the stable 0.15.0: the maintainer's own cameras on 1.5.3 (*Install* in the Builder).
+
+**Pictures in two brightnesses (issue #86, 2026-11-20):** that user's OV2640 gives pictures at two
+levels, one about half as bright as the other, each for hours at a time; with his old firmware they
+were all alike (about 70 mean grey in the counter's region, against about 55 and 110-130 since).
+Gain ceiling 16× did not change it. The camera driver turns the 50 Hz banding filter on for an
+OV2640 in both firmwares, and 1024×768 is the same sensor mode in both. What differed: his old file
+had `ae_level: 1`, and our firmware set the level to 0 at every automatic exposure, over the file;
+and ours kept two frame buffers (one tried on 2026-11-16 for another fault, its effect on the
+pictures not seen; one since firmware 1.8.0). Firmware 1.7.0 leaves the level to the sensor's *Exposure level* (`&ae=`), or
+to the file when VisionState does not send one. Being tested, one at a time: the flash at 35 %,
+one frame buffer, then *Exposure level* +1.
+
+- **Export 15 (2026-11-20):** still app 0.16.0b1 with the new firmware, so the flash was at 35 %
+  with no way to change it; the green and pink casts came back; nothing wrong was accepted.
+- **Measured on the maintainer's OV3660s (2026-11-20):** *Exposure level* only works when the gain
+  ceiling leaves the automatic exposure room. At 4× (the meter preset) a camera in a dim spot is
+  already at full gain and −2 and +2 come out alike (water meter with the flash at 35 %: 82 against
+  83 mean grey; test camera 74 against 75). At 16× the test camera gave 111 against 136, at 128×
+  103-110 against 153; the water meter at 128× 90 against 145 (flash 35 %) and 103 against 117
+  (flash 5 %). So for that user *Exposure level* +1 needs a gain ceiling of 16× or more.
+- **His old flash strength is not known:** it was set in Home Assistant (a light at 1 kHz with
+  ESPHome's default gamma 2.8), not in his file; 100 % there may be much brighter than 35 % here.
+- **Asked of him (2026-11-20):** update to 0.16.0b3 and firmware 1.7.0, one frame buffer, then
+  *Exposure level* +1 with a gain ceiling of 16× or more, and to try *Flash strength* (100 % as
+  before, and lower), one change at a time, looking in History for the dark pictures after each.
+- **His old gain ceiling was 2×** (found later the same night): his file set no `agc_gain_ceiling`,
+  so ESPHome's default applied, and `aec2` was off; the 16× tried went the other way. Asked next:
+  his old setup copied all at once (Custom 1024×768, quality 12, 20 MHz, automatic exposure, gain
+  ceiling 2×, *Exposure level* +1, flash 100 %, one frame buffer, the default since firmware 1.8.0);
+  if the dark pictures go, put back one thing at a time.
+- **Reading his answer:** a change that ends the two levels (pictures steady like his old ~70)
+  points to the cause; dark pictures that still come for hours mean it was not that one. If none
+  helps, what is left to compare with his old firmware is the driver's own defaults that ours sets
+  differently (check `apply_settings_` against what ESPHome's `esp32_camera` writes), and settling
+  until the brightness is steady instead of a fixed time (not built).
+
+## 8. Flash strength (the maintainer, 2026-11-20)
+
+The flash was always full. The maintainer's own water meter came out somewhat overexposed with
+it, and a weaker flash saves power and heat, which matters with the weak power supplies many
+ESP32-CAMs run on.
+
+- **Decided:** each sensor sets how strong its camera's own flash is (*Flash strength*, percent,
+  `triggers.flash_level`), default 35 % (first half; 35 % after the measurements below, the
+  maintainer); the firmware (1.6.0) lights it at 35 % too unless a snapshot asks otherwise
+  (`&flash_level=`). Not kept back for old sensors (the maintainer: no backward compatibility
+  here): they get the default as well. A light switched through Home Assistant is
+  not dimmed.
+- **Why not full (looked up 2026-11-20):** AI-on-the-edge-device, the widely used ESP32-CAM meter
+  reader, starts its flash at 50 of 100 ([its parameters](https://jomjol.github.io/AI-on-the-edge-device-docs/Parameters/))
+  and lists a lower flash among the cures for reflections ([reference image](https://jomjol.github.io/AI-on-the-edge-device-docs/Reference-Image/));
+  its users report pictures spoiled by a flash too strong for the plastic cover
+  ([#499](https://github.com/jomjol/AI-on-the-edge-device/issues/499)), and one of its collaborators
+  advises a higher gain ceiling with a weaker flash against reflections, warning that with a very
+  high ceiling the flash's strength hardly shows, since the exposure makes up for it
+  ([#3360](https://github.com/jomjol/AI-on-the-edge-device/issues/3360)). At full the ESP32-CAM's
+  LED gets "worryingly hot" ([arduino-esp32 #7742](https://github.com/espressif/arduino-esp32/issues/7742)),
+  and switching it on is a known cause of the board's brown-outs. No measurements of its current
+  per strength were found.
+- **Built:** the flash's LED output at 40 kHz (ESPHome's 1 kHz would put stripes in a dimmed
+  picture, which the camera reads a line at a time, about 56 µs a line) and `gamma_correct: 1.0`
+  (ESPHome's curve for eyes would give about a seventh of the light at half). Two snapshots that
+  ask for different strengths while it is on: the last one asked.
+- **Measured on the maintainer's water meter (2026-11-20, an ESP32-CAM with an OV3660, the meter a
+  few centimetres away, *Meters and displays*, automatic exposure):** the share of burnt-out pixels
+  (a channel at 250 or more) in the counter's region was 86 % at full, 85 % at 75 %, 62 % at half
+  and none at 25 % and 10 %, the same in a second round; the automatic exposure did not make up
+  for it (the frame round the meter is dark). By eye: at full the digits are faint on a white
+  wash, at half better, at 25 % the clearest, at 10 % clear but greyer. The reader read 750.826
+  at every strength, sure 0.83 at full and 0.97-0.98 at 50, 25 and 10 %. No stripes at any
+  strength at 40 kHz. In steps of 5 between 25 % and half (two rounds each, the same to within a
+  point): burnt out none at 25 and 30 %, 4 % at 35 %, 30 % at 40 %, 51 % at 45 %, 63 % at half;
+  read the same, sure 0.96-0.98 at each. By eye the digits are clear at all of them; from 35 %
+  the white of the face starts to burn out. For this meter 30 % is the most light without loss.
+- **Looked up after (2026-11-20), for the default and the setting's text:**
+  - *Current:* AI-Thinker's figures give the ESP32-CAM 180 mA at 5 V with the flash off and 310 mA
+    with it full ([JLCPCB's guide](https://jlcpcb.com/blog/esp32-cam-guide)); the LED has no
+    resistor of its own, only a transistor ([makerguides](https://www.makerguides.com/control-esp32-cam-flash-led/)).
+    At 35 % the flash's share is about a third of that 130 mA (not measured here).
+  - *Stripes:* a line taking its light over an exposure of a whole number of the LED's cycles has
+    no stripe; the fewer cycles an exposure holds, the more one can show, worst at a weak flash and
+    a short exposure ([Imatest on flicker](https://www.imatest.com/wp-content/uploads/2020/03/Describing_Sampling_flicker_Talk_EI2020-1.pdf),
+    [ENTTEC](https://support.enttec.com/pixel/pixel-general-knowledge/why-do-leds-flicker-on-camera)).
+    At 40 kHz an exposure of 1 ms holds 40 cycles; none showed down to 10 %.
+  - *Noise:* gain raises the noise with the picture; only more light or a longer exposure lowers
+    it ([vision-systems.com](https://www.vision-systems.com/directory/blog/14064929/configuring-a-camera-how-exposure-time-and-gain-impact-image-noise)).
+    A meter stands still, so the automatic exposure may take longer instead: *Meters and displays*
+    keeps the gain ceiling at 4.
+  - *Lenses:* ESP32-CAMs come with a 66° lens or a wide 120°/160° one (distorted at the edges), and
+    some ("night vision") without an infrared filter, which turns sunlit and incandescent-lit
+    pictures pink or purple ([Swann](https://support.swann.com/hc/en-us/articles/22884570136217));
+    the flash's white LED has little infrared. The lens is set to a distance and glued; close up it
+    can be turned to focus (water meter users do), not something the firmware can change.

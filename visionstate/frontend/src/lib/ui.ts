@@ -160,27 +160,31 @@ export const MODEL_KINDS = [
     key: 'backbones',
     title: 'State sensors',
     text: 'Turns the region into numbers that a small model per sensor learns your states from. A larger model tells similar states (and taught objects) apart better.',
+    per: 'check',
   },
   {
     key: 'detectors',
     title: 'Object sensors',
     text: 'Finds people, vehicles and animals. Larger models find more small, far-off and partly hidden objects.',
+    per: 'check',
   },
   {
     key: 'face_models',
     title: 'Faces (object sensors)',
     text: 'Tells who a person is from their face; downloaded when a sensor recognises faces. Its size includes the face finder.',
+    per: 'face',
   },
   {
     key: 'plate_models',
     title: 'Licence plates (object sensors)',
     text: 'Finds and reads the plate of a vehicle; downloaded when a sensor reads plates. Its size includes the plate finder.',
+    per: 'check',
   },
-  { key: 'readers', title: 'Displays', text: 'Reads the digits of a display; small helps on unusual fonts.' },
-  { key: 'wheel_readers', title: 'Mechanical counters', text: 'Reads each wheel of a counter.' },
+  { key: 'readers', title: 'Displays', text: 'Reads the digits of a display; small helps on unusual fonts.', per: 'check' },
+  { key: 'wheel_readers', title: 'Mechanical counters', text: 'Reads each wheel of a counter.', per: 'check' },
 ] as const;
 export const MODEL_COMPARE_NOTE =
-  'Rough numbers: extra memory once loaded, and time per check on 4 cores of a desktop PC. A Raspberry Pi 4 takes about 20–40 times as long; a check only runs when it is due or something changed.';
+  'Rough numbers: extra memory once loaded, and time on 4 cores of a desktop PC. A Raspberry Pi 4 takes about 20–40 times as long; a check only runs when it is due or something changed.';
 
 export const SAMPLE_ORIGINS: Record<string, string> = {
   snapshot: 'Snapshot',
@@ -278,10 +282,11 @@ export const READING_MODE_INFO: Record<ReadingMode, { title: string; text: strin
   counter: {
     title: 'Counter',
     text: 'Only goes up — power, water or gas meters. Works in the Energy dashboard.',
-    units: ['kWh', 'm³', 'L', 'Wh'],
+    units: ['kWh', 'm³', 'L', 'Wh', 'gal', 'ft³', 'CCF', 'MCF'],
   },
   value: { title: 'Value', text: 'Any number that can go up and down — prices, readouts.', units: ['kr', 'NOK', 'kr/L', '€', '°C'] },
   time_left: { title: 'Time left', text: 'A countdown like 1:25 on an appliance. Reported in minutes.', units: [] },
+  flow: { title: 'Flow', text: 'How fast the dial goes round, as a flow.', units: ['ft³', 'gal', 'm³', 'L', 'kWh'] },
 };
 
 export const READING_DISPLAY_INFO: Record<ReadingDisplay, string> = {
@@ -289,6 +294,7 @@ export const READING_DISPLAY_INFO: Record<ReadingDisplay, string> = {
   led: 'Light digits on dark (LED)',
   lcd: 'Dark digits on light (LCD)',
   counter: 'Mechanical counter',
+  dial: 'Turning dial',
 };
 
 /** What reads a mechanical counter (reading editor). */
@@ -309,23 +315,32 @@ export const READING_TYPE_INFO: Record<ReadingType, { title: string; text: strin
     text: 'Digit wheels that roll behind a window.',
     example: 'e.g. a water or gas meter',
   },
+  dial: {
+    title: 'Turning dial',
+    text: 'A needle that goes round while gas, water or power flows.',
+    example: "e.g. a gas meter's 2 ft³ test dial, a water meter's sweep hand",
+  },
 };
-/** Modes that make sense per type (a mechanical counter shows no countdown). */
+/** Modes that make sense per type (a mechanical counter shows no countdown; a turning dial gives a flow). */
 export const READING_TYPE_MODES: Record<ReadingType, ReadingMode[]> = {
   display: ['counter', 'value', 'time_left'],
   counter: ['counter', 'value'],
+  dial: ['flow'],
 };
 
 /** A new pointer dial (DialsEditor): its radius in units of the counter region's height, and how far
  * beside the last dial it is put (in its radii). */
 export const DIAL_NEW = { radius: 0.6, gap: 2.4 };
 
-/** Default Home Assistant device class for a unit (the user can change it). */
+/** Default Home Assistant device class for a unit (the user can change it). ft³ and CCF have none: in the US they are
+ * used for water and gas alike. */
 export const UNIT_DEVICE_CLASS: Record<string, string> = {
   kWh: 'energy',
   Wh: 'energy',
   'm³': 'water',
   L: 'water',
+  gal: 'water',
+  MCF: 'gas',
   kr: 'monetary',
   NOK: 'monetary',
   '€': 'monetary',
@@ -342,6 +357,7 @@ export const TRIGGER_SOURCES: Record<string, string> = {
   entity: 'Entity changed',
   change: 'Image changed',
   person: 'Person seen',
+  vehicle: 'Vehicle seen',
 };
 
 /** Placeholder the backend puts where credentials were removed from an exported URL (redact.MASK). */

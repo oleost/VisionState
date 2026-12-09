@@ -38,8 +38,26 @@ as exported (the meter's face straightened).
 `meter_readings/` holds frames of three more meters with their dials' pictures, from the readings three
 users exported from VisionState and shared in
 [issue #59](https://github.com/oleost/VisionState/issues/59) under CC0 (the exports' LICENSE.txt),
-as exported. `readings.json` lists each frame's region and its value as read by eye, not the
+as exported. `pedro-0442-dial1.jpg` and `pedro-1005-dial1.jpg` (dim pictures, needles by eye at
+1.75 and 2.4) come from the same user's export in
+[issue #86](https://github.com/oleost/VisionState/issues/86), also under CC0. The `grandalos-*` frames and
+dials (a pale grey pointer under infrared, by eye at 7.6, 4.7, 2.6, 1.5 and 4.6 for 0001, 0013, 0016,
+0018 and 0020) come from the readings exported in
+[discussion #92](https://github.com/oleost/VisionState/discussions/92), also under CC0; the
+`grandalos-b-*` ones (a last wheel that runs ahead of the needle, and in 0140 a pale pointer by eye
+at 0.95) from his second export in [issue #96](https://github.com/oleost/VisionState/issues/96),
+under CC0 too; the `grandalos-c-*` dials (the same pale pointer by day, in a colour picture: by eye at 2.4, 5.1 and 7.9 for 0021, 0036 and 0044) from his third export there, under CC0, with two frames of it (0487 and 0413: a last wheel caught turning from 0 to 1 while the infrared camera took the picture, which wheels-v2 read as 6). `readings.json` lists each frame's region and its value as read by eye, not the
 reader's or the user's answer (two answers in the export contradict the needles).
+`grandalos-d-0001-dial1.jpg` (the pale pointer in evening light with a slight purple tint, by eye at
+4.9) is from his fourth export in issue #96, under CC0. `dharp-0116-dial.jpg` is a turning dial (a US
+gas meter's ½ foot test dial) with its light off, nearly black, cut from a picture in the readings
+exported in [issue #88](https://github.com/oleost/VisionState/issues/88), also under CC0.
+
+`gas_test_dials.jpg` is the index of a US gas meter: four wheels with "00" painted after them and
+two test dials with black needles and counterweights, "½ FOOT" (by eye at 9.5, near the top) and
+"2 FEET" (at 4.65, down), read clockwise:
+[Gas meter indicator.jpg](https://commons.wikimedia.org/wiki/File:Gas_meter_indicator.jpg) from
+Wikimedia Commons (public domain), scaled down to 640 × 480.
 
 `lcd.png` is drawn by `tests/displays.py` (our own, no licence questions) and used by the CI smoke
 test for the number reader; the reading tests draw their displays on the fly.
@@ -48,7 +66,7 @@ The demo sensors (`scripts/seed_demo.py`, the README screenshots) use:
 
 | File | What | Source |
 |---|---|---|
-| `demo_driveway.jpg` | A driveway seen from above: Tom and a girl with a parcel, cars, a bicycle and a cat | Made by the maintainer with Google Gemini (AI, no real people), CC0 |
+| `demo_driveway.jpg` | A driveway seen from above: Tom and a girl with a parcel, two cars (the silver one's plate MK19 HBW readable), a bicycle and a cat; sharpened lightly (unsharp mask) | Made by the maintainer with Google Gemini (AI, no real people), CC0 |
 | `demo_tom.jpg` | Tom alone on the same driveway: a face to teach on the camera | Made by the maintainer with Google Gemini (AI, no real people), CC0 |
 | `demo_tom_photo.jpg` | Tom close up, as a photo from a phone: a face to teach with Add photos | Made by the maintainer with Google Gemini (AI, no real people), CC0 |
 | `demo_garage.jpg` | A garage door from inside, cut; the script draws it open and half open | [Utility building interior view of wood panel overhead garage doors](https://commons.wikimedia.org/wiki/File:UTILITY_BUILDING_INTERIOR_VIEW_OF_WOOD_PANEL_OVERHEAD_GARAGE_DOORS,_LOOKING_NORTHWEST._-_Tucson_Plant_Materials_Center,_General_Utility_Building,_3241_North_Romero_Road,_HABS_ARIZ,10-TUCSO,32C-7.tif), HABS (public domain) |

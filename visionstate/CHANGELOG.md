@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.16.0
+
+**Turning dials, faces and plates seen between the checks, and wheel reader v3.**
+
+### New
+
+- **Turning dials** (reading sensors, *Turning dial*): the test dial of a gas meter, the sweep hand
+  of a water meter or a dial of an electricity meter is read for how fast it goes round. The value
+  is the flow (ft³/min, L/min, m³/h, kW …), and `binary_sensor.<name>_running` is on while it
+  turns, for example to warn of water running for hours.
+- **Faces and plates between the checks:** a sensor that recognises faces or reads plates keeps
+  its camera's stream open and looks at it between the checks, and checks every second while
+  someone is there or a car comes. A Home Assistant camera is read over WebRTC, about a second
+  behind the camera, with nothing outside your network asked. Two switches under *Faces* and
+  *Licence plates* turn the extra checks off to save CPU. Pick a camera entity that can stream
+  (a Reolink camera's *Clear* entity, not *Snapshots*), and the camera's main stream for plates.
+- **Wheel reader v3**, the default for new counters: a wheel caught turning by an infrared camera
+  (a 0 on its way to 1 read as 6) is read right. Counters keep the reader they use; their Live tab
+  suggests the switch.
+- **Individual wheel crops** for meters whose wheels are not evenly spaced.
+- **US units for counters:** gal, ft³, CCF and MCF. A counter's rate in these units goes to the
+  Energy dashboard as a flow (gal/min, ft³/min); Home Assistant may offer a fix for the old rate's
+  history under Developer tools → Statistics.
+- **The region editor zooms in** on a region once it is placed, for setting corners on a phone.
+- **ESP32 cameras of ours:** *Exposure level* and *Flash strength* (35 % by default, was 100 %),
+  1600 × 1200 pictures for *People, cars and animals*, a fresh picture after a pause and a clean restart after an
+  install. Needs firmware 1.8.1 (*Install* in the ESPHome app).
+- **Export new readings** (Quality tab) holds only what was not exported yet, and needs far less
+  memory.
+
+### Changed
+
+- **Detect changes in the image counts how much of the region changed clearly**, not the average
+  change, so a car turning in far off is seen. **Every sensor with change detection gets the new
+  default of 0.5 %**; the change measured just now is shown next to the setting.
+- **The `last_trigger` attribute no longer holds the time of the trigger or how much changed**, so
+  a trigger alone no longer makes Home Assistant store the entity again (the sensor's page still
+  shows both).
+- **Faces:** each face is looked at as it is and mirrored, faces too dark or grainy to tell who
+  are no longer named, AuraFace names a person sooner, and a visit that ends with a name it never
+  confirmed asks *Is this …?* in Review. Taught faces are computed again once after the update.
+- **Plates:** a vehicle too small for its plate to be read is left alone, reads from several
+  moments of an arrival agree, and the plates card warns when the picture is too small.
+- **Pointer dials:** pale pointers are found under infrared, by day and in a tinted picture, and
+  each sensor learns how far its last wheel runs ahead of its dial (a digit too high near the end
+  of a digit, before).
+- Libraries and the image's base system updated (Debian 13).
+
+### Fixed
+
+- **RTSP streams on a slow host:** no more breaking off at night, old or smeared frames, growing
+  memory or streams that send no pictures staying open.
+- **MQTT:** connection attempts the broker answered too late stayed open (#90), and the connection
+  could stop for good after an unexpected error.
+- **At `debug` log level the app's Home Assistant token showed in the log**; every log line is now
+  masked.
+- **A known vulnerability in opentelemetry-api** (CVE-2026-126360), which FastAPI uses; VisionState
+  sends nothing through it.
+- **A turning dial showed as running while it stood still**, or stopped for a moment while it
+  turned (#88).
+- Many smaller fixes in readings, backups, restores and settings, found by going through the code.
+
 ## 0.15.0
 
 **Licence plates, ESP32 microphones and cameras of your own, and a tidier sensor page.**

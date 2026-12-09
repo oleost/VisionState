@@ -34,7 +34,9 @@ struct httpd_req;  // NOLINT(readability-identifier-naming)
 namespace esphome::visionstate_stream {
 
 #ifdef USE_VISIONSTATE_CAMERA
-/// How a sensor wants the camera set up for its picture (?size=&quality=&clock=&exposure=&gain= on a
+/// An exposure level not asked for, or not known yet (the levels themselves go from -2 to 2).
+static const int AE_LEVEL_UNKNOWN = -99;
+/// How a sensor wants the camera set up for its picture (?size=&quality=&clock=&exposure=&gain=&ae= on a
 /// snapshot, VisionState's settings for the sensor); -1: not asked for, or not known yet.
 struct CameraSettings {
   int size{-1};         // framesize_t
@@ -42,6 +44,7 @@ struct CameraSettings {
   int clock_mhz{-1};    // the camera's clock (XCLK): 20 or 10 MHz
   int exposure_ms{-1};  // 0: automatic, more: fixed this long (about)
   int gain{-1};         // gainceiling_t: 0 is 2x, 6 is 128x
+  int ae_level{AE_LEVEL_UNKNOWN};  // how bright the automatic exposure aims: -2 to 2
 };
 #endif
 
@@ -100,6 +103,8 @@ class VisionStateStream final : public Component
 #endif
 #ifdef USE_VISIONSTATE_CAMERA
   void set_camera(camera::Camera *camera) { this->camera_ = camera; }
+  /// The pictures the camera keeps from before a request: its frame_buffer_count.
+  void set_kept_pictures(uint8_t kept) { this->kept_pictures_ = kept; }
   void on_camera_image(const std::shared_ptr<camera::CameraImage> &image) override;
   /// The picture turned or mirrored on the camera chip (packages/camera-orientation.yaml): "Normal",
   /// "Mirrored", "Upside down" or "Upside down, mirrored", from ESPHome's default for the camera.
@@ -170,6 +175,11 @@ class VisionStateStream final : public Component
 #endif
 #ifdef USE_VISIONSTATE_CAMERA
   camera::Camera *camera_{nullptr};
+  uint8_t kept_pictures_{1};
+  // Firmware is being installed, or the device restarts: snapshots are refused and a picture is no
+  // longer waited for. A snapshot that waited for one the powered-down camera never gave kept the
+  // server busy, the restart waited for it, and the watchdog restarted the device (2026-11-21).
+  std::atomic<bool> stopping_{false};
   SemaphoreHandle_t image_ready_{nullptr};
   std::shared_ptr<camera::CameraImage> image_;
   volatile bool waiting_for_image_{false};
@@ -193,6 +203,8 @@ class VisionStateStream final : public Component
   std::atomic<int> flash_holders_{0};   // snapshots that want the flash on now
   bool flash_ours_{false};              // switched on here, so switched off here again
   std::atomic<bool> flash_lit_{false};  // the main loop has it on for the snapshots
+  std::atomic<int> flash_level_{0};     // how strong the snapshots want it (percent of full)
+  int flash_level_lit_{0};              // and how strong it was switched on here
   // The last snapshot used the flash: the picture kept ready after it was taken while it was still
   // on, so it says nothing about whether it is dark.
   std::atomic<bool> kept_lit_{false};

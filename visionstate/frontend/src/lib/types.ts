@@ -26,12 +26,14 @@ export interface Triggers {
   burst_duration_s: number;
   change_detection: boolean;
   change_interval_s: number;
-  change_threshold: number;
+  change_share: number;
   /** A light or switch turned on before a check takes its frame, and off afterwards ('' = none). */
   light_entity: string;
   light_delay_s: number;
   /** When the light is switched on (config light_when): 'always', or 'dark' (only for a dark frame). */
   light_when: string;
+  /** How strong an ESP32 camera's own flash is for this sensor's pictures, in percent of full. */
+  flash_level: number;
   /** How an ESP32 camera of ours is set up for this sensor's pictures; null = its kind's preset. */
   camera: CameraSettings | null;
 }
@@ -43,6 +45,8 @@ export interface CameraSettings {
   clock_mhz: number;
   exposure_ms: number;
   gain: number;
+  /** How bright the automatic exposure aims, -2 to 2 (0: the camera's own aim). */
+  ae_level: number;
 }
 
 export interface CameraPreset {
@@ -206,11 +210,13 @@ export interface ThresholdAdvice {
   separable: boolean;
 }
 
-export type ReadingMode = 'counter' | 'value' | 'time_left';
-/** 'counter' is a mechanical counter with rolling digit wheels; the others are digital displays. */
-export type ReadingDisplay = 'auto' | 'led' | 'lcd' | 'counter';
+/** 'flow': how fast a turning dial goes round (only with the 'dial' display). */
+export type ReadingMode = 'counter' | 'value' | 'time_left' | 'flow';
+/** 'counter' is a mechanical counter with rolling digit wheels, 'dial' a turning dial; the others are
+ * digital displays. */
+export type ReadingDisplay = 'auto' | 'led' | 'lcd' | 'counter' | 'dial';
 /** What is being read, as chosen first in the reading editor ('display' covers auto, led and lcd). */
-export type ReadingType = 'display' | 'counter';
+export type ReadingType = 'display' | 'counter' | 'dial';
 /** What reads a mechanical counter: each wheel's position, or the wheels as text (OCR). */
 export type CounterReader = 'wheels' | 'ocr';
 
@@ -234,6 +240,8 @@ export interface CounterLimit {
   held: boolean;
 }
 
+export type WheelBox = [left: number, top: number, right: number, bottom: number];
+
 export interface ReadingSettings {
   mode: ReadingMode;
   decimals: number;
@@ -246,6 +254,8 @@ export interface ReadingSettings {
   counter_reader: CounterReader;
   /** counter_reader "wheels": the wheel reader's id ("" = the default). */
   wheel_reader: string;
+  /** Crop overrides by zero-based wheel index, relative to the upright reading region. */
+  wheel_boxes: Record<number, WheelBox>;
   /** Read the region straightened: four corners, the first edge its top (imaging.region_image). */
   straighten: boolean;
   /** counter_reader "wheels": the meter's pointer dials, ×0.1 first (each one more decimal). */
@@ -261,6 +271,12 @@ export interface ReadingSettings {
   spot_rate: number;
   /** Counters: the rate entity in Home Assistant is the change over about this many minutes. */
   rate_window_min: number;
+  /** A turning dial: what one turn is, in the unit. */
+  per_turn: number;
+  /** A turning dial that turns anticlockwise. */
+  ccw: boolean;
+  /** A turning dial: the flow is the turns over about this many seconds. */
+  flow_window_s: number;
 }
 
 /** One period on a reading sensor's Quality tab (today, 7 days, 30 days). */
@@ -286,6 +302,8 @@ export interface ReadingQuality {
     /** Accepted readings nobody checked whose frame is kept (they go into the export too). */
     unchecked: number;
   };
+  /** Readings to share: not exported yet or answered since ("new"), and exported before ("shared"). */
+  export: { new: number; shared: number };
   items: Prediction[];
 }
 
@@ -320,6 +338,8 @@ export interface ReadPreview {
   /** The region in the same units: from 0, 0 to region_width, 1. */
   region_width?: number;
   dials: DialRead[];
+  /** A turning dial: where its needle points (0.0-9.9), null when none was found. */
+  needle?: number | null;
 }
 
 /** The last read of a reading sensor; reason = why it was rejected (null = accepted). */
@@ -376,9 +396,10 @@ export interface Detection {
 /**
  * The face search in one person box: `box` the face (normalised to the frame), `problem` why it
  * cannot be used (null: usable) — 'none' no face, 'cut' by the frame's edge, 'small', 'turned',
- * 'blurry', 'unsure'; `state` what a usable face is: 'match' (it is `label`), 'pending' (a second
- * check must agree), 'ask' (maybe `candidate`), 'unknown', 'unclear' (matched nobody, but too small
- * or turned to call a stranger).
+ * 'unsure', 'poor' (too blurry, dark or grainy for the face model to tell who; 'blurry' only in
+ * older history rows); `state` what a
+ * usable face is: 'match' (it is `label`), 'pending' (a second check must agree), 'ask' (maybe
+ * `candidate`), 'unknown', 'unclear' (matched nobody, but too small or turned to call a stranger).
  */
 export interface FaceInfo {
   box?: [number, number, number, number];
@@ -391,7 +412,7 @@ export interface FaceInfo {
   kept?: boolean;
 }
 
-export type FaceProblem = 'none' | 'cut' | 'small' | 'turned' | 'blurry' | 'unsure';
+export type FaceProblem = 'none' | 'cut' | 'small' | 'turned' | 'blurry' | 'unsure' | 'poor';
 
 /** Recognising people by their face on an object sensor (defaults: config face_defaults), with its
  * own face limits: an unset (or null) one follows the global value. */
@@ -399,6 +420,8 @@ export interface FaceSettings extends FaceOverrides {
   enabled: boolean;
   /** Put faces nobody was taught for in the review queue ("Who is this?"). */
   ask_unknown: boolean;
+  /** Check every second while someone nobody is named for is there, and look on the stream between the checks. */
+  burst: boolean;
 }
 
 /** The tunable face limits: the smallest face (its width in pixels) and the similarities. */
@@ -514,6 +537,8 @@ export interface PlateSettings {
   look_distance: number;
   /** Learn a car's look from its plate: a sure plate on a car its look does not know is taught. */
   learn: boolean;
+  /** Check every second while a vehicle comes, and read its plate on the stream between the checks. */
+  burst: boolean;
 }
 
 export interface PlateStatus {
@@ -673,7 +698,7 @@ export interface Live {
   probs: Record<string, number>;
   last_run: number | null;
   in_burst: boolean;
-  /** Seconds between checks of that burst (a trigger's, or looking for a face while a person is there). */
+  /** Seconds between checks of that burst (a trigger's, looking for a face while a person is there, reading a plate). */
   burst_interval_s?: number | null;
   change_score: number | null;
   last_trigger: TriggerInfo | null;
@@ -681,6 +706,8 @@ export interface Live {
   light_error: string;
   /** The frame the last check analysed (GET .../frame?frame_id=), while it is still cached. */
   frame_id: string | null;
+  /** [width, height] of the last frame plates were looked for in; null before that or without plates. */
+  frame_size?: [number, number] | null;
 }
 
 export interface ModelSummary {
@@ -728,13 +755,14 @@ export interface Sensor {
   /** Off: it has no entities in Home Assistant at all. */
   in_ha: boolean;
   /** What can be chosen under its Settings → Home Assistant. */
-  ha_entities: HaEntity[];
+  ha_entities: HaEntityOption[];
   triggers: Triggers;
   /** Set when the source is an ESP32 camera of ours (esphome/): only then its set-up can be chosen. */
   camera: SensorCamera | null;
   review: ReviewOverrides;
   review_effective: ReviewRules;
-  entity_id: string;
+  /** The sensor's main entity in Home Assistant; null when it sends none (not in Home Assistant). */
+  entity_id: string | null;
   entity_ids: string[];
   states: StateDef[];
   objects: SensorObjects | null;
@@ -748,7 +776,8 @@ export interface Sensor {
   counts: Counts;
 }
 
-export interface HaEntity {
+/** One of a sensor's entities on its Home Assistant tab: whether it is sent, and what it is. */
+export interface HaEntityOption {
   id: string;
   name: string;
   on: boolean;
@@ -790,7 +819,7 @@ export interface AppConfig {
   quality: { min_samples_per_state: number; min_night_samples: number; cv_folds: number };
   trigger_defaults: Triggers;
   trigger_limits: Record<
-    'burst_interval_s' | 'burst_duration_s' | 'change_interval_s' | 'change_threshold' | 'light_delay_s',
+    'burst_interval_s' | 'burst_duration_s' | 'change_interval_s' | 'change_share' | 'light_delay_s' | 'flash_level',
     [number, number]
   >;
   light_domains: string[];
@@ -817,13 +846,34 @@ export interface AppConfig {
   face_limits: Record<FaceKey, [number, number]>;
   /** The key (and entity) of a face nobody was taught for. */
   face_unknown_key: string;
-  faces: { max_people: number; max_faces_per_person: number; suggest_faces: number; stats_window: number };
+  /** burst_interval_s: seconds between checks while waiting for a face (FaceSettings.burst). */
+  faces: {
+    max_people: number;
+    max_faces_per_person: number;
+    suggest_faces: number;
+    stats_window: number;
+    burst_interval_s: number;
+  };
   plate_defaults: PlateSettings;
   /** The classes a plate is looked for in, how many cars there can be, the plate entity's events. */
-  plates: { vehicles: string[]; max_cars: number; events: string[]; limits: { look_distance: [number, number] } };
+  plates: {
+    vehicles: string[];
+    max_cars: number;
+    /** A sensor reading plates on a smaller picture (longest side) is warned about. */
+    small_frame_px: number;
+    events: string[];
+    limits: { look_distance: [number, number] };
+    /** Seconds between checks while a car comes (PlateSettings.burst). */
+    burst_interval_s: number;
+  };
   reading_sensor_defaults: { interval_s: number; threshold: number; debounce: number };
   reading_defaults: ReadingSettings;
-  reading_limits: Record<'decimals' | 'digits' | 'max_step' | 'max_rate' | 'spot_rate' | 'rate_window_min', [number, number]>;
+  reading_limits: Record<
+    'decimals' | 'digits' | 'max_step' | 'max_rate' | 'spot_rate' | 'rate_window_min' | 'per_turn' | 'flow_window_s',
+    [number, number]
+  >;
+  /** Unit of a counter → [unit of its rate (a turning dial's flow), device class, factor from per hour]. */
+  reading_rate_units: Record<string, [string, string | null, number]>;
   /** A counter's standard limit: this many steps of its last digit a minute. */
   counter_standard_steps_per_min: number;
   /** The same for a counter with pointer dials. */
@@ -862,7 +912,7 @@ export interface AppConfig {
     /** The exposure a sensor gets when it is switched to fixed (settings.CAMERA_FIXED_EXPOSURE_MS). */
     fixed_exposure_ms: number;
     gains: number[];
-    limits: Record<'quality' | 'exposure_ms', [number, number]>;
+    limits: Record<'quality' | 'exposure_ms' | 'ae_level', [number, number]>;
   };
   /** When a sensor's light is switched on: key → name. */
   light_when: Record<string, string>;
@@ -928,6 +978,7 @@ export interface Status {
   supervised: boolean;
 }
 
+/** GET /entities: an entity of Home Assistant, to pick one from. */
 export interface HaEntity {
   entity_id: string;
   name: string;
@@ -969,7 +1020,7 @@ export interface Prediction {
   has_clip?: boolean;
   clip_video?: boolean;
   /** Object sensors: state_key = the class or own label, published_key = 'on' | 'off' | 'filtered' | 'ask' |
-   * 'face' (a face nobody is named for). */
+   * 'face' (a face nobody is named for, or a visit's best look when no face could be used). */
   detections: Detection[] | null;
   /** Reading sensors: did the reader read the right number (null = not verified)? */
   read_ok: boolean | null;
@@ -1066,7 +1117,7 @@ export interface BackboneInfo {
 /** The AI models a user chooses, by their list in GET /settings. */
 export type ModelKind = 'backbones' | 'detectors' | 'face_models' | 'plate_models' | 'readers';
 
-/** GET /storage: disk use and the history limits (whichever is reached first applies). */
+/** A part of a full backup (settings.BACKUP_PARTS). */
 export type BackupPart = 'sensors' | 'samples' | 'faces' | 'history' | 'models';
 
 /** GET /backup: bytes on disk per part, and the free space. */
@@ -1085,6 +1136,7 @@ export interface RestoreResult {
   masked: { id: number; name: string }[];
 }
 
+/** GET /storage: disk use and the history limits (whichever is reached first applies). */
 export interface StorageInfo {
   history_bytes: number;
   history_frames: number;

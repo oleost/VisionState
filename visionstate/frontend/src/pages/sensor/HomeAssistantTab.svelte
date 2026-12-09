@@ -5,7 +5,7 @@
   import { api } from '../../lib/api';
   import { app, toast, toastError } from '../../lib/app.svelte';
   import ConfirmButton from '../../lib/components/ConfirmButton.svelte';
-  import type { HaEntity, Sensor } from '../../lib/types';
+  import type { HaEntityOption, Sensor } from '../../lib/types';
   import { HA_MODES, type HaMode } from '../../lib/ui';
 
   let { sensor, onchange }: { sensor: Sensor; onchange: () => void } = $props();
@@ -19,14 +19,14 @@
   let snapshotMove = $state(Math.round((initial.objects?.snapshot_move ?? 0) * 100));
   const moveLimits = $derived(app.config!.object_limits.snapshot_move);
 
-  const isOn = (e: HaEntity) => chosen[e.id] ?? e.on;
+  const isOn = (e: HaEntityOption) => chosen[e.id] ?? e.on;
   // An object sensor's entities as a table: one row per object, one column per entity of it.
   const COLUMNS_ALL = ['detected', 'count', 'snapshot', 'identified'] as const;
   const COLUMN_NAMES = { detected: 'Detected', count: 'Count', snapshot: 'Snapshot', identified: 'Identified by' };
   // "Identified by" only while a car of the household is among them (a sensor that reads plates).
   const COLUMNS = $derived(COLUMNS_ALL.filter((c) => c !== 'identified' || sensor.ha_entities.some((e) => e.column === c)));
   const objects = $derived.by(() => {
-    const rows = new Map<string, Partial<Record<(typeof COLUMNS_ALL)[number], HaEntity>>>();
+    const rows = new Map<string, Partial<Record<(typeof COLUMNS_ALL)[number], HaEntityOption>>>();
     for (const e of sensor.ha_entities) {
       if (e.object && e.column) rows.set(e.object, { ...rows.get(e.object), [e.column]: e });
     }

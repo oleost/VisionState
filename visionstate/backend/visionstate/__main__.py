@@ -57,6 +57,9 @@ def main() -> None:
         port=settings.port,
         log_level=settings.log_level.lower(),
         access_log=False,
+        # uvicorn's own handlers would write its lines (tracebacks of failed requests included) past
+        # the redacting formatter: without them they go to the root handler set up above.
+        log_config=None,
     )
     server = Server(config)
     # uvicorn's own loop choice, except on Windows (local development only): its Proactor loop

@@ -537,3 +537,124 @@ Where the build differs from §3–§9:
   taught from answers — origin `review` — before the ones taught by hand, faces that may have the
   wrong name never); otherwise the answer stands without teaching anything. Teaching a full person
   by hand or from photos is refused with what to do.
+- **Wrong names asked about at a backlit doorbell** (the maintainer's, 2026-11-22, AuraFace): in a
+  week no face reached a match; every face was asked about at 0.28–0.40, and the wrong names
+  scored as high as the right ones. The faces were large (up to 460 px) and sharp, so the gate let
+  them through, but backlit, seen from below, under winter hats and grainy from the camera's own
+  processing: the same person's phone photos came 0.45–0.89 to each other and 0.15 (median) to
+  their doorbell faces. Measured on the 131 faces of 7 people taught there, each face compared
+  with the others not taken within 15 minutes of it:
+  - the **length of the raw embedding** (before it is made unit length) falls with the face's
+    quality — the property MagFace and AdaFace are built on. Only faces of 13 or more (AuraFace)
+    left, the questions with a wrong name fell from 26 % to 9 %; SFace's lengths are smaller (at
+    8: from 26 % to 12 %; both with the mirror mean below). The NASA test photos are 19.6–24.6 (AuraFace) and 10.7–13.6 (SFace), and still
+    14.8 and 9.4 at the least when made dark, small, blurred or squeezed to a 60-px JPEG at quality
+    15, so a good camera is not gated. A face below the recogniser's `min_quality` is *poor*: no
+    face, like a blurry one (it keeps a name the box had);
+  - the **mean of the face and its mirror image** named more right (top-1 98 → 103 of 124 with
+    AuraFace, 98 → 104 with SFace), as these models are usually evaluated; on the clean NASA
+    photos it changed little (the same person 0.63 → 0.65, different people at most 0.17 → 0.19).
+    It costs a second run of the recogniser per usable face (AuraFace about 60 → 120 ms on a
+    desktop, SFace 20 → 35 ms), only for faces that pass every check: a poor face is known from
+    the first run and not run mirrored. It is on for every recogniser, not a setting: nothing a
+    user sees tells them when to turn it off, and the detector takes most of a check's time;
+  - with both, AuraFace named 50 of the 73 good faces at a `match_similarity` of 0.35 without a
+    wrong one (19 at 0.40 before), so its match is 0.35; a name below `sure_similarity` (0.5)
+    still needs a second check that agrees. SFace's limits stay as they were.
+  One household and one camera: the numbers are a start, to be checked against the answers of
+  more doorbells.
+- **Sharpness is not a reason to turn a face away** (the maintainer's ESP32 camera, 2026-11-23):
+  indoors at 800 × 600 (the *People, cars and animals* preset) 11 of 13 faces were *blurry*, about
+  90 px wide, while both models named the maintainer at 0.48–0.57 (the next person 0.33). The
+  same 1600 × 1200 pictures made smaller came from a sharpness of 31 down to 15 and were still
+  named at 0.58. The variance of the Laplacian measures the camera more than the face: its noise
+  (backlit doorbell faces with plain motion blur scored 189–417, above the line, and the 2 of 86
+  real doorbell faces under it were dark, not blurred), the size of the face in pixels, the
+  JPEG's block noise (a better JPEG scored lower) and the black where an aligned face reaches past
+  the frame's edge (380 and more). Measured on 117 faces (the doorbell's taught ones, the test
+  photos, the ESP32's), each made 40–140 px wide, blurred (Gaussian 0.8–4 px, motion 7–21 px),
+  squeezed to a poor JPEG or darkened — 4860 faces compared with the others not taken within 15
+  minutes of them:
+  - the recogniser's `min_quality` already turns away what blur spoils: SFace named nobody wrong
+    (82 before it) and asked with a wrong name 242 times instead of 1409; AuraFace 28 (42) and
+    533 (922). Blurred faces mostly end as *poor* or unnamed, not named wrong;
+  - a sharpness limit on top turned away right and wrong names alike: today's (25) kept 26 % of
+    the good names and 25 % of the bad ones (SFace; AuraFace 30 % and 18 %), and none of five
+    other measures (at the face's own size, against its contrast, after `even_light`, a re-blur
+    ratio) did better than keeping 90 % of the good names with 75–94 % of the bad ones. On the
+    real faces none of them told the soft ESP32 faces from the motion-blurred doorbell ones either;
+    the recogniser's quality did better: of six motion-blurred doorbell faces it put four under
+    AuraFace's line (11.2–12.8) and five under SFace's (5.5–7.6), the ESP32's well above (16–17
+    and 10–11);
+  - but a strongly blurred face of someone taught can pass `min_quality` and look like nobody:
+    28 % of AuraFace's (6 % of sharp ones; SFace 3 % and 1 %) — towards *Unknown person*.
+  So a blurry face is *poor* (the text says blurry, dark or grainy), and sharpness only decides
+  whether a face that matched nobody is seen clearly enough to be a stranger
+  (`FACES["unknown_min_sharpness"]`, measured only on what is inside the frame; it let 15 of those
+  172 through). Teaching a face from a frame or a photo checks the same quality: a *poor* face is
+  refused, as it is never named. A larger picture still helps a small camera: on the ESP32,
+  faces went from about 90 px to 150–185 px at 1280 × 1024 and 1600 × 1200 (its 20 MHz clock; at
+  10 MHz the longer exposure blurred them), and the share of usable faces from 2 in 13 to 35 in 40.
+- **Walking out and back** (the maintainer's doorbell, 2026-11-24): walking out of the door and
+  back gave no usable face on the main instance, which took the camera's snapshot through Home
+  Assistant; a dev instance on the same camera's stream got one in the same moment. Every check of
+  six more walks was traced (frame, timings, faces):
+  - the snapshot through Home Assistant came 2–8 s after the moment it showed; on the stream a
+    check took about 1 s and its frame was about 1 s old;
+  - the burst for a face ended while the maintainer walked away with their back to the camera
+    (no face, not coming closer) and was spent for the visit, so turning back to the door got
+    none. A burst now goes on while the person walks away (their box shrinking), and starts
+    again when they come `FACES["burst_again_closer"]` times closer than they have been since;
+  - on a stream, the frames between two checks are blurred by the steps in turn: the sharpest of
+    them where the face is looked for (the variance of the Laplacian) was taken, out of 20–40
+    frames; one check's newest frame scored 164 against 3307 for the one picked. The scan below
+    replaced it (sharpness says little about whether someone looks at the camera), and it was
+    removed;
+  - backlit faces of 60–280 px, straight at the camera, were *poor* (AuraFace quality 11–13).
+    Five ways of brightening them before the recogniser (gamma, equalising only the face's middle,
+    both, before the face detector) changed neither quality nor similarity (0.30–0.44 to the
+    maintainer, the next person 0.31–0.39): the light has to come from the camera. Its HDR on
+    gave 2 of 4 large faces over the line;
+  - a match below `sure_similarity` waited for the next check to agree, but the checks between
+    were *poor* and the person went in: now the last usable face's candidate counts for
+    `FACES["candidate_keep_checks"]` checks, and a visit that ends with a match nobody confirmed
+    asks about it (*Is this Kari?*) instead of dropping it, unless someone was named on the visit;
+  - a visit that showed no usable face keeps its best look at one in the history (a whole face
+    before one cut off or turned, then the widest);
+  - with one answer from the review taught, the maintainer was named on both of the last two
+    walks (0.55 and 0.51, at 76 and 227 px).
+- **Looking between the checks.** The same day the doorbell, now on its stream, missed the
+  maintainer again: walking out with their back to the camera, back looking down at a phone. To try
+  ways of choosing frames without walking each time, three walks were recorded from the stream
+  (3 minutes, about 20 frames a second, kept locally) and replayed through the face pipeline
+  against the people taught on that Home Assistant:
+  - usable faces were there: in 6 of 27, 6 of 30 and 10 of 21 seconds of the three walks (up to
+    98, 97 and 431 px), but the sharpest frame where the face is gave a usable one in only 1, 5
+    and 5 of those checks. Sharpness says little about whether someone looks at the camera;
+  - the face detector on the head regions of a frame every `FACES["scan_interval_s"]` (about 12 ms
+    a frame on a desktop CPU), ranked by `faces.look_rank`, found a usable face in every second
+    that had one; every third frame did nearly as well as every one;
+  - recognising the best look of each `FACES["scan_slot_s"]` since the last check (up to
+    `FACES["scan_faces"]`) and taking two that agree as confirmation named the maintainer in all
+    three walks with a check every 1, 2 or 3 s (the sharpest frame: two, one and one), and nobody
+    wrongly; at most two looks a walk were a question about a taught person who looks alike
+    (margin under 0.05);
+  - averaging the embeddings of the good looks (as in C-FAN) named no one more than voting did;
+  - Frigate's way, replayed with our models (every face of a tracked person recognised, up to 12
+    attempts, gated by size and detector score only, a weighted mean of the scores) was quicker in
+    the first two walks but named a look-alike taught person in the third: its attempts went on small
+    faces looking down, and it has no limit for a face turned away;
+  - very close to the door (about 400 px) similarity was lower (0.33–0.37) than at 50–90 px
+    (0.42–0.48): the camera looks down at a close face through a wide lens. Not a matter of
+    choosing frames; open.
+- **A Home Assistant camera's own stream opened too late.** On 0.16.0b12 the doorbell, now a
+  Home Assistant camera, missed the maintainer coming home: its stream was asked for only when a
+  check found the person, and Home Assistant took about 8 s to open it (its HLS also comes in
+  chunks of about 6 s, 6-8 s late); the walk from the car to the door took about 10. Offline, 9
+  usable faces (84-251 px) of that walk all looked most like the maintainer (0.34-0.58). A sensor
+  with faces or plates now keeps its stream open between the checks, decoding only key frames
+  until a burst (`RUNTIME["stream_standby_s"]`), and a Home Assistant stream was paced as it was
+  filmed (later replaced by WebRTC: `docs/SCOPE.md` §6); a car that comes starts a burst too, which
+  covers whoever gets out of it
+  (docs/PLATE_RECOGNITION_PLAN.md §11). Replayed through the whole app, the maintainer was named
+  while walking up. The entity matters: a Reolink camera's *Snapshots* entity cannot stream at all.

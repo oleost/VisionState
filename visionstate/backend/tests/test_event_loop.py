@@ -11,7 +11,10 @@ PACKAGE = Path(visionstate.__file__).parent
 
 # Methods that open a database session themselves.
 BLOCKING = {"session", "get_setting", "set_setting", "get_text", "get_dict"}  # on .db
-BLOCKING_RUNTIME = {"load_sensor", "frame_for_view", "heads_load"}
+BLOCKING_RUNTIME = {
+    "load_sensor", "frame_for_view", "heads_load",
+    "cars", "plate_sensor_ids", "face_sensor_ids", "object_sensor_ids",
+}  # fmt: skip
 
 
 def _own_calls(fn: ast.AsyncFunctionDef) -> list[ast.Call]:

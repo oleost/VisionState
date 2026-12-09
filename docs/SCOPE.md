@@ -35,7 +35,8 @@ taught from a few clips.
   custom-trained detectors.
 - Multi-label sensors (the data model allows this later, see §10).
 - Reading needle gauges (a pressure or temperature gauge). The pointer dials of a water meter are
-  read as part of its counter: [`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md).
+  read as part of its counter: [`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md); a dial that goes
+  round is read for how fast it turns, not where it points: [`TURNING_DIAL_PLAN.md`](TURNING_DIAL_PLAN.md).
 - Understanding speech: a sound sensor may know *that* someone speaks, never *what* is said (no
   transcription, keywords or speaker recognition) — see [`SOUND_PLAN.md`](SOUND_PLAN.md) §6.
 - Cloud training or cloud inference; telemetry of any kind.
@@ -100,6 +101,11 @@ so retraining only runs the backbone on new or changed samples.
   `backbones.trim_memory`, as glibc kept the freed memory as well. With the default models the app
   is about 190 MB smaller (a test installation with nine sensors and faces: 943 → 677 MB) for
   about 6 % more time per check. The footprints of the detectors were measured again this way.
+  glibc also gives every thread (streams, model runs) memory of its own and keeps it, so the image
+  allows two (`MALLOC_ARENA_MAX` in `visionstate/Dockerfile`), and a stream's scan for faces and
+  plates trims after each scan too: a test installation with one doorbell sensor scanning faces and
+  plates on a stream peaked at 942 MB without these and at 853 MB with them, the same as before it
+  scanned on the stream at all (821 MB).
   ONNX Runtime's threads do not spin while they wait for work (`backbones.cpu_session`): by
   default they keep cores busy between runs, CPU taken from Home Assistant on the same machine.
   Measured again (2026-11-03, D-FINE N/S/M and DINOv2 small, spinning on against off): with no more
@@ -289,10 +295,18 @@ left are in [`FACE_RECOGNITION_PLAN.md`](FACE_RECOGNITION_PLAN.md). In short:
   four to one YuNet run (640 × 640). One face counts for one person box. The quality gate (not
   cut by the frame's edge — the detector then guesses the eyes —, the face's width `min_face_px` —
   not the distance between the eyes, which shrinks as a head turns —, detector score, how far it
-  is turned, sharpness) makes a bad face *no face*, never *unknown*. A usable face is aligned on
+  is turned) makes a bad face *no face*, never *unknown*. Not its sharpness: that measured the
+  camera (noise, lens, pixels) more than the face, and turned away faces the recogniser named
+  right; a blurry face is *poor* below ([`FACE_RECOGNITION_PLAN.md`](FACE_RECOGNITION_PLAN.md) §12).
+  Sharpness only keeps a face that matched nobody from counting towards *unknown*
+  (`faces.clearly_seen`). A usable face is aligned on
   its five points (Umeyama + Pillow, no OpenCV), its brightness evened out (`faces.even_light`: a
-  face in front of a bright sky is nearly black) and embedded; cached embeddings carry
-  `faces.EMBEDDING_VERSION`, so a change to that step recomputes them.
+  face in front of a bright sky is nearly black) and embedded as the mean of the face and its
+  mirror image; cached embeddings carry `faces.EMBEDDING_VERSION`, so a change to that step
+  recomputes them. The length of the model's raw embedding falls with the face's quality: below
+  the recogniser's `min_quality` the face is *poor* (dark, grainy or blurry) — no face too, never
+  named, asked about or taught (`faces.Recogniser.embed_with_quality`). The mirror image doubles the recogniser's time per
+  usable face (its `time_ms` counts both); a poor face is not run mirrored, as it is not named.
 - A person's score is the mean similarity to their `top_k` closest taught faces. Thresholds belong
   to the recogniser's registry entry (cosine values of one model mean nothing for another): a
   match needs `match_similarity` and `FACES["margin"]` over the next person, and is published at
@@ -356,14 +370,26 @@ one more digit without dials (`reading["fraction"]`) was offered in 0.12.0b1 and
 (the plan's §4 says why). Dials are circles in the plane the counter
 is read in (`imaging.reading_plane`: the straightened region, or its box), in units of the region's
 height, so they move with the region and a dial seen at an angle is cut round with its 0 up. A
-needle is read without a model (`dials.read_needle`: redder than the dial's face, else its darkest
-part; its direction from its own hub to its tip, a probability over 100 positions) and the wheels and dials are decoded together
+needle is read without a model (`dials.read_needle`: redder than the dial's face, else the dark
+part joined to its middle; its direction from its own hub to its tip, a probability over 100 positions) and the wheels and dials are decoded together
 (`readers.wheel_decode` with *smooth* links: a wheel or dial's tenth is the next one's digit), so
 the ×0.1 dial settles the last wheel and a needle on a number is settled by the next dial. The
 editor places dials on the straightened meter face around the region (`imaging.meter_face`), not
 on the camera picture, so circles stay round. A counter has dials when the user adds them. The
 change limit stays in the counter's own decimals; the settling tolerance and Home Assistant's display precision follow the
 value's.
+
+**A turning dial gives a flow, not a value** ([`TURNING_DIAL_PLAN.md`](TURNING_DIAL_PLAN.md) §3,
+decided 2026-11-17): the test dial of a gas meter, a water meter's sweep hand. In the UI it is a
+third *What does it look like?*, in the code the reading mode `flow` (`settings.READING_DISPLAYS`
+`dial` goes with it), so region, straightening, Review, export and backup are the reading sensor's
+and there is no fifth sensor kind. The region is the dial; its needle is read by the same reader as
+a counter's dials (`dials.read_turning`), and `turns.py` counts the turns between checks: a move
+counts once the next reading agrees with it, and a move too far or a gap starts the count again
+rather than guessing, so the flow may be low for a moment but never more than flowed. The state is
+the flow over `flow_window_s` in the flow unit of the dial's unit (`settings.READING_RATE_UNITS`),
+plus a *running* binary sensor; no total (the meter's wheels are their own sensor). A move starts a
+burst of checks, since a check costs only a picture.
 
 **Reading sensors** use a CTC text recognizer (registry `backend/visionstate/readers.json`):
 
@@ -458,7 +484,13 @@ times its busiest shower) rejected right readings after a 35-minute update.
   value) on a rejected reading newer than the last accepted one: that value becomes the last one
   (`engine.reading.anchor_reading`). It is also the way out for a counter stuck above its real
   value, the "went down" lock — never automatic, as Home Assistant takes a counter going down
-  for a reset.
+  for a reset. A check that was under way when the answer came is dropped: it judged by the value
+  before.
+- A sensor given another mode (a counter made a value, a turning dial a counter) starts over: what
+  it published, the state of its limit and its rate say nothing about the new readings. `engine.reading.forget_published`
+  stores that, so a restart does not bring the old value back either, and a check that was under
+  way in the old mode stores nothing of its value. A counter learns its limit from its days
+  (`reading_stat`) as before: only a counter adds to them, so they are the days it was one.
 - The limit's state (`reading_watch`) is stored with every reading, so a restart knows how long
   the app was away. Counters made before the limit (schema v14, and importing an older export:
   `db.keep_change_step`) keep theirs as `fixed`: the old `max_step` per check interval, as a rate.
@@ -475,7 +507,8 @@ times its busiest shower) rejected right readings after a 35-minute update.
 
 **Wheel reader** (default for mechanical counters, `counter_reader: "wheels"`, registry
 `wheel_readers` in `readers.json`; bundled: `wheels-v1`, 2.2 MB, ~2 ms for 8 wheels on one CPU
-thread, and `wheels-v2`, the default for new counters, 6.1 MB, ~7 ms): the crop is split into `digits` equal cells (whole cells, dividers included); each
+thread, `wheels-v2`, 6.1 MB, ~7 ms, and `wheels-v3`, the default for new counters, the same size and time): the crop is split into `digits` equal cells (whole cells, dividers included), or a wheel
+is cut with its own crop when the user set one (`wheel_boxes`, below); each
 cell, grey by its darkest colour channel, 32×48, full contrast, goes through a small CNN that
 gives a distribution over 100 positions around the wheel (0.0–9.9). `readers.wheel_value` then
 finds the most likely *consistent* value by dynamic programming from right to left: the last
@@ -483,10 +516,12 @@ wheel turns freely, every other wheel stands on its digit plus how far its right
 past 9. Wheels at rest may sit one bin off (`READING["wheel_slack_bins"]`), and all wheels may
 appear shifted together by up to `wheel_max_shift_bins` (a region drawn a little above or below
 the digits) at a cost of `wheel_shift_penalty` per bin. The last wheel is rounded to the nearest
-digit; the confidence is the mean probability per wheel (`"confidence": "mean"`). wheels-v2 also
+digit; the confidence is the mean probability per wheel (`"confidence": "mean"`; with pointer
+dials, each wheel's share where the dials let it stand, as the decode counted it). wheels-v2 also
 reads every cell with half a cell of the frame on each side (`"context"`,
 `readers.wheel_context_cells`) and averages both, and its confidence is the weakest wheel's
-(`"confidence": "weakest"`). It always returns `digits` digits, so
+(`"confidence": "weakest"`); wheels-v3 is the same network trained also on wheels caught
+turning during the exposure. It always returns `digits` digits, so
 the digit count check does not apply. Counters made before it (no stored `counter_reader`) keep
 the text reader: schema v12 stores `"ocr"` for them, and so does importing an older export
 (`db.keep_text_reader`). The model, its training data and its
@@ -502,6 +537,19 @@ results: [`tools/wheelreader/README.md`](../tools/wheelreader/README.md); how it
   publishes less often on a meter seen from the side whose last wheel turns; that was accepted.
   Counters keep the reader they were set up with (schema v16, `db.keep_wheel_reader`). Numbers:
   [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) §4.1.
+- Why wheels-v3 (2026-12-07, issue #96): an infrared camera with a long exposure sees a wheel that
+  turns while it takes the picture twice, and wheels-v2 read a 0 rolling to 1 as 6 — on one meter
+  at every 0.1 m³, each time followed by an hour of correct readings held as *went down*. wheels-v3
+  published none of those, and no significant difference on every other meter. Numbers:
+  [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) §4.5.
+- Why a crop per wheel (`settings.READING_DEFAULTS["wheel_boxes"]`, PR #95 by a user, 2026-12): on a water
+  meter whose two decimal wheels sit narrower and further apart than the black ones, equal
+  cells took in dividers and the frame, and under infrared its last wheel read 1 where it stood
+  on 7. Cut with their own crops (left, top, right, bottom as parts of the upright region, by
+  wheel index), the same pictures read 7 and every wheel more surely. A crop is the user's to
+  set, by numbers with a live preview of the region (`POST /preview/reading-region`); without
+  one a wheel's input is exactly the equal cell's, so counters without crops read as before.
+  Context around a cropped wheel is a part of its own width, as for an equal cell.
 - Evaluated (spike on Commons photos): PP-OCR read LCD, LED, dot-matrix and flip-segment
   displays correctly (7/7 with a tight region); it fails on small blurry LCDs, and on rolling
   counter wheels when the whole counter is read as one line. DINOv2 per digit (4/23) and a CNN
@@ -607,10 +655,62 @@ own (`RUNTIME["rtsp_workers"]`): cameras that do not answer never hold up the da
 models, which share the default thread pool. Connecting for one frame took 1–2.8 s with a real camera (an iPhone
 camera app, 2026-10-26: connecting, waiting for a key frame), so a stream grabbed again within
 `RUNTIME["rtsp_keep_open_s"]` (a burst of checks, the live view) is kept open
-(`sources.RtspStream`: a thread decodes it and keeps the newest frame; a grab takes a frame decoded
-after it asked) — about 30 ms a frame, for 4–6 % of one core while it is open. It closes once
+(`sources.RtspStream`: threads of its own read and decode it and keep the newest frame; a grab takes a frame read
+from the camera after it asked) — about 30 ms a frame, for 4–6 % of one core while it is open. It closes once
 nobody asked for that long, so a check at the regular interval still connects for one frame and
 nothing decodes in between.
+
+**An RTSP stream is read in one thread and decoded in another** (`RtspStream._read_ahead`,
+2026-12-05). One thread did both until 0.16.0b21: on the maintainer's Home Assistant host, which
+took about 3 s to find the objects in a check, a doorbell's 5 MP `_main` stream read over RTSP
+broke off 4–35 times an hour in the camera's night mode (162 times in one night), while the same
+camera read over WebRTC (frames queued, the old ones dropped) broke off once in a day and night, and
+a faster machine (0.4 s a check) read the same RTSP stream for six hours into the night without a
+break. Made as slow (D-FINE L and two busy cores: 1.2–4 s a check), that machine read the stream up
+to 7.6 s behind the camera in bursts, the camera stopped sending, and the stream broke off as on
+the slow host; with reading apart from decoding, the same 42 minutes of the evening had no break
+and were at most 1.5 s behind. Back on the slow host over RTSP, a whole night in night mode
+(2026-12-05/06, 10 hours) had no break of ours, at most 0.9 s behind: the camera ended the stream
+itself once, at 02:00, and it was opened again within a minute. Now reading never waits, and when more than
+`RUNTIME["rtsp_queue_packets"]` packets wait to be decoded, they are dropped at the next key frame
+(decoding needs one to go on from), as frames that old are of a moment already gone. Beyond
+`RUNTIME["rtsp_queue_max_packets"]` (a camera that sends no key frames, or a decoder that hangs)
+they are dropped at once, with the packets after them up to the next key frame: the queue never
+grows without end. Each packet carries the time it was read (FFmpeg's `opaque`, copied to its
+frame), so a grab waits for a frame read after it asked, not only decoded after: decoding may be
+seconds behind, and a check of an old frame would see a moment gone. A decoder busy with one frame
+(a scan on a slow host, a model loaded the first time) is not a stream without picture
+(`RUNTIME["rtsp_stall_s"]`) until `RUNTIME["rtsp_decode_hang_s"]`. The debug log says every `RUNTIME["rtsp_lag_log_s"]` how far
+behind the camera a stream is read, how many packets waited and how many were dropped.
+
+**A Home Assistant camera for faces and plates: WebRTC** (`webrtc.py`, 2026-12-01). Faces and plates
+need the frames between the checks, as they are filmed: a plate is readable for two or three
+seconds as a car turns in. Home Assistant never gives a camera's stream address (it holds the
+camera's password). Its HLS stream, which 0.16.0b12–b17 read (paced as filmed, opened again when it
+fell behind), came 15–18 s late on the maintainer's doorbell, was opened again during a car's
+arrival, and gave snapshots meanwhile: a plate was missed. The go2rtc that Home Assistant runs has
+an RTSP server, but it listens on the host's loopback only (`127.0.0.1:18554`, no password), which
+an app cannot reach (checked from an app on a Home Assistant OS test machine), and a camera's stream
+is in it only after a WebRTC offer: not something to build on. WebRTC through Home Assistant's
+WebSocket API (`camera/webrtc/offer`, what its camera card uses) is: on the doorbell five sessions
+gave their first frame in 1.0–2.3 s, 2560 × 1920 at 20 frames a second, no packet lost; on a test
+machine its frames were 0.0–0.1 s behind the same camera's RTSP (by motion). A *generic* camera
+went through FFmpeg inside Home Assistant and lost 6–23 % of its packets (most sessions never got a
+whole key frame): it falls back to snapshots after `RUNTIME["webrtc_first_frame_s"]`, and its users
+have its `rtsp://` address to give instead. aiortc is the client (BSD); with no ICE servers given
+(it would ask Google's STUN server, and Home Assistant offers its own) it talks to Home Assistant
+only. It would decode every frame (a fifth of a core at 2560 × 1920, all day), so its encoded
+frames are taken before its decoder and the stream decodes key frames only until a burst, as for
+RTSP. Inside an app's container (a Home Assistant OS test machine) every session first failed: 6-8 %
+of the packets were dropped and no key frame (about 400 kB, 350 packets at 2560 × 1920) ever came
+whole, while a PC lost under 1 % of the same stream. The container's UDP counters said the
+socket's buffer was full, at exactly 512 kB: aioice sets 256 kB on each socket it opens, after any
+size set before (Linux doubles it). Raised to `RUNTIME["webrtc_receive_buffer"]` where aioice reads
+it, the test machine lost no packet and gave its first key frame in 0.4-1.6 s. While none came,
+the camera is asked for one every second, and a session that gives none is tried again after
+`RUNTIME["webrtc_retry_s"]`; the debug log says per session what came and what was lost. Home Assistant itself loaded about 1–2 % of a core more per session. cryptography 51.0.0 (under pyOpenSSL, which aiortc's DTLS uses) never finished the DTLS handshake with aiortc 1.17.0, so no frame came (aiortc 1.17.2 fixed it): `backend/requirements.txt` pins both, and the whole-session test in `tests/test_webrtc.py` fails on a version that breaks it. Not chosen: ONVIF
+(asking the camera for its RTSP addresses with its password) — with WebRTC, a Home Assistant
+camera needs no address; kept as an idea in §14.
 
 **Speed test** (discussion #71; `engine.benchmark`, tunables `settings.BENCHMARK`). The numbers in the
 model registries are of one desktop CPU, which says little about a NAS or a Raspberry Pi, and a
@@ -633,8 +733,19 @@ finished file back. It measures speed and memory, not quality: that needs a righ
   - State changes of chosen HA entities (WebSocket `subscribe_trigger`, attribute-only changes
     and `unavailable`/`unknown` ignored). `only_states` limits an entity to one new state
     (compared without regard to case).
-  - Optional region change detection: a small greyscale copy of the ROI is compared every
-    *N* seconds; the AI only runs when the difference exceeds a threshold. The frame is decoded
+  - Optional region change detection: a small greyscale copy of the ROI (`CHANGE_SIGNATURE_SIZE`
+    cells a side) is compared every *N* seconds with the last check's; the AI only runs when
+    `triggers.change_share` of its cells changed by more than `CHANGE_CELL_DIFFERENCE`
+    (`imaging.change_score`). It used to be the mean difference over the region, which hid a car:
+    on a doorbell looking down a driveway a car turning in 10-15 m away changed the mean by
+    0.1-0.5 %, far below its 4 %, and only a person close to the camera got over it. Counting the
+    cells that changed a lot is how motion detectors usually work (a threshold per pixel, then the
+    area over it), and on that doorbell (recorded arrivals and an evening of the live stream, dusk
+    into dark) it fired 1-5 s after a car came into view, about 2 s before its plate faced the
+    camera, and never while nothing moved. Light that changes the whole picture a little stays
+    under the cell threshold; a sudden large change (a light switched on) may start one burst of
+    checks, as before. No background model: comparing with the last check is enough to decide
+    whether to check now. The frame is decoded
     only as large as that copy needs (`imaging.decode_for_signature`: a JPEG decodes at 1/2, 1/4 or
     1/8 of its size), four to six times faster than whole, with the same result; history
     thumbnails are decoded the same way.
@@ -733,7 +844,8 @@ match: `m3` with `water` made the value entity disappear without a word), so `mq
 unit as Home Assistant does when that is clear (`m3` → `m³`, `kwh` → `kWh`) and otherwise leaves the
 device class out (a warning in the log). The lists are `settings.HA_DEVICE_CLASS_UNITS`. Units
 without a device class are never touched: those entities exist, with history in their unit.
-Attributes: `read_text`, `rejected`, `last_trigger`. The button is "Read now".
+Attributes: `read_text` (not for a turning dial: its needle moves at every check, so it is only the
+raw reading), `rejected`, `last_trigger`. The button is "Read now".
 Four more entities exist only when chosen under the sensor's Settings → Home Assistant (below): *Raw reading* (`raw`, diagnostic), *Problem* (`problem`, enum of
 `settings.READING_PROBLEMS`, diagnostic), *Accepted (24 h)* (`accepted`, %, diagnostic, kept in
 memory and starting over after a restart) and, for counters only, *Rate* (`rate`: the change over
@@ -750,7 +862,9 @@ Plus one app-wide **VisionState** device with `sensor.visionstate_review_queue` 
 for review; attributes: per-sensor breakdown, `oldest_waiting_since`). The review reminder (§7)
 uses Home Assistant's REST API (`persistent_notification`, `notify`), not MQTT.
 
-Attributes on the state entity: `probabilities`, `top_state`, `trained`, `last_trigger`.
+Attributes on the state entity: `probabilities`, `top_state`, `trained`, `last_trigger`
+(`engine.logic.trigger_for_ha`: what started the last check, without its time or how much of the
+region changed, so that a trigger alone does not make Home Assistant store a new row).
 
 **Sound sensors** have one `binary_sensor` per sound (`mqtt.sound_topics`, unique ID
 `visionstate_<slug>_<sound key>`): `device_class: smoke` for smoke and fire alarms (decided
@@ -1028,16 +1142,31 @@ as a busy database would otherwise stop every sensor, MQTT and the API with it.
   their label, detected class, box and score, and the own labels).
 - Camera credentials are removed from exported URLs; the importer re-enters them.
 - **Readings to share** (`GET /sensors/{id}/reading-export`, Quality tab of a reading sensor),
-  so reading can be improved: the readings checked by hand (newest first), then the ones nobody
-  checked, accepted or rejected (newest first, `"answer": "unchecked"`; never used as labels without a check,
-  see `docs/WHEEL_READER_PLAN.md`), whose frame is kept — each only the region it was read in
+  so reading can be improved: the readings checked by hand, then the rejected ones nobody checked
+  (each newest first), then the accepted ones nobody checked (`"answer": "unchecked"`; never used as labels without a check,
+  see `docs/WHEEL_READER_PLAN.md`), spread over their time when not all fit (a busy meter makes about
+  200 a day: a week of them does not fit, and the newest alone would be one day), whose frame is kept — each only the region it was read in
   plus `export_margin` (the region is kept with every stored reading since 0.7.1b2,
   `probs["roi"]`; older ones are cut with today's region, `"region": "current"`; `"box"`: the
   region inside the image in pixels, as the margin is cut off at the frame's edges). One ZIP of at
   most `READING["export_max_mb"]` (GitHub takes 25 MB per file; about 1,000 readings); the
-  readings that did not fit are counted (`left_out`). `readings.json` (`"format": 7`; 6 had no pointer dials, 5 no `"straightened"`, 4 no `"confidence_rule"`, 3 no `"box"`, 2 left out
+  readings that did not fit are counted (`left_out`).
+  **Only the new ones** (`?new=true`, the button once something was exported): checked readings
+  are kept for ever, so every export of everything repeats them, and fills up with them. Each
+  reading sent is noted with its answer then (`probs["shared"]` = `[read_ok, correct_value]`,
+  written by `bundle.mark_shared` after the file was sent, not when it is made: a download that
+  breaks off marks nothing); an export of the new ones holds those not noted, or answered since
+  (so a reading checked after it was shared goes again, with its answer). In the JSON details, not
+  a column of its own: no database version for it, and deciding on a few columns takes under 0.1 s
+  for 20,000 readings; compared in Python, as SQLite's `json_array()` makes a stored `true` a `1`.
+  The export decides on those columns and reads the rows it writes a few at a time
+  (`READING["export_load_rows"]`): reading every row with its details first took 200 MB of
+  memory for 20,000 readings, too much beside Home Assistant on a Raspberry Pi
+  (`tests/test_reading_export.py` checks it). The images are the time it takes (about 5 ms each on a
+  PC, several times that on a Pi), so an export of the new ones is also the quick one.
+  `readings.json` (`"format": 10`; 9 had no `"ahead"` in a reading with pointer dials, 8 no turning dial's settings, 7 had `"seconds"` from the export's oldest reading, so two exports could not be put together, and no `"only_new"`; 6 had no pointer dials, 5 no `"straightened"`, 4 no `"confidence_rule"`, 3 no `"box"`, 2 left out
   the rejected readings nobody answered, so a sensor's checks could not be replayed: read text, value, rejection reason, confidence, answer, right value, day only and
-  seconds since the oldest reading; per reading the reader id and app version (kept with every
+  seconds since the sensor was made (the same in every export); per reading the reader id and app version (kept with every
   stored reading since 0.7.1b5, null before), whether the picture was greyscale (IR), whether
   the sensor's light was on and the camera picture's size; for the wheel reader each wheel's position, probability (the one the confidence is made
   of, `"confidence_rule"`) and most likely positions, the common shift and the value with the last wheel's fraction; a meter's
@@ -1151,7 +1280,7 @@ is part of backups and needs no restart.
 | **Wheel reader v2** ✅ | Benchmark, `wheels-v2` (cells with context, weakest-wheel confidence) the default for new counters, counters keep the wheel reader they read with, exports say where the region is in each image | 0.10.1 (betas 0.10.1b1–b4) |
 | **Lighter on Home Assistant** ✅ | Far fewer recorder rows and MQTT messages (values sent when they change, pictures and boxes at a change or every few minutes), less CPU per check, RTSP streams kept open during bursts, history keeps the camera's own JPEG, pages rest while hidden | 0.11.0 (betas 0.11.0b1–b2) |
 | **Straightened reading regions** ✅ | A reading sensor's region read upright: four corners with a marked top, any angle and perspective in one step (issue #58; tests read a counter turned 125° and seen at an angle). | 0.13.0 (betas 0.12.0b1–0.13.0b10) |
-| **Pointer dials** ✅ | A water meter's pointer dials placed on its straightened face and read together with the wheels (issue #59; tests read a drawn meter with four dials turned and at an angle, and a real meter with pale, drop-shaped needles). Left: more real meters, at night, and placing dials by hand on a phone — status per step in [`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md) | 0.13.0 (betas 0.12.0b1–0.13.0b10) |
+| **Pointer dials** ✅ | A water meter's pointer dials placed on its straightened face and read together with the wheels (issue #59; tests read a drawn meter with four dials turned and at an angle, and a real meter with pale, drop-shaped needles; a pale pointer under infrared is found by its shape, issue #96). Left: more real meters, at night, and placing dials by hand on a phone — status per step in [`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md) | 0.13.0 (betas 0.12.0b1–0.13.0b10) |
 | **What a sensor has in Home Assistant** ✅ | A Home Assistant tab per sensor (send values, don't send, not in Home Assistant, and which entities), and a snapshot entity per object, with its shape and a new picture when it moves (discussion #62) | 0.13.0 (betas 0.12.0b6–0.13.0b6) |
 | **Speed test** ✅ | Settings → Speed test: AI models measured on the user's own machine with a sensor's camera or microphone, models downloaded for it and deleted again, a report to share, and the threads per AI model to choose (discussion #71) | 0.14.0 (betas 0.14.0b1, b4) |
 | **Sensors on one camera share pictures** ✅ | One picture for every sensor on a camera asking at the same moment, their checks on the moments they have in common (issue #63, with @Docter77) | 0.14.0 (beta 0.14.0b2) |
@@ -1161,6 +1290,9 @@ is part of backups and needs no restart.
 | **One sensor page for every kind** ✅ | The same tabs for every kind, Settings beside Pause in sections with one Save | 0.15.0 (beta 0.15.0b3) |
 | **Licence plates** ✅ | Own cars known by their plate, by their look or both, one list of cars shared by every camera (cars that look the same told apart by their plates), unknown plates read into Home Assistant as one event per visit, a car's look learned from its plate, as many countries as possible — an open plate model and two made for plates (accepted first), a benchmark of 53 plates — [`PLATE_RECOGNITION_PLAN.md`](PLATE_RECOGNITION_PLAN.md) | 0.15.0 (betas 0.15.0b5–b17) |
 | **ESP32 microphones and cameras of our own** ✅ | ESPHome firmware and a guide in the app (boards, wiring, install), a camera set up for what each sensor looks at, its own flash and a light only when it is dark, a microphone that can be a voice assistant too — [`ESP32_PLAN.md`](ESP32_PLAN.md), [`esphome/README.md`](../esphome/README.md) | 0.15.0 (betas 0.15.0b7–b23) |
+| **Turning dials** ✅ | A reading sensor for one dial going round: the flow (ft³/min, L/min, kW …) and *running*, a black needle with print and a counterweight read (a public-domain US gas meter in the tests), checks every few seconds while it turns; US units (gal, ft³, CCF, MCF) for counters. Left: the flow compared with a real meter's counter — [`TURNING_DIAL_PLAN.md`](TURNING_DIAL_PLAN.md) §6 | 0.16.0 (betas 0.16.0b1, b23, b25) |
+| **Faces and plates between the checks** ✅ | A camera's stream kept open (only its key frames decoded until someone comes), faces and plates looked for in it between the checks and in a burst while someone is there, Home Assistant cameras over WebRTC (about a second behind), streams that stall opened again — [`FACE_RECOGNITION_PLAN.md`](FACE_RECOGNITION_PLAN.md), [`PLATE_RECOGNITION_PLAN.md`](PLATE_RECOGNITION_PLAN.md) §11 | 0.16.0 (betas 0.16.0b6–b22) |
+| **Wheel reader v3, pale pointers** ✅ | `wheels-v3` the default for new counters (a wheel caught turning under infrared read right), a wheel with its own crop for unevenly spaced wheels, a pale pointer found under infrared, by day and in a tinted picture (issue #96) — [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) | 0.16.0 (betas 0.16.0b20–b29) |
 | **Better counter readings** | More shared meters, labels, loss and calibration for the next model, later the last value as an expectation — status per step in [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) | planned |
 | **Sound sensors** ✅ | A fourth sensor kind: sounds in a camera's or a microphone's stream, own sounds taught from clips, clips with the camera's video, review questions — status and what is left in [`SOUND_PLAN.md`](SOUND_PLAN.md) §13 | 0.13.0 (betas 0.13.0b1–b10) |
 
@@ -1171,7 +1303,11 @@ less camera traffic (reuse the engine's latest frame in the UI); shared pictures
 light (only with the same camera *and* light: on the same moments, the longest light delay of them,
 the warm-up frames and the checked one shared — today each warms up and checks on its own time, the
 light itself already held together by `lights.py`); burst checks of sensors on one camera on shared
-moments too (today they share when they happen to coincide);
+moments too (today they share when they happen to coincide); ONVIF in the RTSP source (the camera's
+address and password give its stream addresses to pick from: for a camera not in Home Assistant, since
+one in it is read over WebRTC, §6); a sensor's stream rewound when a vehicle first comes (the last
+seconds of packets scanned for its plate) — only if the debug trace shows plates readable before
+the burst started;
 video de-duplication on the ROI instead of the full frame; light theme following Home
 Assistant; mechanical counters beyond [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) and
 [`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md): gauges; several readings per sensor (a sign with

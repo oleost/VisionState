@@ -13,7 +13,7 @@ what is still to check are in [`docs/ESP32_PLAN.md`](../docs/ESP32_PLAN.md).
 | Address | What |
 |---|---|
 | `http://visionstate:<password>@<device>:8081/audio.wav` | the microphone: an endless WAV stream, 16 kHz, mono, 16 bits |
-| `http://visionstate:<password>@<device>:8081/snapshot.jpg` | the camera: a picture taken after the request; `?flash=<ms>`: with the ESP32-CAM's flash, that long after it came on, and the flash off again after it (one already on is left on); `&dark=<0-255>`: only when the picture the camera keeps ready is darker than that (its mean brightness), said in `X-VisionState-Flashed` |
+| `http://visionstate:<password>@<device>:8081/snapshot.jpg` | the camera: a picture taken after the request; `?flash=<ms>`: with the ESP32-CAM's flash, that long after it came on, and the flash off again after it (one already on is left on); `&flash_level=<1-100>`: how strong, in percent of full (35 when not said); `&dark=<0-255>`: only when the picture the camera keeps ready is darker than that (its mean brightness), said in `X-VisionState-Flashed` |
 
 In VisionState, a sound sensor takes the first as its *RTSP or stream* source, and an image
 sensor the second as its *HTTP snapshot URL*. The password is hidden in VisionState's logs and
@@ -70,9 +70,11 @@ version than the app knows. Each version also has a tag of its own that never mo
 would break the files devices have gets a new line, `esphome-v2`, and stays out of v1.
 
 **How the camera is set up** is each VisionState sensor's: its *Camera set-up* (picture size, JPEG
-quality, the camera's clock, exposure and gain ceiling, filled in by a preset) goes with every
-snapshot, `/snapshot.jpg?size=1600x1200&quality=10&clock=20&exposure=auto&gain=4` (`exposure` is
-`auto` or a time in milliseconds, about; `clock` is 20 or 10 MHz; any of them may be left out). The
+quality, the camera's clock, exposure, exposure level and gain ceiling, filled in by a preset) goes with every
+snapshot, `/snapshot.jpg?size=1600x1200&quality=10&clock=20&exposure=auto&gain=4&ae=0` (`exposure` is
+`auto` or a time in milliseconds, about; `clock` is 20 or 10 MHz; `ae` is how bright the automatic
+exposure aims, -2 to 2; any of them may be left out, and an `ae` left out stays as the device's
+file set it, `esp32_camera: ae_level:`). The
 camera is set up so first, throwing away the pictures it kept from before and those taken while it
 settles, and stays so until a snapshot asks otherwise. Every snapshot says that the camera is ours
 and takes these (`X-VisionState-Camera: settings`), how it is set up now
@@ -89,16 +91,19 @@ restarts, set in Home Assistant or in the sensor's settings in VisionState, and 
 `horizontal_mirror` itself gives its orientation there instead, as the choice overrides them.
 
 While new firmware is installed the camera is powered down (`camera_power_down_pin`, the ESP32-CAM's
-power-down pin), so it starts afresh after the restart; and a camera that gives no picture 30 s after
+power-down pin), so it starts afresh after the restart. Meanwhile, and while the device restarts, a
+snapshot is answered at once with 503 (*Firmware is being installed*) instead of waiting for a
+picture that will not come; and a camera that gives no picture 30 s after
 start-up has the device restart once (an ESP32-CAM's OV2640 gave none after an install until it was
 restarted: issue #86).
 
 A picture that came out broken (the camera stopped sending part way, and the driver handed out
 the rest of an older one with it: a strip of picture over grey) is taken again before it is sent.
 Switching takes a few pictures: a new picture size or clock about 0.5 s (1600×1200 at 10 MHz
-about 1 s), a new exposure one picture. The snapshot is always taken after the request, so it is fresh: Home Assistant's camera
-entity gives the picture the camera kept ready after the last fetch instead, as old as the time
-since then.
+about 1 s), a new exposure one picture. The snapshot is always taken after the request, so it is fresh: the picture
+the camera kept ready is thrown away (one per frame buffer; the camera packages keep one), and the
+next is waited for, at most one picture's time. Home Assistant's camera entity gives the picture
+the camera kept ready after the last fetch instead, as old as the time since then.
 
 ## Boards and wiring
 
@@ -351,7 +356,7 @@ answer on a Google Cast speaker chosen with *Answer on*, follow-ups heard after 
 | [`packages/stream-password.yaml`](packages/stream-password.yaml) | the action that tells VisionState the stream's password and the device's address, through Home Assistant (in `common.yaml` and `voice-assistant.yaml`) |
 | [`packages/stream-switch.yaml`](packages/stream-switch.yaml) | *VisionState stream*: the stream on and off on its own, on a device whose microphone is shared |
 | [`packages/mute-pin.yaml`](packages/mute-pin.yaml) | a mute switch on a pin: unwired, the microphone is on |
-| [`packages/camera-esp32-cam.yaml`](packages/camera-esp32-cam.yaml) | the OV2640 and `/snapshot.jpg`, the flash as a light (full at once, no fade) that a snapshot can ask for |
+| [`packages/camera-esp32-cam.yaml`](packages/camera-esp32-cam.yaml) | the OV2640 and `/snapshot.jpg`, the flash as a light (at once, no fade; dimmed fast enough that the picture has no stripes) that a snapshot can ask for, and how strong |
 | [`packages/camera-xiao-esp32s3-sense.yaml`](packages/camera-xiao-esp32s3-sense.yaml) | the XIAO's camera and `/snapshot.jpg` (it has no flash) |
 | [`packages/esp32-cam-microphone.yaml`](packages/esp32-cam-microphone.yaml) | camera and microphone on a plain ESP32: keeps the camera's I2S port free |
 | [`packages/voice-pe.yaml`](packages/voice-pe.yaml), [`packages/atom-voices3r.yaml`](packages/atom-voices3r.yaml) | the stream added to a voice assistant's own configuration, on its microphone |

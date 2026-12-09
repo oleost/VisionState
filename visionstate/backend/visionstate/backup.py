@@ -28,6 +28,7 @@ from typing import BinaryIO
 
 from .bundle import BACKUP_MANIFEST as MANIFEST
 from .bundle import MANIFEST as BUNDLE_MANIFEST
+from .bundle import UNREADABLE, read_member
 from .db import SCHEMA_VERSION, Database
 from .redact import MASK, has_credentials, redact
 from .settings import BACKUP, BACKUP_LEFT_OUT, BACKUP_PARTS, VERSION, Settings
@@ -272,7 +273,7 @@ def read_manifest(archive: zipfile.ZipFile) -> dict:
     info = archive.getinfo(MANIFEST)
     if info.file_size > 5_000_000:
         raise ValueError("backup.json is too large")
-    manifest = json.loads(archive.read(info))
+    manifest = json.loads(read_member(archive, info))
     if not isinstance(manifest, dict) or not isinstance(manifest.get("format"), int):
         raise ValueError("This is not a VisionState backup (bad backup.json)")
     made_by = manifest.get("app_version", "?")
@@ -313,8 +314,11 @@ def stage(settings: Settings, upload: Path) -> Staged:
                     log.warning("Restore: left out %s (not something a backup holds)", info.filename[:200])
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(info) as src, target.open("wb") as dst:
-                shutil.copyfileobj(src, dst, 1024 * 1024)
+            try:
+                with archive.open(info) as src, target.open("wb") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+            except UNREADABLE as err:
+                raise ValueError(f"{info.filename} can not be read: {err or type(err).__name__}") from err
     _keep_known_models(_stage_root(settings, "models_dir") / "models_dir")
     _keep_heads(_stage_root(settings, "heads_dir") / "heads_dir")
     db_path = root / DATABASE

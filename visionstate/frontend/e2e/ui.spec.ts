@@ -5,6 +5,8 @@ import {
   CAMERA_URL,
   COUNTER_BOX,
   COUNTER_URL,
+  DIAL_SENSOR_NAME,
+  DIAL_URL,
   DISPLAY_URL,
   METER_REGION,
   METER_URL,
@@ -25,6 +27,7 @@ import {
   hold,
   hasTouchScreen,
   isTouch,
+  openAppSettings,
   playSirenUntilAsked,
   press,
   seededCounterSensorId,
@@ -52,6 +55,7 @@ async function allPages(request: APIRequestContext): Promise<[string, string, Re
   const objectId = await seededObjectSensorId(request);
   const readingId = await seededReadingSensorId(request);
   const counterId = await seededCounterSensorId(request);
+  const dialId = await seededSensorId(request, DIAL_SENSOR_NAME);
   const faceId = await seededFaceSensorId(request);
   const soundId = (await soundModelInstalled(request)) ? await seededSoundSensorId(request) : null;
   const sound: [string, string, RegExp | string][] = soundId
@@ -99,6 +103,9 @@ async function allPages(request: APIRequestContext): Promise<[string, string, Re
     ['faces-dataset', `sensors/${faceId}/dataset`, 'Shared by every camera that recognises faces'],
     ['people', 'people', 'The people you named by their face'],
     ['counter-settings', `sensors/${counterId}/settings/detect`, 'Number of digits'],
+    ['dial-live', `sensors/${dialId}/live`, 'The dial with the needle that was found drawn on it'],
+    ['dial-settings', `sensors/${dialId}/settings/detect`, 'One turn of the dial is'],
+    ['dial-settings-checks', `sensors/${dialId}/settings/checks`, 'Flow over the last'],
     ['review', 'review', 'Frames the AI was unsure about'],
     ['history-all', 'history', 'What every sensor recorded'],
     ['settings', 'settings', 'AI model'],
@@ -143,8 +150,9 @@ const expectCalm = (counts: Record<string, number>) =>
   expect.soft(Object.entries(counts).filter(([, n]) => n > MAX_PER_PATH), JSON.stringify(counts)).toEqual([]);
 
 test('no page asks the server more often than it polls', async ({ page, request }) => {
-  test.setTimeout(180_000); // every page, 4 s each
-  for (const [name, route, ready] of await allPages(request)) {
+  const pages = await allPages(request);
+  test.setTimeout(pages.length * 6_000); // every page: 4 s counting, the rest loading it
+  for (const [name, route, ready] of pages) {
     await test.step(name, async () => {
       await page.goto(`#/${route}`);
       await expect(page.getByText(ready).first()).toBeVisible();
@@ -509,7 +517,7 @@ test('new object sensor through the wizard', async ({ page, request }, info) => 
   await expect(page.locator('.count.on').first()).toBeVisible({ timeout: 60_000 });
   const sensorId = Number(page.url().match(/sensors\/(\d+)\//)![1]);
   const made = await (await request.get(`api/v1/sensors/${sensorId}`)).json();
-  expect(made.objects.faces).toEqual({ enabled: true, ask_unknown: false });
+  expect(made.objects.faces).toEqual({ enabled: true, ask_unknown: false, burst: true });
   errors.expectNone();
   await page.goto('about:blank');
   await request.delete(`api/v1/sensors/${sensorId}`);
@@ -584,18 +592,24 @@ test('new mechanical counter sensor through the wizard', async ({ page, request 
   const cells = (await preview.getByTestId('digit-cells').boundingBox())!;
   expect(Math.abs(cells.width - box.width * COUNTER_BOX.w)).toBeLessThan(box.width * 0.03);
   await page.getByLabel('Digits after the decimal point').fill('3');
+  // A unit suggests its Home Assistant type, unless it is used for water and gas alike (US units, #97).
+  const haType = page.getByLabel('Home Assistant type');
+  await page.getByLabel('Unit').fill('ft³');
+  await expect(haType).toHaveValue('');
+  await page.getByLabel('Unit').fill('gal');
+  await expect(haType).toHaveValue('water');
   await page.getByLabel('Unit').fill('m³');
   await expect(page.getByText('45.730 m³')).toBeVisible({ timeout: 30_000 });
   // Read by the wheel reader (the default), which reads every field; the text reader instead
   // reads the digits it sees: told there are eight wheels, the seven digits it reads are not accepted.
   const readWith = page.getByLabel('Read with');
-  await expect(readWith).toHaveValue('wheels:wheels-v2');
+  await expect(readWith).toHaveValue('wheels:wheels-v3');
   await readWith.selectOption('ocr');
   await expect(page.getByText(/a turning wheel can be misread/)).toBeVisible();
   await page.getByLabel('Number of digits').fill('8');
   await expect(page.getByText(/digits, not 8/)).toBeVisible({ timeout: 30_000 });
   await page.getByLabel('Number of digits').fill('7');
-  await readWith.selectOption('wheels:wheels-v2');
+  await readWith.selectOption('wheels:wheels-v3');
   await expect(page.getByText('45.730 m³')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText('(reading…)')).toHaveCount(0, { timeout: 30_000 });
   await expectNoHorizontalOverflow(page);
@@ -614,6 +628,110 @@ test('new mechanical counter sensor through the wizard', async ({ page, request 
   errors.expectNone();
   await page.goto('about:blank');
   await request.delete(`api/v1/sensors/${sensorId}`);
+});
+
+test('new turning dial sensor through the wizard: a flow from a needle going round', async ({ page, request }, info) => {
+  const errors = watchErrors(page);
+  await page.goto('#/sensors/new');
+  await page.getByPlaceholder('Garage door').fill('Furnace gas');
+  await press(page.getByText('HTTP snapshot URL'), info);
+  // 3.3 turns a minute: never a whole number of turns between two checks 30 s apart, which looks still.
+  await page.getByLabel('Source URL').fill(DIAL_URL(3.3));
+  await toDetect(page, info);
+
+  // The first read (of a counter, the default) is slow, so the dial is chosen while it is under way:
+  // it must be read again as a dial (CI once showed the counter's "No needle found" for good).
+  await page.route(
+    '**/api/v1/preview/read',
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await press(page.getByRole('radio', { name: /Reading/ }), info);
+  await press(page.getByRole('radio', { name: /Turning dial/ }), info);
+  // A dial gives a flow: no modes to choose, no decimals; the needle is read on the whole picture.
+  await expect(page.getByText('What is the number?')).toHaveCount(0);
+  await expect(page.getByLabel('Digits after the decimal point')).toHaveCount(0);
+  await expect(page.getByText(/The needle points at/)).toBeVisible({ timeout: 60_000 });
+  await page.getByLabel('Amount per turn').fill('2');
+  await page.getByLabel('Unit').fill('ft³');
+  await expect(page.getByText('The flow is given in ft³/min.')).toBeVisible();
+  // As an electricity meter prints it: turns per unit, stored as what one turn is.
+  await page.getByLabel('How the amount is given').selectOption('turns');
+  await page.getByLabel('Turns per unit').fill('4');
+  await page.getByLabel('How the amount is given').selectOption('amount');
+  await expect(page.getByLabel('Amount per turn')).toHaveValue('0.25');
+  await page.getByLabel('Amount per turn').fill('2');
+  await expect(page.getByAltText('The region as the number reader saw it')).toBeVisible();
+  await expect(page.getByText('(reading…)')).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByText(/binary_sensor\..*_running/)).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await expectNoClipping(page, '.btn, .kind, .mode, .card');
+  await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'wizard-dial.png'), fullPage: true });
+
+  await press(page.getByRole('button', { name: 'Next' }), info);
+  // A dial is read often while it turns: the burst is in use without a trigger, and says so.
+  await expect(page.getByText('While it turns')).toBeVisible();
+  await press(page.getByRole('button', { name: 'Create sensor' }), info);
+  await expect(page).toHaveURL(/\/live$/);
+  const sensorId = Number(page.url().match(/sensors\/(\d+)\//)![1]);
+  // 3.3 turns a minute of 2 ft³: about 6.6 ft³/min, and running.
+  await expect(page.locator('.value-card .value')).toHaveText(/ft³\/min$/, { timeout: 90_000 });
+  await expect(page.locator('.value-card .chip', { hasText: 'Running' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/The needle points at/)).toBeVisible();
+  const view = await (await request.get(`api/v1/sensors/${sensorId}`)).json();
+  expect(view.reading.per_turn).toBe(2);
+  expect(Number(view.reading.value)).toBeGreaterThan(4);
+  // Its settings: the flow window instead of a counter's limits.
+  await page.goto(`#/sensors/${sensorId}/settings/checks`);
+  await expect(page.getByLabel('Flow over the last seconds')).toBeVisible();
+  await expect(page.getByLabel('Limit how fast the counter may go up')).toHaveCount(0);
+  await expectNoHorizontalOverflow(page);
+  errors.expectNone();
+  await page.goto('about:blank');
+  await request.delete(`api/v1/sensors/${sensorId}`);
+});
+
+test('individual wheel crop follows unsaved edge edits on the same image', async ({ page, request }, info) => {
+  const roi = await (await request.get(TURNED_COUNTER_REGION(125))).json();
+  const created = await request.post('api/v1/sensors', {
+    data: {
+      name: 'Wheel crop preview', kind: 'reading', source_type: 'http',
+      source: TURNED_COUNTER_URL(45730.4, 125), roi,
+      reading: { mode: 'counter', display: 'counter', digits: 7, straighten: true },
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const { id } = await created.json();
+  try {
+    await page.goto(`#/sensors/${id}/settings/detect`);
+    await pressCentered(page.getByText('Individual wheel crops', { exact: true }), info);
+    const preview = page.getByTestId('wheel-crop-preview');
+    const image = preview.getByRole('img', { name: 'Meter reading region' });
+    const selected = preview.getByTestId('selected-wheel-box');
+    const wheel = preview.getByRole('img', { name: /Enlarged crop of wheel/ });
+    await expect(image).toBeVisible();
+    const frame = await image.getAttribute('src');
+    await page.getByLabel('Wheel (left to right)').selectOption({ label: '5' });
+    await expect(wheel).toHaveAttribute('aria-label', 'Enlarged crop of wheel 5');
+    const original = await wheel.getAttribute('viewBox');
+    const left = page.getByRole('spinbutton', { name: 'Left (%)' });
+    await left.fill('60');
+    await expect(left).toBeFocused();
+    await expect(selected).toHaveAttribute('x', '0.6');
+    await expect(wheel).not.toHaveAttribute('viewBox', original!);
+    await expect(image).toHaveAttribute('src', frame!);
+    await preview.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'wheel-crop.png') });
+    await left.fill('95');
+    await expect(selected).toHaveAttribute('x', '0.6');
+    await pressCentered(page.getByRole('button', { name: 'Reset this wheel' }), info);
+    await expect(wheel).toHaveAttribute('viewBox', original!);
+    await expectNoHorizontalOverflow(page);
+  } finally {
+    await request.delete(`api/v1/sensors/${id}`);
+  }
 });
 
 test('a counter the camera sees turned is read with its region straightened', async ({ page, request }, info) => {
@@ -648,7 +766,7 @@ test('a counter the camera sees turned is read with its region straightened', as
   await expect(fields.locator('.cell')).toHaveCount(7);
   await expect(fields.locator('.divider')).toHaveCount(6);
   const insideRegion = await fields.evaluate((svg) => {
-    const corners = (svg.parentElement!.querySelector('polygon.outline') as SVGPolygonElement).points;
+    const corners = (svg.closest('.roi')!.querySelector('polygon.outline') as SVGPolygonElement).points;
     const inside = (x: number, y: number) => {
       let sign = 0;
       for (let i = 0; i < 4; i++) {
@@ -799,6 +917,44 @@ test('a history frame opens in full', async ({ page, request }, info) => {
   await expectNoHorizontalOverflow(page);
   errors.expectNone();
   await request.patch(`api/v1/sensors/${id}`, { data: { enabled: true } });
+});
+
+test('a face row offers naming only when a face there can be used', async ({ page, request }) => {
+  const errors = watchErrors(page);
+  const id = await seededFaceSensorId(request);
+  // Two face rows as a check records them: a usable face nobody is named for, and the best look of a
+  // visit that showed no usable face (turned away, and smaller ones too small).
+  const face = (problem: string | null, px: number) => ({
+    key: 'person',
+    score: 0.9,
+    box: [0.4, 0.3, 0.6, 0.9],
+    face: { box: [0.45, 0.32, 0.5, 0.4], problem, face_px: px },
+  });
+  const row = (rowId: number, detections: object[]) => ({
+    id: rowId,
+    sensor_id: id,
+    created_at: new Date().toISOString(),
+    state_key: 'person',
+    published_key: 'face',
+    confidence: 0.9,
+    probs: {},
+    is_change: false,
+    review_reason: null,
+    reviewed: false,
+    has_frame: false,
+    detections,
+    read_ok: null,
+    correct_value: null,
+  });
+  await page.route('**/api/v1/history?*', async (route) => {
+    const real = await (await route.fetch()).json();
+    const items = [row(900001, [face(null, 180)]), row(900002, [face('small', 20), face('turned', 51), face('cut', 30)])];
+    await route.fulfill({ json: { ...real, items, total: items.length } });
+  });
+  await page.goto(`#/sensors/${id}/history`);
+  await expect(page.getByText('face seen (tap the person to name them)')).toHaveCount(1);
+  await expect(page.getByText('no usable face (face turned away)')).toBeVisible();
+  errors.expectNone();
 });
 
 test('reading sensor shows its value everywhere', async ({ page, request }) => {
@@ -1495,6 +1651,12 @@ test('rejected readings: review queue and quality tab', async ({ page, request }
     expect(zip.ok()).toBeTruthy();
     expect(zip.headers()['content-disposition']).toContain('visionstate-readings-gas_meter.zip');
     expect((await zip.body()).subarray(0, 2).toString()).toBe('PK');
+    // Exported (sent): next time only what is new, or everything again.
+    await page.reload();
+    const share = page.locator('.share');
+    await expect(share).toContainText('Nothing new since the last export.');
+    await expect(share.getByRole('link', { name: 'All readings' })).toBeVisible();
+    await expect(share.getByRole('link', { name: 'Export new readings' })).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
     await expectNoClipping(page, '.btn, .chip, .card');
     await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'reading-quality-export.png'), fullPage: true });
@@ -1507,6 +1669,12 @@ test('rejected readings: review queue and quality tab', async ({ page, request }
     await page.reload();
     const bar = page.locator('.dismiss');
     await expect(bar).toContainText('1 waiting in the review queue.');
+    // That reading is new since the export: one tap exports only it.
+    await expect(share).toContainText('1 new since the last export.');
+    const newLink = share.getByRole('link', { name: 'Export new readings' });
+    await expect(newLink).toHaveAttribute('href', /new=true/);
+    await expectNoClipping(page, '.btn, .chip, .card');
+    await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'reading-quality-export-new.png'), fullPage: true });
     await expectNoClipping(page, '.btn, .chip, .card');
     await press(bar.getByRole('button', { name: 'Dismiss all' }), info);
     await press(bar.getByRole('button', { name: 'Press again' }), info);
@@ -1602,9 +1770,9 @@ test('the wheel reader shows in Settings and is offered to counters read as text
   request,
 }, info) => {
   const errors = watchErrors(page);
-  await page.goto('#/settings');
+  await openAppSettings(page);
   const wheels = page.getByTestId('wheel-reader');
-  await expect(wheels).toContainText('VisionState wheel reader v2');
+  await expect(wheels).toContainText('VisionState wheel reader v3');
   await expect(wheels.getByRole('link', { name: 'source' })).toHaveAttribute('href', /huggingface\.co/);
   await expect(page.getByText('Wheel reader', { exact: true })).toBeVisible(); // its status row
   await expectNoHorizontalOverflow(page);
@@ -1649,7 +1817,7 @@ test('the wheel reader shows in Settings and is offered to counters read as text
   try {
     await page.goto(`#/sensors/${olderId}/live`);
     const newer = page.getByTestId('try-newer-wheel-reader');
-    await expect(newer).toContainText('VisionState wheel reader v2');
+    await expect(newer).toContainText('VisionState wheel reader v3');
     await expectNoHorizontalOverflow(page);
     await expectNoClipping(page, '.notice');
     await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'live-newer-wheel-reader.png'), fullPage: true });
@@ -1665,7 +1833,7 @@ test('the wheel reader shows in Settings and is offered to counters read as text
 test('a backup of everything is downloaded and restored', async ({ page, request }, info) => {
   test.setTimeout(180_000); // the restore stops and starts every sensor
   const errors = watchErrors(page);
-  await page.goto('#/settings');
+  await openAppSettings(page);
   const card = page.getByTestId('backup');
   await card.scrollIntoViewIfNeeded();
   // Everything ticked, the sensors always; camera passwords only when ticked.
@@ -1674,9 +1842,8 @@ test('a backup of everything is downloaded and restored', async ({ page, request
   await expect(card.getByRole('checkbox', { name: /History/ })).toBeChecked();
   await expect(card.getByRole('checkbox', { name: /Camera passwords/ })).not.toBeChecked();
   const download = card.getByRole('link', { name: /Download backup/ });
-  // The sizes come a moment later and make the lines longer: on a phone that moves the boxes, and
-  // a tap before then can land beside the one meant.
-  await expect(download).toContainText('about');
+  // The sizes came with the page (openAppSettings): they make the lines longer, and on a phone
+  // that moves the boxes, so a tap before then can land beside the one meant.
   await press(card.getByRole('checkbox', { name: /Downloaded AI models/ }), info);
   await expect(download).toHaveAttribute('href', /leave_out=models/);
   await expectNoHorizontalOverflow(page);
@@ -1703,7 +1870,7 @@ test('a backup of everything is downloaded and restored', async ({ page, request
 test('the AI models can be compared, and the teaching and face limits set for all object sensors', async ({ page, request }, info) => {
   const errors = watchErrors(page);
   try {
-    await page.goto('#/settings');
+    await openAppSettings(page);
     await press(page.getByRole('button', { name: 'Compare and manage the models' }), info);
     const compare = page.getByTestId('model-compare');
     await expect(compare.getByText('D-FINE L (most accurate)')).toBeVisible();
@@ -1760,9 +1927,11 @@ test('the AI models can be compared, and the teaching and face limits set for al
 
 test('storage limits can be changed', async ({ page }, info) => {
   const errors = watchErrors(page);
-  await page.goto('#/settings');
-  await expect(page.getByText('History frames', { exact: true })).toBeVisible();
-  await expect(page.getByText('Training images', { exact: true })).toBeVisible();
+  await openAppSettings(page);
+  // "Training images" is a part of the backup too: look in the Storage card only.
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Storage' }) });
+  await expect(card.getByText('History frames', { exact: true })).toBeVisible();
+  await expect(card.getByText('Training images', { exact: true })).toBeVisible();
   const save = page.getByRole('button', { name: 'Save storage limits' });
   await expect(save).toBeDisabled(); // nothing changed yet
   const maxGb = page.getByText('… but at most').locator('xpath=..').locator('input');
@@ -1778,7 +1947,7 @@ test('storage limits can be changed', async ({ page }, info) => {
 test('the review reminder can be set', async ({ page, request }, info) => {
   const errors = watchErrors(page);
   try {
-    await page.goto('#/settings');
+    await openAppSettings(page);
     const card = page.locator('section', { has: page.getByRole('heading', { name: 'Review reminder' }) });
     await expect(card.getByLabel('Remind me in Home Assistant')).toBeChecked(); // on by default
     await expect(card.getByLabel('Remind again while they still wait')).not.toBeChecked();
@@ -1963,6 +2132,16 @@ test('faces: turned on with a confirmation, a person taught from the Live tab, s
   const global = await (await request.get('api/v1/face-limits')).json();
   await expect(own).toHaveAttribute('placeholder', String(global.effective.min_face_px));
   await expectNoClipping(page, '.btn, .card');
+  // Checking more often while someone is there: on by default, turned off and on at once.
+  const faceBurst = card.getByTestId('face-burst');
+  await expect(faceBurst).toBeChecked();
+  for (const on of [false, true]) {
+    await expect(faceBurst).toBeEnabled();
+    await pressCentered(faceBurst, info);
+    await expect
+      .poll(async () => (await (await request.get(`api/v1/sensors/${beach}`)).json()).objects.faces.burst)
+      .toBe(on);
+  }
   await pressCentered(card.getByRole('checkbox', { name: /Recognise faces/ }), info);
   await expect(card.getByRole('button', { name: 'Turn on…' })).toBeVisible();
   // Its toast sits at the bottom of a phone's screen, where the teach sheet's buttons come below.
@@ -2358,7 +2537,7 @@ test('thresholds from the answers: the card on Settings, for a state sensor and 
 
 test('the threads per AI model are chosen with the models, applied without a restart', async ({ page, request }, info) => {
   const errors = watchErrors(page);
-  await page.goto('#/settings');
+  await openAppSettings(page);
   const field = page.getByTestId('inference-threads');
   const select = field.getByRole('combobox', { name: 'Threads per AI model' });
   await expect(select).toHaveValue('0');
@@ -2381,7 +2560,7 @@ test('the speed test: a model measured on a sensor, the sensors paused meanwhile
   test.setTimeout(120_000);
   const errors = watchErrors(page);
   const sensorId = await seededSensorId(request);
-  await page.goto('#/settings');
+  await openAppSettings(page);
   await press(page.getByTestId('speed-test-link').getByRole('link', { name: 'Open the speed test' }), info);
   const form = page.getByTestId('speed-test');
   await form.getByRole('combobox', { name: 'Sensor to test with' }).selectOption(String(sensorId));
@@ -2631,6 +2810,7 @@ test('an ESP32 of ours that Home Assistant has: offered first as the source, its
   await expect(offer).toHaveCount(0);
   await expect(page.getByTestId('light-status')).toContainText("The camera's own flash");
   await expect(page.getByLabel('Flash on before the picture')).toHaveAttribute('max', '10');
+  await expect(page.getByLabel('Flash strength')).toHaveValue('35'); // the default, from GET /config
   await expectNoHorizontalOverflow(page);
   await expectNoClipping(page, '.btn, .cam');
   errors.expectNone();
@@ -2694,7 +2874,11 @@ test('an ESP32 camera of ours: its set-up in the sensor settings, and the camera
     await page.getByLabel('Camera clock').selectOption('20');
     await expect(setup).toHaveValue('');
     await expect(setup.locator('option:checked')).toHaveText('Custom');
+    // With automatic exposure, how bright it aims; it goes with the rest.
+    await expect(page.getByLabel('Exposure level')).toHaveValue('0');
+    await page.getByLabel('Exposure level').selectOption('1');
     await page.getByLabel('Exposure', { exact: true }).selectOption('fixed');
+    await expect(page.getByLabel('Exposure level')).toHaveCount(0); // a fixed exposure aims at nothing
     await page.getByLabel('Exposure time').fill('25');
     await page.getByLabel('Exposure time').blur();
     await press(page.getByRole('button', { name: 'Save changes' }), info);
@@ -2702,9 +2886,9 @@ test('an ESP32 camera of ours: its set-up in the sensor settings, and the camera
     await expect
       .poll(async () => {
         const s = await cameraState();
-        return `${s.size} ${s.quality} ${s.clock} ${s.exposure} ${s.gain}`;
+        return `${s.size} ${s.quality} ${s.clock} ${s.exposure} ${s.gain} ${s.ae}`;
       }, { timeout: 30_000 })
-      .toBe('1600x1200 10 20 25 4');
+      .toBe('1600x1200 10 20 25 4 1');
     await expectNoHorizontalOverflow(page);
     await expectNoClipping(page, '.btn, .card');
 
@@ -2725,6 +2909,7 @@ test('an ESP32 camera of ours: its set-up in the sensor settings, and the camera
     await press(offer.getByRole('button', { name: "Use the camera's flash" }), info);
     await expect(page.getByTestId('light-status')).toContainText('the camera switches it on for each picture itself');
     await expect(page.getByLabel('Flash on before the picture')).toBeVisible();
+    await expect(page.getByLabel('Flash strength')).toHaveValue('35');
     await expectNoHorizontalOverflow(page); // the long id breaks inside its chip
     await press(page.getByRole('button', { name: `Remove ${flash}` }), info);
     const pick = page.getByLabel('Light to switch on');
@@ -2732,6 +2917,7 @@ test('an ESP32 camera of ours: its set-up in the sensor settings, and the camera
     await pick.press('Enter');
     await expect(page.getByTestId('light-status')).toContainText('does not take its pictures from that device');
     await expect(page.getByLabel('Wait before taking the frame')).toBeVisible();
+    await expect(page.getByLabel('Flash strength')).toHaveCount(0); // only for the camera's own flash
     await expect(offer).toContainText(flash); // its own flash still offered
     await expectNoHorizontalOverflow(page);
     await page.unroute('**/api/v1/camera-light');
@@ -2797,6 +2983,8 @@ test('licence plates: turned on after a sheet, a car added, named by its plate o
   await pressCentered(card.getByRole('checkbox', { name: /Report plates of cars I do not know/ }), info);
   await expect(page.getByRole('dialog', { name: 'Report plates of cars you do not know?' })).toBeVisible();
   await press(page.getByRole('button', { name: 'Cancel' }), info);
+  // Closed: a toast ("Car … saved") once covered Cancel at the bottom of a phone's screen.
+  await expect(page.getByRole('dialog', { name: 'Report plates of cars you do not know?' })).toBeHidden();
   await expect(card.getByRole('checkbox', { name: /Report plates of cars I do not know/ })).not.toBeChecked();
 
   // How far off a plate may be when the car's look agrees: saved at once.
@@ -2805,6 +2993,20 @@ test('licence plates: turned on after a sheet, a car added, named by its plate o
     .poll(async () => (await (await request.get(`api/v1/sensors/${id}`)).json()).objects.plates.look_distance)
     .toBe(2);
   await expectNoClipping(page, '.btn, .card');
+  // Checking more often while a car comes: on by default, saved at once when turned off.
+  // (The card is disabled while a change is saved: wait for it before each tap.)
+  const plateBurst = card.getByTestId('plate-burst');
+  await expect(plateBurst).toBeChecked();
+  await expect(plateBurst).toBeEnabled();
+  await pressCentered(plateBurst, info);
+  await expect
+    .poll(async () => (await (await request.get(`api/v1/sensors/${id}`)).json()).objects.plates.burst)
+    .toBe(false);
+  await expect(plateBurst).toBeEnabled();
+  await pressCentered(plateBurst, info);
+  await expect
+    .poll(async () => (await (await request.get(`api/v1/sensors/${id}`)).json()).objects.plates.burst)
+    .toBe(true);
 
   // The Live tab: the plate read and whose car it is; the car is an entity of the sensor.
   await page.goto(`#/sensors/${id}/live`);
@@ -2825,6 +3027,9 @@ test('licence plates: turned on after a sheet, a car added, named by its plate o
 
   // A second car of the same look: the first stands for the look, its plate moves to a car under it.
   await page.goto(`#/sensors/${id}/settings/detect`);
+  // The test photo is small (640×534; the car fills it): the card warns that plates need a larger picture.
+  await expect(card.getByTestId('plates-small-frame')).toContainText('640×534');
+  await expectNoHorizontalOverflow(page);
   await pressCentered(card.getByRole('button', { name: 'Add a car' }), info);
   await card.getByPlaceholder('Our car').fill(`${carName} 2`);
   await card.getByPlaceholder('AB 12345').fill(plate.replace('VS', 'EL')); // its own on every device
@@ -2848,7 +3053,7 @@ test('licence plates: turned on after a sheet, a car added, named by its plate o
 });
 
 test('a plate model that states no licence is chosen only after accepting that', async ({ page }, info) => {
-  await page.goto('#/settings');
+  await openAppSettings(page);
   const select = page.getByRole('combobox', { name: 'Licence plates (object sensors)' });
   await select.scrollIntoViewIfNeeded();
   const options = await select.locator('option').allTextContents();

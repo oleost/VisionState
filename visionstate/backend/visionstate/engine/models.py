@@ -12,10 +12,10 @@ from sqlalchemy import select
 
 from .. import backbones, detectors, imaging, readers, timing
 from ..db import Sensor
-from ..dials import read_needles
+from ..dials import read_needles, read_turning
 from ..readers import uses_wheels, wheel_reader_of
 from ..redact import redact
-from ..settings import DETECTION, KIND_OBJECTS, KIND_READING, KIND_STATES, merge_reading
+from ..settings import DETECTION, KIND_OBJECTS, KIND_READING, KIND_STATES, READING, merge_reading
 from .base import RuntimeBase
 from .logic import filter_detections
 from .training import TrainingMixin
@@ -33,6 +33,7 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
 
     async def load_embedder(self, backbone_id: str) -> None:
         spec = backbones.BACKBONES.get(backbone_id) or backbones.BACKBONES[backbones.DEFAULT_BACKBONE]
+        self.backbone_chosen = spec.id
         path = self.model_path(spec)
         if path is None:
             path = await asyncio.to_thread(backbones.download, spec, self.settings.models_dir)
@@ -41,7 +42,14 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
         log.info("Backbone %s loaded", spec.id)
 
     async def set_backbone(self, backbone_id: str) -> None:
-        await self.load_embedder(backbone_id)
+        before = self.backbone_chosen
+        try:
+            await self.load_embedder(backbone_id)
+        except BaseException:
+            # Not chosen: the database keeps the one before, and so do the limits judged by it
+            # (backbone_id) when no backbone is loaded.
+            self.backbone_chosen = before
+            raise
         await asyncio.to_thread(backbones.release_memory)
         await asyncio.to_thread(self.db.set_setting, "backbone", backbone_id)
         for sensor_id in await asyncio.to_thread(self._sensor_ids, KIND_STATES):
@@ -174,15 +182,25 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
                 log.info("Wheel reader %s released", reader_id)
 
     async def read_number(
-        self, image: Image.Image, roi: dict | None, reading: dict
+        self, image: Image.Image, roi: dict | None, reading: dict, ahead: tuple[int, int] | None = None
     ) -> tuple[readers.Text, Image.Image]:
         """Read the region of ``image``; returns the text and the image the reader used.
 
         The text's ``details`` name the reader that read it (``reader``). A straightened region
         (``reading["straighten"]``) is read upright: the readers get it already straightened. A
         counter's pointer dials (``reading["dials"]``) are read from the whole frame first: they lie
-        around the region, in the plane it is read in."""
+        around the region, in the plane it is read in. A turning dial (``"dial"`` display) is its
+        needle: the position as the text, the needle as found drawn on the dial as the image. ``ahead``:
+        how far a counter's last wheel may be ahead of its first dial, as the sensor learned it
+        (readers.wheel_lead; the default when None)."""
         straightened = bool(reading.get("straighten")) and imaging.region_corners(roi) is not None
+        if reading.get("display") == "dial":
+            # A turning dial: its needle's position as the text ("4.7"), how sure as the score.
+            needle = await asyncio.to_thread(read_turning, image, roi, reading, straightened)
+            found = needle.position is not None
+            details = {"reader": "needle", "needle": needle.position, "certainty": needle.certainty}
+            text = readers.Text(f"{needle.position:.1f}" if found else "", needle.certainty if found else 0.0, details)
+            return text, needle.image.resize((READING["dial_size"] * 2,) * 2)
         if uses_wheels(reading):
             wheels = await self.ensure_wheel_reader(wheel_reader_of(reading))
             needles = await asyncio.to_thread(read_needles, image, roi, reading, straightened)
@@ -196,6 +214,8 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
                     int(reading["digits"]),
                     box,
                     needles,
+                    reading.get("wheel_boxes"),
+                    ahead,
                 )
             return replace(text, details={"reader": wheels.spec.id, **(text.details or {})}), used
         region = await asyncio.to_thread(imaging.region_image, image, roi, straightened)

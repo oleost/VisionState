@@ -29,7 +29,7 @@
   import TeachLimitsEditor from '../../lib/components/TeachLimitsEditor.svelte';
   import TriggersEditor from '../../lib/components/TriggersEditor.svelte';
   import { isObjectSensor, objectName, objectPicker } from '../../lib/objects';
-  import { extraDigits, isReadingSensor, valueDecimals } from '../../lib/reading';
+  import { extraDigits, isReadingSensor, readingUnit, valueDecimals } from '../../lib/reading';
   import { toPoints, toRectangle } from '../../lib/roi';
   import { go, href, paths } from '../../lib/router.svelte';
   import { isSoundSensor } from '../../lib/sound';
@@ -129,7 +129,7 @@
     dialBusy = true;
     dialError = '';
     try {
-      dialPreview = await api.previewRead(sourceType, source, roi, $state.snapshot(reading));
+      dialPreview = await api.previewRead(sourceType, source, roi, $state.snapshot(reading), sensor.id);
     } catch (err) {
       dialError = (err as Error).message;
     } finally {
@@ -154,7 +154,9 @@
       .join(' · '),
     region: roi ? 'Part of the picture' : 'The whole picture',
     detect: readingSensor
-      ? `${reading.digits} digits${reading.unit ? ` · ${reading.unit}` : ''}`
+      ? reading.display === 'dial'
+        ? `Turning dial · ${readingUnit(reading)}`
+        : `${reading.digits} digits${reading.unit ? ` · ${reading.unit}` : ''}`
       : objectSensor
         ? short(classes.map((c) => objectName(c, sensor.objects?.custom ?? [])))
         : soundSensor
@@ -317,14 +319,18 @@
         {#if readingSensor}<StraightenSwitch bind:checked={reading.straighten} counter={reading.display === 'counter'} />{/if}
         <p class="small muted">
           {straightened
-            ? 'Put its four corners on the corners of the display or counter, the edge marked Top at its top; it is read upright.'
+            ? reading.display === 'dial'
+              ? 'Put its four corners round the whole dial, its circle touching the sides, the edge marked Top at its top; it is read upright.'
+              : 'Put its four corners on the corners of the display or counter, the edge marked Top at its top; it is read upright.'
             : 'Drag to draw a new box, move it, or shape it with corners.'}
           {straightened ? '' : objectSensor
             ? 'An object counts when it stands inside it (the bottom of its box).'
             : readingSensor
               ? reading.display === 'counter'
                 ? 'Cover the wheels from the first to the last, so each field holds one wheel. A little room above and below is fine.'
-                : 'Draw it tightly around the digits only — no labels or units.'
+                : reading.display === 'dial'
+                  ? 'Draw a square round the whole dial, its circle touching the sides.'
+                  : 'Draw it tightly around the digits only — no labels or units.'
               : 'Changing it retrains the model.'}
         </p>
         <div class="frame">
@@ -337,7 +343,9 @@
             interval={10_000}
             light={triggers.light_entity ? { entity: triggers.light_entity, delay: triggers.light_delay_s } : null}
           >
-            {#if readingSensor && reading.display === 'counter'}<DigitCells {roi} digits={reading.digits} whole={reading.counter_reader === 'wheels'} {straightened} />{/if}
+            {#snippet overlay()}
+              {#if readingSensor && reading.display === 'counter'}<DigitCells {roi} digits={reading.digits} whole={reading.counter_reader === 'wheels'} wheelBoxes={reading.wheel_boxes} {straightened} />{/if}
+            {/snippet}
           </LiveFrame>
         </div>
         {/if}
@@ -347,7 +355,7 @@
       {#if shown === 'detect'}
     {#if readingSensor}
       <section class="card pad col">
-        <ReadingEditor bind:value={reading} seen={sensor.reading?.last?.text} />
+        <ReadingEditor bind:value={reading} seen={sensor.reading?.last?.text} {sourceType} {source} {roi} />
       </section>
     {:else if objectSensor}
       <section class="card pad col">
@@ -404,7 +412,12 @@
     {#if !soundSensor}
     <section class="card pad col">
       <h3>When to check</h3>
-      <TriggersEditor bind:triggers bind:interval_s liveScore={sensor.live.change_score} />
+      <TriggersEditor
+        bind:triggers
+        bind:interval_s
+        liveScore={sensor.live.change_score}
+        turning={readingSensor && reading.display === 'dial'}
+      />
     </section>
 
     <section class="card pad col">
@@ -421,6 +434,7 @@
           limit={sensor.reading?.limit ?? null}
           bind:spotRate={reading.spot_rate}
           bind:rateWindow={reading.rate_window_min}
+          bind:flowWindow={reading.flow_window_s}
           mode={reading.mode}
           unit={reading.unit}
           decimals={valueDecimals(reading)}

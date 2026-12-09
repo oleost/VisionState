@@ -20,7 +20,7 @@ import math
 import re
 import threading
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -262,6 +262,7 @@ def decode(probs: np.ndarray, chars: list[str]) -> Text:
 
 
 WHEEL_CONFIDENCES = ("mean", "weakest")  # see WheelReader.confidence
+WHEEL_BINS = 100  # positions around a wheel: 0.1 of a digit each (the decode and lead_sample count so)
 
 
 @dataclass(frozen=True)
@@ -298,6 +299,8 @@ class WheelReaderSpec:
             raise ValueError(f"Wheel reader {self.id}: unknown confidence {self.confidence!r}")
         if self.context < 0 or (self.context > 0) != (self.context_width > 0):
             raise ValueError(f"Wheel reader {self.id}: context and context_width go together")
+        if self.bins != WHEEL_BINS:  # the decode and the dials take a bin as 0.1 of a digit
+            raise ValueError(f"Wheel reader {self.id}: {self.bins} bins, the decoding needs {WHEEL_BINS}")
 
 
 def load_wheel_registry() -> tuple[str, dict[str, WheelReaderSpec]]:
@@ -329,6 +332,7 @@ def load_wheel_registry() -> tuple[str, dict[str, WheelReaderSpec]]:
 
 # A region in a frame in pixels: left, top, right, bottom.
 Pixels = tuple[int, int, int, int]
+WheelBox = tuple[float, float, float, float]
 
 DEFAULT_WHEEL_READER, WHEEL_READERS = load_wheel_registry()
 
@@ -344,8 +348,22 @@ def wheel_reader_of(reading: dict) -> str:
     return chosen if chosen in WHEEL_READERS else DEFAULT_WHEEL_READER
 
 
-def wheel_cells(image: Image.Image, digits: int, width: int, height: int) -> np.ndarray:
-    """The region split into ``digits`` equal cells, each as the wheel model sees it.
+def wheel_box_pixels(region: Pixels, coords: WheelBox) -> Pixels:
+    """A wheel's own crop (``coords``: left, top, right, bottom as parts of the region) in pixels
+    of ``region``, at least one pixel wide and high."""
+    x0, y0, x1, y1 = region
+    left, top, right, bottom = coords
+    width, height = x1 - x0, y1 - y0
+    a = min(x1 - 1, x0 + round(left * width))
+    b = min(y1 - 1, y0 + round(top * height))
+    return a, b, max(a + 1, x0 + round(right * width)), max(b + 1, y0 + round(bottom * height))
+
+
+def wheel_cells(
+    image: Image.Image, digits: int, width: int, height: int, wheel_boxes: Mapping[str, WheelBox] | None = None
+) -> np.ndarray:
+    """The region split into ``digits`` equal cells, each as the wheel model sees it; a wheel
+    in ``wheel_boxes`` (its index as text) is cut with its own crop instead (wheel_box_pixels).
 
     Grey from the darkest colour channel (coloured wheels look like black ones), scaled to
     ``width`` x ``height`` and stretched to full contrast; float32 in 0..1, cells x height x width.
@@ -354,17 +372,30 @@ def wheel_cells(image: Image.Image, digits: int, width: int, height: int) -> np.
     cell = grey.width / max(1, digits)
     out = []
     for i in range(max(1, digits)):
-        part = grey.crop((round(i * cell), 0, max(round(i * cell) + 1, round((i + 1) * cell)), grey.height))
+        custom = wheel_boxes.get(str(i)) if wheel_boxes else None
+        bounds = (
+            wheel_box_pixels((0, 0, *grey.size), custom)
+            if custom is not None
+            else (round(i * cell), 0, max(round(i * cell) + 1, round((i + 1) * cell)), grey.height)
+        )
+        part = grey.crop(bounds)
         part = ImageOps.autocontrast(part.resize((width, height), Image.Resampling.BILINEAR), cutoff=1)
         out.append(np.asarray(part, dtype=np.float32) / 255.0)
     return np.stack(out)
 
 
 def wheel_context_cells(
-    image: Image.Image, box: Pixels, digits: int, width: int, height: int, context: float
+    image: Image.Image,
+    box: Pixels,
+    digits: int,
+    width: int,
+    height: int,
+    context: float,
+    wheel_boxes: Mapping[str, WheelBox] | None = None,
 ) -> np.ndarray:
     """The region ``box`` (pixels in ``image``) split into ``digits`` equal cells, each with
-    ``context`` of a cell on both sides, as the wheel model sees them.
+    ``context`` of a cell on both sides, as the wheel model sees them. A wheel with its own crop
+    (``wheel_boxes``) is cut with it, with ``context`` of its own width on both sides.
 
     The context comes from the picture around the region (beyond the picture's edge, the edge
     is repeated), so a wheel the region cuts is still seen whole. Grey, scale and contrast as
@@ -373,14 +404,25 @@ def wheel_context_cells(
     x0, y0, x1, y1 = box
     count = max(1, digits)
     cell = (x1 - x0) / count
-    pad = math.ceil(cell * context) + 2
+    custom_pixels = {i: wheel_box_pixels(box, coords) for i, coords in (wheel_boxes or {}).items()}
+    default_pad = math.ceil(cell * context) + 2
+    widest = max((right - left for left, _, right, _ in custom_pixels.values()), default=cell)
+    pad = max(default_pad, math.ceil(widest * context) + 2)
     grey = np.pad(np.asarray(image.convert("RGB")).min(axis=2), ((0, 0), (pad, pad)), mode="edge")
     wide = Image.fromarray(grey)
     out = []
     for i in range(count):
-        a = round(x0 + (i - context) * cell + pad)
-        b = max(a + 1, round(x0 + (i + 1 + context) * cell + pad))
-        part = wide.crop((a, y0, b, max(y0 + 1, y1)))
+        if (custom := custom_pixels.get(str(i))) is not None:
+            left, top, right, bottom = custom
+            margin = (right - left) * context
+            own_pad = math.ceil(margin) + 2
+            a = round(left - margin + own_pad) + (pad - own_pad)
+            b = round(right + margin + own_pad) + (pad - own_pad)
+        else:
+            a = round(x0 + (i - context) * cell + default_pad) + (pad - default_pad)
+            b = round(x0 + (i + 1 + context) * cell + default_pad) + (pad - default_pad)
+            top, bottom = y0, y1
+        part = wide.crop((a, top, max(a + 1, b), max(top + 1, bottom)))
         part = ImageOps.autocontrast(part.resize((width, height), Image.Resampling.BILINEAR), cutoff=1)
         out.append(np.asarray(part, dtype=np.float32) / 255.0)
     return np.stack(out)
@@ -478,22 +520,67 @@ def wheel_details(
 
 
 @functools.cache
-def dial_wheel_weights(bins: int) -> np.ndarray:
+def dial_wheel_weights(bins: int, ahead: tuple[int, int] | None = None) -> np.ndarray:
     """How much a wheel seen at a position (columns) counts for a place in the value (rows) on a
     counter with pointer dials, whose needles say the fraction better than the wheel does. A wheel
-    follows its fraction, up to ``READING["dial_wheel_slack_bins"]`` behind it and
-    ``dial_wheel_ahead_bins`` ahead; or it stands on its digit until the dial is nearly round,
-    which counts ``dial_wheel_stand_weight``, so a wheel that could be either follows."""
+    follows its fraction, up to ``READING["dial_wheel_slack_bins"]`` behind it and ``ahead`` bins
+    ahead (before and from ``dial_wheel_exact_from`` tenths of a digit on: ``wheel_lead``); or it
+    stands on its digit until the dial is nearly round, which counts ``dial_wheel_stand_weight``,
+    so a wheel that could be either follows."""
+    early, late = ahead or default_lead()
     tenth = bins // 10
     behind = READING["dial_wheel_slack_bins"]
     weights = np.zeros((bins, bins))
     for place in range(bins):
         digit = place - place % tenth
-        ahead = 0 if place % tenth >= READING["dial_wheel_exact_from"] else READING["dial_wheel_ahead_bins"]
+        front = late if place % tenth >= READING["dial_wheel_exact_from"] else early
         low = digit - READING["wheel_slack_bins"]
-        weights[place, np.arange(low, place + ahead + 1) % bins] = READING["dial_wheel_stand_weight"]
-        weights[place, np.arange(place - behind, place + ahead + 1) % bins] = 1.0
+        weights[place, np.arange(low, place + front + 1) % bins] = READING["dial_wheel_stand_weight"]
+        weights[place, np.arange(place - behind, place + front + 1) % bins] = 1.0
     return weights
+
+
+def default_lead() -> tuple[int, int]:
+    """How far (bins) a last wheel may be ahead of where the ×0.1 dial puts it, before and from
+    ``READING["dial_wheel_exact_from"]`` tenths of a digit on, until its meter learned it (``wheel_lead``)."""
+    return READING["dial_wheel_ahead_bins"], 0
+
+
+def lead_sample(text: str, wheels: dict, digits: int) -> int | None:
+    """What one accepted reading of a counter with pointer dials says about its last wheel: how many
+    bins it was seen further ahead of where the value puts it than ``default_lead`` allows there
+    (before or from ``READING["dial_wheel_exact_from"]`` tenths of a digit; within it: 0 or less). None
+    when the ×0.1 dial's needle was not clear (``dial_wheel_lead_certainty``) or the reading says too
+    little."""
+    rows = wheels.get("per_wheel") or []
+    if not text.isdigit() or len(text) <= digits or len(rows) <= digits:
+        return None
+    needle = rows[digits]
+    if needle.get("needle") is None or (needle.get("certainty") or 0.0) < READING["dial_wheel_lead_certainty"]:
+        return None
+    tenth = int(text[digits])
+    seen = round((rows[digits - 1]["top"][0][0] - wheels.get("shift", 0.0)) * 10)
+    ahead = (seen - int(text[digits - 1]) * 10 - tenth + 50) % 100 - 50
+    early, late = default_lead()
+    return ahead - (late if tenth >= READING["dial_wheel_exact_from"] else early)
+
+
+def wheel_lead(samples: Sequence[int]) -> tuple[int, int]:
+    """How far a meter's last wheel may be ahead of its ×0.1 dial (bins, before and from
+    ``dial_wheel_exact_from``), learned from its accepted readings (``lead_sample``: how much further
+    ahead than the default each was seen). Meters differ: on some the wheel lags the dial, on others it
+    gets to the next digit early (docs/POINTER_DIAL_PLAN.md). Once there are ``dial_wheel_lead_min``
+    of them, the default grows by the fewest bins that leave at most ``dial_wheel_lead_outside`` of
+    them further ahead (at most ``dial_wheel_lead_max`` ahead); never less than ``default_lead``. A
+    meter whose wheel is seen ahead is no meter whose wheel stands on its digit until the dial is
+    round, which the default guards against near the end of a digit."""
+    early, late = default_lead()
+    if len(samples) < READING["dial_wheel_lead_min"]:
+        return early, late
+    offs = sorted(samples)
+    more = max(0, offs[len(offs) - 1 - int(READING["dial_wheel_lead_outside"] * len(offs))])
+    top = READING["dial_wheel_lead_max"]
+    return min(early + more, max(early, top)), min(late + more, max(late, top - (early - late)))
 
 
 class WheelReader:
@@ -514,19 +601,34 @@ class WheelReader:
             raise ValueError(f"Wheel reader {spec.id}: the model takes {len(self.input_names)} inputs")
         self._lock = threading.Lock()
 
-    def inputs(self, image: Image.Image, digits: int, box: Pixels | None = None) -> list[np.ndarray]:
+    def inputs(
+        self,
+        image: Image.Image,
+        digits: int,
+        box: Pixels | None = None,
+        wheel_boxes: Mapping[str, WheelBox] | None = None,
+    ) -> list[np.ndarray]:
         """What the model is given: the cells, and with context the cells with their neighbours
         (each cells x height x width, 0..1)."""
         h = self.spec.cell_height
-        out = [wheel_cells(image.crop(box) if box else image, digits, self.spec.cell_width, h)]
+        out = [wheel_cells(image.crop(box) if box else image, digits, self.spec.cell_width, h, wheel_boxes)]
         if self.spec.context:
             whole = box or (0, 0, *image.size)
-            out.append(wheel_context_cells(image, whole, digits, self.spec.context_width, h, self.spec.context))
+            out.append(
+                wheel_context_cells(image, whole, digits, self.spec.context_width, h, self.spec.context, wheel_boxes)
+            )
         return out
 
-    def probabilities(self, image: Image.Image, digits: int, box: Pixels | None = None) -> np.ndarray:
+    def probabilities(
+        self,
+        image: Image.Image,
+        digits: int,
+        box: Pixels | None = None,
+        wheel_boxes: Mapping[str, WheelBox] | None = None,
+    ) -> np.ndarray:
         """The model's probability of every wheel's position (wheels x bins)."""
-        feed = {name: x[:, None] for name, x in zip(self.input_names, self.inputs(image, digits, box), strict=True)}
+        inputs = self.inputs(image, digits, box, wheel_boxes)
+        feed = {name: x[:, None] for name, x in zip(self.input_names, inputs, strict=True)}
         with self._lock:
             out = self.session.run([self.output_name], feed)
         logits = np.asarray(out[0], dtype=np.float64)
@@ -551,6 +653,8 @@ class WheelReader:
         digits: int,
         box: Pixels | None = None,
         needles: Sequence[dials.Needle] = (),
+        wheel_boxes: Mapping[str, WheelBox] | None = None,
+        ahead: tuple[int, int] | None = None,
     ) -> tuple[Text, Image.Image]:
         """Read ``digits`` wheels; returns the read and the cells used.
 
@@ -565,9 +669,11 @@ class WheelReader:
         A wheel says which digit it is on, but its tenth less exactly than a needle does (on real
         meters it lags the needle by a steady part of a digit, or stands on its digit until the
         dial is nearly round), so with dials the wheels count as ``dial_wheel_weights`` says and a
-        needle is not pulled off its number.
+        needle is not pulled off its number. ``ahead``: how far the meter's last wheel may be ahead of
+        its dial (``wheel_lead``; ``default_lead`` when None).
         """
-        probs = self.probabilities(image, digits, box)
+        ahead = ahead or default_lead()
+        probs = self.probabilities(image, digits, box, wheel_boxes)
         logp = self.with_slack(probs)
         extra = len(needles)
         bins = probs.shape[1]
@@ -580,11 +686,12 @@ class WheelReader:
             # The wheels at rest say how far the region is off, not the last one, which may be
             # turning: shifted to fit the needle, a wheel standing on 9 would pass for one on 8.8.
             tenth = bins // 10
-            fit = {s: logp[: digits - 1, s % tenth :: tenth].max(axis=1).sum() - abs(s) for s in shifts}
+            cost = READING["dial_wheel_fit_penalty"]
+            fit = {s: logp[: digits - 1, s % tenth :: tenth].max(axis=1).sum() - cost * abs(s) for s in shifts}
             shifts = [max(shifts, key=lambda s: fit[s])]
         for shift in shifts:
             if extra:  # shifted before the weights: which place a position fits depends on its digit
-                seen = np.log(np.maximum(np.roll(probs, -shift, axis=1) @ dial_wheel_weights(bins).T, 1e-12))
+                seen = np.log(np.maximum(np.roll(probs, -shift, axis=1) @ dial_wheel_weights(bins, ahead).T, 1e-12))
             else:
                 seen = np.roll(logp, -shift, axis=1)
             rows = np.concatenate([seen, dial_logp])  # the dials are not shifted
@@ -599,7 +706,7 @@ class WheelReader:
         else:
             shown, number = digits, math.floor(value + 0.5) % 10**digits
         if extra:  # a wheel's share: all of it that fits where the value puts it, however it moves
-            fits = dial_wheel_weights(bins) > 0
+            fits = dial_wheel_weights(bins, ahead) > 0
             fits = fits | np.roll(fits, READING["dial_wheel_ahead_bins"], axis=1)
             p = [float(probs[k, np.roll(fits[b], shift)].sum()) for k, b in enumerate(at[:digits])]
         else:
@@ -612,12 +719,23 @@ class WheelReader:
         dial_p = [
             min(1.0, float(dial_probs[k, (b + near) % bins].sum()) * needles[k].ends) for k, b in enumerate(at[digits:])
         ]
-        wheel_score = sum(float(logp[k, (b + shift) % bins]) for k, b in enumerate(at[:digits]))
+        # With dials, a wheel counts with all of it that fits where the value puts it (``p``): one
+        # still on its digit while the dial is nearly round is where it may be, not unsure.
+        if extra:
+            wheel_score = sum(math.log(max(share, 1e-12)) for share in p)
+        else:
+            wheel_score = sum(float(logp[k, (b + shift) % bins]) for k, b in enumerate(at[:digits]))
         wheel_score -= READING["wheel_shift_penalty"] * abs(shift)
         confidence = self.confidence(wheel_score, p) * min(dial_p, default=1.0)
+        if extra:
+            # A needle says the last wheel's tenth, not its digit: one wheel torn between two digits
+            # (a 0 that looks like a 6) is never hidden by the clear ones, whatever the reader's rule.
+            confidence = min(confidence, *p)
         p += dial_p
         all_probs = np.concatenate([probs, dial_probs])
         details = wheel_details(all_probs, p, self.spec.confidence, value, score, at, shift, digits)
+        if extra:
+            details["ahead"] = list(ahead)
         for row, needle, b in zip(details["per_wheel"][digits:], needles, at[digits:], strict=True):
             row["needle"] = needle.position  # where the needle was found (None: no needle seen)
             if needle.ends == 2 and needle.position is not None:
@@ -626,7 +744,7 @@ class WheelReader:
                 row["needle"] = min(needle.position, other, key=lambda x: abs((x - b / 10 + 5) % 10 - 5))
             row["certainty"] = needle.certainty
         text = Text(f"{number:0{shown}d}", confidence, {"wheels": details})
-        return text, self.cells_image(image, digits, box, [n.image for n in needles])
+        return text, self.cells_image(image, digits, box, [n.image for n in needles], wheel_boxes)
 
     def wheel_p(self, probs: np.ndarray, logp: np.ndarray, at: list[int], shift: int) -> list[float]:
         """Every wheel's probability at where the value puts it, as the confidence counts it:
@@ -647,14 +765,21 @@ class WheelReader:
         return min(p)
 
     def cells_image(
-        self, image: Image.Image, digits: int, box: Pixels | None = None, dials: Sequence[Image.Image] = ()
+        self,
+        image: Image.Image,
+        digits: int,
+        box: Pixels | None = None,
+        dials: Sequence[Image.Image] = (),
+        wheel_boxes: Mapping[str, WheelBox] | None = None,
     ) -> Image.Image:
         """The cells side by side as the model sees them (for the "what the reader saw" image):
         one wheel per field, so a region that cuts the wheels wrong shows. A model with context
         also sees the neighbours around each cell; they are left out here, as they would look
         like every wheel twice. Pointer dials follow, each with the needle that was found drawn on it."""
         crop = image.crop(box) if box else image
-        cells = (wheel_cells(crop, digits, self.spec.cell_width, self.spec.cell_height) * 255).astype(np.uint8)
+        cells = (wheel_cells(crop, digits, self.spec.cell_width, self.spec.cell_height, wheel_boxes) * 255).astype(
+            np.uint8
+        )
         gap = 2
         h, w = cells.shape[1:]
         line = Image.new("L", (len(cells) * (w + gap) - gap, h), 255)
@@ -696,9 +821,9 @@ def settle_turning_wheel(text: Text, last: float | None, settings: dict) -> Text
     number = int(text.text)
     unit = 10**extra
     tenth = (number // (unit // 10)) % 10
-    seen = wheels["per_wheel"][digits - 1]["top"][0][0] - wheels["shift"]
-    digit = round(seen)
-    if tenth < READING["dial_wheel_exact_from"] or abs(seen - digit) > READING["wheel_slack_bins"] / 10:
+    seen = round((wheels["per_wheel"][digits - 1]["top"][0][0] - wheels["shift"]) * 10)  # in bins
+    digit = round(seen / 10)
+    if tenth < READING["dial_wheel_exact_from"] or abs(seen - digit * 10) > READING["wheel_slack_bins"]:
         return text
     shown = (number // unit) % 10
     if shown == digit % 10:
@@ -711,12 +836,12 @@ def settle_turning_wheel(text: Text, last: float | None, settings: dict) -> Text
         return replace(text, score=min(text.score, READING["dial_wheel_undecided_score"]))
     if other < 0 or other >= 10 ** (digits + extra):
         return text
-    scale = 10 ** -value_decimals(settings)
-    if abs(other * scale - last) >= abs(number * scale - last):
+    steps = round(last * 10 ** value_decimals(settings))  # the last value in steps of the last digit
+    if abs(other - steps) >= abs(number - steps):
         return text
     # A counter does not go down: never lower it to below the last value (a tenth of a wheel's
     # digit under it: the needles jitter). A last value held back by the limit is not pulled further.
-    if other < number and other * scale < last - unit * scale / 10:
+    if other < number and other < steps - unit // 10:
         return text
     details = {**wheels, "value": round(wheels["value"] + other - number, 1), "by_last_value": True}
     return replace(text, text=f"{other:0{digits + extra}d}", details={**found, "wheels": details})
@@ -839,6 +964,23 @@ def counter_rate(samples: deque[tuple[float, float]], now: float, window_s: floa
     if t1 - t0 < min_span_s:
         return None
     return max(0.0, (v1 - v0) * 3600 / (t1 - t0))
+
+
+def format_flow(per: float) -> str:
+    """A turning dial's flow as published: three significant digits, never in exponent form, and
+    "0" when it stands still (sent once, not at every check)."""
+    if per <= 0:
+        return "0"
+    decimals = max(0, 2 - math.floor(math.log10(per)))
+    return f"{per:.{decimals}f}"
+
+
+def running(flow: str | None) -> bool:
+    """Whether a turning dial's published flow says it turns."""
+    try:
+        return flow is not None and float(flow) > 0
+    except ValueError:
+        return False
 
 
 def format_value(value: float | None, settings: dict) -> str | None:

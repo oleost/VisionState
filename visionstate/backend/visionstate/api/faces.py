@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from .. import detectors, faces, imaging, uploads
 from ..db import Face, Person, Sensor, Setting
 from ..engine import Runtime, SensorConfig
+from ..mqtt import key_clashes
 from ..settings import FACES, KIND_OBJECTS, TEACH, UPLOAD_LIMITS, merge_objects
 from .common import API_PREFIX, iso, runtime, slugify
 from .samples import copy_limited
@@ -38,8 +39,8 @@ PROBLEMS = {
     "cut": "The edge of the picture cuts the face here. Pick a moment where the whole face is in view.",
     "small": "The face is too small here. Pick a moment where the person is closer to the camera.",
     "turned": "The face is turned away too far here. Pick a moment where they look towards the camera.",
-    "blurry": "The face is blurry here. Pick a sharper moment.",
     "unsure": "This does not clearly look like a face. Pick another moment.",
+    "poor": "The face is too blurry, dark or grainy here to tell who it is. Pick a clearer moment.",
 }
 
 
@@ -49,8 +50,8 @@ PHOTO_PROBLEMS = {
     "cut": "The edge of this photo cuts the face.",
     "small": "The face is too small in this photo: take it closer.",
     "turned": "The face is turned away in this photo: look at the camera.",
-    "blurry": "This photo is blurry.",
     "unsure": "This does not clearly look like a face.",
+    "poor": "The face in this photo is too blurry, dark or grainy to tell who it is.",
 }
 
 
@@ -126,7 +127,7 @@ def new_person(s: Session, name: str) -> Person:
     taken = taken_keys(s)
     base = slugify(name, "person")
     key, n = base, 2
-    while key in taken:
+    while key_clashes(key, taken):
         key, n = f"{base}_{n}", n + 1
     person = Person(key=key, name=name)
     s.add(person)
@@ -156,7 +157,19 @@ async def _find(
     if face is None or aligned is None:
         return image, origin, None, None, "none"
     min_px = rt.face_limits(cfg)["min_face_px"]
-    return image, origin, face, aligned, faces.problem(face, aligned, min_px, (image.width, image.height))
+    return image, origin, face, aligned, await _problem(model, face, aligned, min_px, (image.width, image.height))
+
+
+async def _problem(
+    model: faces.FaceModel, face: faces.Face, aligned: Image.Image, min_px: float, frame: tuple[int, int]
+) -> str | None:
+    """Why a face cannot be taught: the quality gate of a check, "poor" included (a face too
+    blurry, dark or grainy for the face model to tell who it is is never named, so not taught)."""
+    problem = faces.problem(face, min_px, frame)
+    if problem:
+        return problem
+    quality = await asyncio.to_thread(model.recogniser.quality, aligned)
+    return "poor" if faces.poor(quality, model.recogniser.spec) else None
 
 
 def _config(rt: Runtime, sensor_id: int) -> SensorConfig:
@@ -205,7 +218,8 @@ async def teach_face_from(rt: Runtime, sensor_id: int, body: FaceTeachIn, answer
     """Teach a face (see teach_face). ``answer``: from a review answer ("Is this Kari?"), taught
     as origin "review". A person who has FACES["max_faces_per_person"] faces then keeps that many:
     the new face replaces a near copy among them (faces.to_replace), or, when it adds nothing, the
-    answer stands without it ("id" None). Taught by hand, a full person is refused."""
+    answer stands without it ("id" None), as does one about a face that cannot be taught from its
+    frame. Taught by hand, a full person or such a face is refused."""
     cfg = await asyncio.to_thread(_config, rt, sensor_id)
     if not body.person and not body.new_person:
         raise HTTPException(400, "Say who it is: a person or a new person")
@@ -229,6 +243,10 @@ async def teach_face_from(rt: Runtime, sensor_id: int, body: FaceTeachIn, answer
     full = await asyncio.to_thread(check)
     image, origin, face, aligned, problem = await _find(rt, sensor_id, body, cfg)
     if problem or face is None or aligned is None:
+        if answer and body.person:
+            # Asked about a face that cannot be taught (the stream saw it between the checks, the
+            # question's own frame shows it turned or poor): the answer stands without it.
+            return await _answer_stands(rt, sensor_id, body, body.person)
         raise HTTPException(400, PROBLEMS.get(problem or "none", PROBLEMS["none"]))
     replace: list[int] = []
     if full and body.person:
@@ -454,7 +472,9 @@ async def add_photos(
         problems: list[str] = []
         for image in pictures:
             face, aligned = await rt.face_in_photo(model, image)
-            problem = "none" if face is None or aligned is None else faces.problem(face, aligned, min_px, image.size)
+            problem = (
+                "none" if face is None or aligned is None else await _problem(model, face, aligned, min_px, image.size)
+            )
             if problem or face is None:
                 problems.append(problem or "none")
                 continue
