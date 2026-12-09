@@ -91,6 +91,23 @@ def test_a_gap_starts_the_count_again():
     assert tracker.total == 0.0 and tracker.counted == pytest.approx(0.3)
 
 
+def test_a_dial_that_turns_on_after_the_count_started_again_is_not_still():
+    # A dial turning about once a minute, read every 5 s with two misreads and two late checks (issue
+    # #88's second export: running went off for one check in the middle of a run, 26 times in 50 h).
+    # The late check is too far to count, the count starts again, and the next reading's move waits:
+    # nothing counted over 15 s, yet the dial did not stand still.
+    tracker = turns.Turns()
+    readings = [(0, 9.8), (5, 1.0), (10, 2.1), (15, 2.4), (20, 3.0), (25, 4.4), (40, 6.4), (45, 5.3)]
+    readings += [(50, 8.8), (55, 5.2), (70, 1.3), (85, 4.4)]
+    seen = [turns.observe(tracker, p, 1000.0 + t, WINDOW) for t, p in readings]
+    assert seen[-2:] == [turns.TOO_FAST, turns.WAITING]
+    assert readers.counter_rate(tracker.samples, 1085.0, WINDOW, TURNING["min_span_s"]) == 0.0
+    assert turns.waits(tracker)
+    # Standing still, nothing waits: its flow is 0.
+    still, _ = counted([5.0, 5.0, 5.1, 4.9, 5.0, 5.0], every=5.0)
+    assert not turns.waits(still)
+
+
 def test_the_flow_is_the_turns_over_the_window():
     # A quarter of a turn every 15 s: one turn a minute; with 2 ft³ a turn, 2 ft³/min.
     tracker, _ = counted([k * 2.5 % 10 for k in range(9)], every=15.0)

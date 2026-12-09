@@ -159,6 +159,8 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
                 live.burst_until = max(live.burst_until, now + float(cfg.triggers["burst_duration_s"]))
         shown = None
         per_hour = readers.counter_rate(live.turns.samples, now, window, TURNING["min_span_s"])
+        if per_hour == 0 and turns.waits(live.turns):
+            per_hour = None  # it moved and the next reading says how far: not still
         if per_hour is not None and reason is None:
             _, _, factor = rate_unit(settings)
             shown = readers.format_flow(per_hour * float(settings["per_turn"]) * factor)

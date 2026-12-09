@@ -83,6 +83,11 @@ part joined to the middle kept (the needle with its hub; print is not joined to 
   still needle varied about ±0.03 of a turn from picture to picture and now and then 0.07 back. With
   a deadband of 0.02 that was counted: *running* went on and off every minute or two at a still dial,
   and each time added a little. `deadband` and `jitter` now stand above that.
+- **A turning needle never stops** (2026-12-09, from the second export of that meter): in 50 hours
+  *running* went off for one check in the middle of a run 26 times. A misread or a late check at a
+  fast dial is too far to count, the count starts again, and the next move waits for the reading
+  after it; with nothing counted for `min_span_s` that was a flow of 0. A flow of 0 is not sent
+  while a move waits (`turns.waits`).
 - **Outputs:** the state is the flow now, over `flow_window_s`, in the flow unit of the dial's unit
   (`settings.READING_RATE_UNITS`, the table the counter's rate uses, which gains ft³, gal, CCF and
   MCF); `0` when it stands still. *Running* is a binary sensor (`running` device class). The needle's

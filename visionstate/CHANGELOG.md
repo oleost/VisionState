@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.0b33
+
+**A turning dial no longer stops for a moment while it turns.**
+
+### Fixed
+
+- **A turning dial's *Running* went off for one check in the middle of a run** now and then (issue
+  #88). After a misread or a late picture the dial was counted again from where it stood, and the
+  first move after that showed as no flow. A move that waits for the next reading no longer counts
+  as standing still.
+
 ## 0.16.0b32
 
 **Choose whether a sensor checks more often for faces and plates.**

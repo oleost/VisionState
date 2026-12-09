@@ -57,6 +57,14 @@ def turns_per_s(turns: Turns, now: float, window_s: float) -> float:
     return (v1 - v0) / (t1 - t0)
 
 
+def waits(turns: Turns) -> bool:
+    """Whether a move waits for the next reading to agree. The dial is not still then, even with
+    nothing counted over the window: after the count starts again (a misread or a late check at a
+    fast dial, issue #88) its first move waits, and a flow of 0 then switched *running* off for
+    one check in the middle of a run."""
+    return turns.pending is not None
+
+
 def observe(turns: Turns, position: float, now: float, window_s: float) -> str:
     """Count a reading of the dial: ``position`` 0.0-9.9 in its direction. Returns what it was
     (``MOVED``, ``STILL``, ``WAITING``, ``JUMPED``, ``TOO_FAST``, ``STARTED``); ``turns.total`` holds the
