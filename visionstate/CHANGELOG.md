@@ -1,580 +1,66 @@
 # Changelog
 
-## 0.16.0b33
+## 0.16.0
 
-**A turning dial no longer stops for a moment while it turns.**
-
-### Fixed
-
-- **A turning dial's *Running* went off for one check in the middle of a run** now and then (issue
-  #88). After a misread or a late picture the dial was counted again from where it stood, and the
-  first move after that showed as no flow. A move that waits for the next reading no longer counts
-  as standing still.
-
-## 0.16.0b32
-
-**Choose whether a sensor checks more often for faces and plates.**
-
-### Added
-
-- **Check more often while someone is there / while a car comes**: two switches on an object
-  sensor's settings, under *Faces* and *Licence plates*. On (as before), the sensor checks every
-  second while it waits for a face or a plate and watches the camera's stream between the checks.
-  Off, only the regular checks look: less CPU, but a face or plate seen only briefly can be missed.
-
-### Fixed
-
-- **On a phone, a message at the bottom of the screen covered the buttons of a sheet** (such as
-  *Report plates of cars you do not know?*), so a tap on *Cancel* did nothing. Messages now show
-  at the top while a sheet is open.
-
-### Changed
-
-- Libraries and the image's base system updated (Debian 13), all checked by the tests.
-
-## 0.16.0b31
-
-**Ready for a stable release.**
-
-### Fixed
-
-- **A known vulnerability in a library** that FastAPI uses (opentelemetry-api, CVE-2026-126360) is
-  fixed by updating it. VisionState sends nothing through it.
-
-## 0.16.0b30
-
-**Every face question can be answered.**
-
-### Fixed
-
-- **"Is this …?" about a face could not be answered.** When the camera's stream saw a face
-  between two checks, but the picture kept for the question showed it turned away, an answer gave
-  *The face is turned away too far here* and took the question out of the queue. Such questions
-  are no longer asked; one already waiting can be answered with the name (the face is not taught),
-  and an answer that fails leaves the question waiting.
-
-## 0.16.0b29
-
-**A pale pointer read in a picture with a slight colour tint.**
-
-### Fixed
-
-- **A pale grey pointer was not found in a picture with a slight colour tint** (#96). The picture
-  was not grey enough to count as grey, so the pointer was never looked for and every reading was
-  unsure. It is now looked for whenever no needle is found, with the tint taken away first, but not
-  on a dial too dark to tell (a camera whose light is off), where noise passed for a pointer.
-
-## 0.16.0b28
-
-**Wheel reader v3, and pale pointers read by day.**
-
-### Changed
-
-- **Wheel reader v3, the default for new counters** (#96, thanks to @grandalos for the exports). An
-  infrared camera can catch a wheel turning while it takes the picture, so a 0 on its way to 1
-  showed a faint 6 as well and was read as 6. v3 reads such wheels right and reads other meters as
-  v2 does. Counters keep the reader they use: switch under Settings → Region and reading → *Read
-  with* (their Live tab suggests it).
-
-### Fixed
-
-- **A pale grey pointer on a white dial was only found at night** (#96). By day the camera's picture
-  has colour, the pointer was never looked for, and the last decimal was a guess; it is now
-  looked for whenever the dial itself has no colour.
-
-## 0.16.0b27
-
-**Fixes found by going through the readings, Home Assistant, backups, the API and settings, and by
-checking the fixes in 0.16.0b26 again.**
-
-### Fixed
-
-- **A reading sensor given another mode (counter or value) went on with what it had learned in the
-  old one**, also when a check in the old mode was under way or the app restarted. It now starts
-  over, also when the mode is changed and back before the next check.
-- **A value confirmed in Review while a check was under way could be overwritten** by that check.
-- **A counter with the wheels-v1 reader and pointer dials could reject right readings.**
-- **The settings preview of a counter read without its learned last wheel**, or with the one of
-  the saved digits and dials while others were chosen in the form.
-- **A check dropped as implausible could still show a verdict** on the sensor's page.
-- **Deleting a sensor during a check could leave a history frame of it behind** (0.16.0b26 fixed this
-  only in part).
-- **A camera that stopped answering to a look for changes stayed available in Home Assistant**
-  until the next full check.
-- **An RTSP stream on a slow host could hand checks smeared pictures** after too many packets had
-  waited to be decoded: decoding now goes on from the next key frame.
-- **The first picture of a burst on a stream on standby could take seconds** on a slow host.
-- **A stream whose decoder hung was opened again every few minutes**, leaving one more thread behind
-  each time; single pictures are taken until it comes back.
-- **A failed change of the AI model left the settings page naming the new one.**
-- **Taking a sensor out of Home Assistant sent it empty commands**, and a restore left values on
-  entities it turned off.
-- **The connection to Home Assistant's MQTT broker could stop for good** after an unexpected error
-  while finding it.
-- **One unreadable frame failed a reading sensor's export.**
-- **An encrypted, unknown or damaged ZIP gave a server error** when restored or imported, instead of
-  saying the file cannot be read.
-- **After a plate model without a stated licence was accepted, or with a backup from a machine with
-  more CPUs, every later save of the AI model settings was refused.**
-- **Global teaching and face limits could be saved that broke a sensor's own**; they are now checked
-  against every sensor that has its own (face limits only against sensors that recognise faces).
-- **A review reminder turned off stayed up** until the next regular look.
-- **The status page could hold up the app** while it counted sensors in the database.
-
-## 0.16.0b26
-
-**Fixes found by going through the camera streams and the sensors' loops.**
-
-### Fixed
-
-- **A sensor with faces or plates on a stream missed them when another sensor used the same
-  camera.** Sharing the camera's picture, it no longer looked between its checks: a passing car's
-  plate could be missed. Such a sensor now takes its pictures by itself.
-- **An RTSP stream could hand a check a frame a second or more old** on a slow host, where decoding
-  runs behind reading: a burst could see the porch before the person arrived. A check now always
-  gets a frame read from the camera after it asked.
-- **An RTSP stream could take more and more memory** with a camera that sends no key frames (or one a
-  minute) on a host too slow to decode every frame: the packets waiting to be decoded now have a limit.
-- **A working RTSP stream could be closed and opened again** while a slow look for faces or plates
-  (a model loaded the first time, a host short of memory) held up decoding for over 30 s; the log
-  then blamed the camera. A decoder that never comes back no longer keeps a stream open for good.
-- **Two checks of one RTSP camera at the same moment could open two streams**, one of them never
-  closed for minutes.
-- **A counter with pointer dials kept what it had learned about its last wheel** after its digits or
-  dials were changed, until the next restart.
-- **"Camera unavailable" could stay on a sensor's page** after one failed look for changes in the
-  picture, while the camera answered again.
-- **An entity chosen on a sensor's Home Assistant tab could take minutes to be switched on** when it
-  was chosen while VisionState was reading Home Assistant's entity list.
-- **Deleting a sensor during a check** could leave a history frame of it behind.
-- **The lights of closed views could stay on** after one failed attempt to let go of them.
-
-### Changed
-
-- **The `last_trigger` attribute no longer holds the time of the trigger, nor how much of the region
-  changed**, so a trigger alone no longer makes Home Assistant store the entity again. The sensor's
-  page still shows both.
-- Object checks no longer read the database when the image model could not be loaded, and the
-  other sensors no longer look up the people and cars at every check.
-- The debug log of an RTSP stream counts the frames decoded, not only read, and says when decoding
-  ended a stream.
-
-## 0.16.0b25
-
-**US units for counters: gal, ft³, CCF and MCF.**
-
-### Changed
-
-- **The unit field of a counter suggests gal, ft³, CCF and MCF** (#97, thanks to @fileman44), and
-  for gal and MCF the Home Assistant type (water, gas). ft³ and CCF are used for water and gas
-  alike, so their type is yours to choose.
-- **The rate of a counter in these units goes to the Energy dashboard as a flow** (device class
-  *volume_flow_rate*): gal gives gal/min, ft³, CCF and MCF give ft³/min (Home Assistant takes no
-  ft³/h). This came with the turning dials in 0.16.0b1; before, such a rate was sent as *unit*/h
-  without a device class. For the rate's history in the old unit, Home Assistant may then offer a
-  fix under Developer tools → Statistics.
-
-## 0.16.0b24
-
-**A water meter whose last wheel runs a little ahead of its dial is read right near the end of a digit.**
-
-### Fixed
-
-- **Readings a digit too high near the end of a digit, on some meters with pointer dials** (#96,
-  thanks to @grandalos for the readings shared). Meters differ in where the last wheel stands
-  against the ×0.1 dial: on some it gets to the next digit early. Those readings were taken for a
-  wheel standing on the next digit, read a digit too high and held as unsure. Each sensor
-  now learns from the values it accepts how far its own wheel runs ahead, and after a few dozen it
-  reads them right; after a restart it picks that up again from History.
-- **With pointer dials, one unclear wheel could hide among the clear ones** with the v1 wheel
-  reader: a last wheel the reader took for 6 rather than 0 could be accepted as sure, too high, and the
-  right readings after it were held as lower. With dials, a reading is now unsure when any one wheel
-  is unclear, whichever reader the sensor uses.
-- **A meter's last wheel seen at 1.9, 2.9 or 3.9** was not always settled by the last value.
-- **A dark dial with only thin lines on it** (a pale needle in an infrared picture) could lose the check
-  or read the lines as a needle pointing the other way.
-
-### Changed
-
-- **The readings export says how far the sensor takes its last wheel to run ahead** of its dial
-  (`"ahead"`).
-
-## 0.16.0b23
-
-**A turning dial that stands still no longer shows as running.**
-
-### Fixed
-
-- **A turning dial went on and off running while its needle stood still** (#88, thanks to
-  @dharp1935 for the readings he shared). On a blurred picture a still needle is read a little
-  differently every time, and those small differences were counted as turns: *Running* came on for
-  a minute now and then, with a small flow. A move now counts once the needle has gone about a
-  twentieth of a turn, and a reading a little behind is the same position. A very slow flow shows
-  in steps.
-
-### Changed
-
-- **An export of a turning dial's readings says what one turn is**, which way it turns and the
-  flow's window, so the flows in it can be checked against the needle.
-
-## 0.16.0b22
-
-**An RTSP camera stream no longer breaks off on a slow Home Assistant host.**
-
-### Fixed
-
-- **An RTSP stream broke off again and again on a busy host, most of all at night.** A sensor that
-  looks for faces or plates decodes every frame of its stream during a burst; on a slow host that
-  held up reading the stream, the camera stopped sending, and the sensor showed *The stream stopped
-  sending frames* (on a doorbell's main stream, 162 times in one night). The stream is now read
-  without waiting for that work; when it cannot keep up, it skips ahead to the camera's next full
-  frame, a second or two later.
-
-## 0.16.0b21
-
-**A pale pointer dial is read under infrared too.**
-
-### Fixed
-
-- **A pale pointer on a water meter's dial was never found by an infrared camera** (#96, thanks to
-  @grandalos for the readings he shared). A wide grey pointer only a little darker than the dial's
-  face, with the light falling off to one side, was taken for no needle at all, and every reading
-  was held as unsure. In a picture without colour, when no needle is found otherwise, the pointer
-  is now found by its shape: darker than the face beside it all along its length. A reading is as
-  sure as the pointer stands out; when it hardly does, the reading is held and the value stays.
-  Dials read before are read as before.
-
-## 0.16.0b20
-
-**A wheel on a meter can get its own crop, for meters whose wheels are not evenly spaced.**
-
-### Added
-
-- **Individual wheel crops on a counter read with the wheel reader** (#95, thanks to @grandalos).
-  On many water meters the red decimal wheels sit in a window of their own, narrower or further
-  apart, so an equal field per wheel took in a divider or cut a digit. Under *Read with*,
-  **Individual wheel crops** sets each wheel's edges, with its outline on the region and an
-  enlarged view of what the reader sees following every change. A sensor without them reads as
-  before.
-
-## 0.16.0b19
-
-**A camera stream that stops sending pictures is opened again within half a minute.**
-
-### Fixed
-
-- **An RTSP stream that went on sending, but no pictures, stayed open for good.** On a doorbell
-  read from its main stream, a sensor got no new picture for 14 hours and showed *The stream
-  stopped sending frames* until the app was restarted. A stream was only opened again when it
-  sent nothing at all; one that kept sending sound, or video that could not be decoded, was not.
-  Now a stream that gives no picture for 30 seconds is closed, and the next check opens it again.
-- **At `debug` log level, the app's Home Assistant token no longer shows in the log.** The library
-  that talks to Home Assistant logged its login, token included; every log line is now masked,
-  whatever wrote it, and the web server's lines (failed requests too) go through the same masking.
-
-### Changed
-
-- Updated libraries: the web server, the database, ONNX Runtime and others.
-
-## 0.16.0b18
-
-**Home Assistant cameras over WebRTC, so a plate or a face is read about a second after it happens.**
-
-### Changed
-
-- **A Home Assistant camera that a sensor reads faces or plates from is read over WebRTC**, as
-  Home Assistant's own camera card plays it live. On a doorbell the frames came about a second
-  after the camera, where the stream used until now came 15 to 18 seconds late and was opened
-  again during an arrival, so a plate was missed. Nothing outside your network is asked: no
-  servers on the internet are used to connect. A camera that cannot stream over WebRTC gets
-  snapshots as before. A *generic* camera (set up in Home Assistant with a stream address) lost
-  many frames this way when tried: give VisionState its `rtsp://` address directly instead.
-- **A plate read in two moments of an arrival agrees across them.** A car coming home read one
-  character off in one frame and one character off in another (between the checks) could be left
-  *pending*, and when the car moved on, what agreed was lost. The check's own frame and the frames
-  between the checks now count together.
-- **The plates card warns when the camera's picture is too small to read plates** (such as a
-  camera's 640×480 low-resolution stream, which read no plate on a doorbell unless a car was very
-  close): choose the camera's main stream as the source.
-- **At `debug` log level, a sensor that reads plates or recognises faces logs what each check made
-  of them**: each vehicle's reads, each face, when a burst of checks started and ended, and what
-  each WebRTC session brought. Send these lines along when a plate or a face was missed
-  (*Documentation* → `log_level`).
-
-## 0.16.0b17
-
-**A car far away no longer keeps the plate reader busy.**
-
-### Changed
-
-- **A vehicle too small in the picture for its plate to be read is left alone**: it is not read,
-  starts no burst of checks and is not looked at on the stream between checks. On a doorbell,
-  cars passing on a road far off were found and lost all day; each could start a minute and a
-  half of checks every second, after which the sensor rested, and a car coming home in that
-  minute could be missed. The limit is in pixels of the camera's picture and the same for cars,
-  trucks, buses and motorcycles, well below the size at which a plate can be read: nothing that
-  could be read is lost (on a recording of a car coming home, its plate was read as before).
-
-## 0.16.0b16
-
-**Change detection sees a car coming, and MQTT reconnects tidy up after themselves.**
-
-### Changed
-
-- **Detect changes in the image counts how much of the region changed clearly**, instead of the
-  average change over all of it. A car turning in at the far end of a driveway changes a small
-  part of the picture a lot, which the average hid: on a doorbell it was found only when someone
-  came to the door, after its plate could no longer be read. It is now seen within a few seconds
-  of coming into view, and noise or light that changes the whole picture a little still does not
-  count. **Every sensor with change detection gets the new default of 0.5 %**, since a threshold
-  for the average means something else; the change measured just now is shown next to the setting.
-
-### Fixed
-
-- **MQTT: a connection attempt the broker answered too late stayed open.** When the broker took
-  longer than ten seconds (a Home Assistant host under pressure), every retry left one more
-  connection behind with the app's client ID. They are now closed. Thanks to @Docter77 for
-  tracing it to the MQTT library (#90).
-
-## 0.16.0b15
-
-**Faces and plates read on a camera's stream, within the memory 0.16.0b12 used.** 0.16.0b13 and
-0.16.0b14 were withdrawn: on a full Home Assistant host they used so much memory that the system
-stopped the app. This beta has what they brought, measured on the same doorbell recording against
-0.16.0b12 (about the same memory: 853 MB at most against 821).
-
-### Changed
-
-- **A sensor that recognises faces or reads plates keeps its camera's stream open**, decoding only
-  a frame every second or two until something comes, then every frame from just before: someone
-  walking from the car to the door is named as they come (0.16.0b12 opened a Home Assistant
-  camera's stream only once the person was seen, and Home Assistant takes about eight seconds).
-- **A Home Assistant camera's stream is played as it was filmed**, one frame after another
-  instead of chunks of a few seconds at once, and opened again when it falls behind.
-- **Plates are read between the checks too.** A vehicle not yet known by its plate that comes or
-  moves makes the sensor check about every second, for a minute and a half at most (*Vehicle seen*
-  on the **Live** tab), which also covers whoever gets out of it; a parked car does not, nor one
-  half hidden that is found only now and then. On a stream the plate finder looks at the vehicles
-  between the checks, and a check reads the best few looks.
-- For faces and plates, pick a camera entity that can stream: a Reolink camera's *Clear* entity
-  (switched off in Home Assistant at first), not its *Snapshots* one, which cannot.
-
-### Fixed
-
-- **Less memory while a stream is looked at:** a look keeps only the face or plate and a little
-  around it, a vehicle's region is looked at smaller, the scan waits while the checks' models run,
-  and what it used is given back at once.
-
-## 0.16.0b14
-
-**Fixes for 0.16.0b13: no endless bursts, no growing lag.**
-
-### Fixed
-
-- **A parked car half hidden behind another** (found by the detector only now and then) counted
-  as a car coming each time it was found again, and kept the sensor checking every second, with
-  every frame of the stream decoded and the plate finder running, until the app used so much
-  memory that a full Home Assistant host stopped it. A vehicle where one was in the last minute has
-  not come, and a burst for a vehicle lasts a minute and a half at most.
-- **A Home Assistant camera's stream fell further and further behind** (half a minute within the
-  hour on a doorbell). It is let through a little faster while frames are waiting, and opened again
-  when it has fallen more than a few seconds behind (while nothing is looked for).
-
-## 0.16.0b13
-
-**Faces and plates ready before someone comes.**
-
-### Changed
-
-- **A sensor that recognises faces or reads plates keeps its camera's stream open** (`rtsp://`, or
-  a camera's own stream in Home Assistant), decoding only a frame every second or two until
-  something comes, then every frame from just before. In 0.16.0b12 a Home Assistant camera's
-  stream was opened only when a person was seen, and Home Assistant takes about eight seconds to
-  open one: on a doorbell, someone walking from the car to the door was inside before it ran.
-  Replayed through the whole app, that walk now names them as they come.
-- **A Home Assistant camera's stream is played as it was filmed.** It comes in chunks of a few
-  seconds, a few seconds late; the frames are now let through one by one, so no moment of a chunk
-  is skipped (a sensor on such a stream turns on those few seconds later).
-- **Plates are read between the checks too.** A vehicle not yet known by its plate that comes or
-  moves makes the sensor check about every second until it stands still (*Vehicle seen* on the
-  **Live** tab), which also covers whoever gets out of it. On a stream the plate finder looks at
-  the vehicles several times a second between these checks: a check takes the frame with the best
-  look at a plate and reads a few other good looks too, and a read of those moments that agrees
-  confirms one a character off. A plate is readable for only a few seconds as a car turns in.
-- For faces and plates, pick a camera entity that can stream: a Reolink camera's *Clear* entity
-  (switched off in Home Assistant at first), not its *Snapshots* one, which cannot.
-
-## 0.16.0b12
-
-**Faces looked for between the checks on Home Assistant cameras too.**
-
-### Changed
-
-- **A camera in Home Assistant is read through its own stream while a face is looked for**, as
-  a camera's `rtsp://` address is since 0.16.0b11: the face detector looks at several frames a
-  second between the checks, and a check takes the best look at the face instead of one snapshot,
-  which can also be seconds old. This works for any camera Home Assistant can stream (Reolink,
-  ONVIF, UniFi, a generic camera with a stream address…). Snapshots are taken while the stream
-  opens, and for a camera that cannot stream.
-
-## 0.16.0b11
-
-**Faces looked for between the checks.**
-
-### Changed
-
-- **On a camera's stream (`rtsp://`) the face detector looks at several frames a second
-  between the checks** while someone is there, where their face was. A check takes the frame
-  with the best look at the face (one that can be used, then the widest and most straight at the
-  camera) instead of the sharpest, and recognises the best looks of the moments before it too:
-  two that agree name the person in that check. On a recording of someone walking up to a
-  doorbell three times, they were named in all three walks instead of two, and with a check only
-  every two or three seconds in all three instead of one. A check takes a little longer while
-  someone is there.
-
-## 0.16.0b10
-
-**A look at a face that cannot be used says so.**
-
-### Fixed
-
-- **The best look of a visit without a usable face** was listed in the history as *face seen (tap
-  the person to name them)*, but tapping the person only said why that face could not be used. The
-  row now says it right away: *no usable face (face turned away)*, and the same goes for rows
-  already in the history.
-
-## 0.16.0b9
-
-**Named when walking out and back in.**
-
-### Changed
-
-- **Looking for a face goes on while someone walks away**, as they may turn and come back, and
-  starts again when they come clearly closer. Before, someone who walked out with their back to
-  the camera used up the visit's search, and their face on the way back to the door was missed.
-- **On a camera's stream (`rtsp://`) the sharpest frame is taken** while a face is looked for: of
-  the frames since the last check, the one sharpest where the face is, not just the newest. A
-  stream also comes without the few seconds' delay a camera's snapshot in Home Assistant can have,
-  so for faces at a door it is the better source.
-- **A name not sure enough on its own is confirmed by a face a few checks before it**, not only by
-  the check just before: the steps in between often give faces too blurred or dark to use.
-- **A visit that ends with a name it never confirmed asks about it** in the review queue (*Is this
-  Kari?*), unless someone was named on that visit. The answer teaches the face that came closest,
-  which is what makes the camera name that person next time.
-- **A visit without a usable face keeps its best look at one** in the history, with why it could
-  not be used (too dark, turned away…), so you can see what the camera saw.
-
-## 0.16.0b8
-
-**Faces named on a small camera too.**
-
-### Changed
-
-- **A soft face is no longer turned away for its sharpness.** The sharpness check measured the
-  camera (its noise, its pixels, the JPEG) more than the face: on an ESP32 camera of ours it turned
-  away most faces the face model named right. A face too blurry to tell who is now left to the face
-  model's own quality check (*too blurry, dark or grainy to tell who*). Sharpness still decides
-  whether a face that matches nobody is seen clearly enough to count as an *Unknown person*.
-- **Teaching a face** from a frame or a photo refuses the same faces that are never named, instead
-  of faces that only looked soft.
-- **ESP32 cameras of ours take 1600 × 1200 pictures** for *People, cars and animals* (was
-  800 × 600), so faces further away get enough pixels to tell who. Sensors still on the old
-  set-up follow by themselves; one set up by hand keeps its own.
-
-## 0.16.0b7
-
-**The new sensor wizard reads what you chose.**
-
-### Fixed
-
-- **New reading sensor:** a choice made while the first test read was still under way (such as
-  *Turning dial* right after *Reading*) was not read again, so the test kept showing the first
-  result, for a turning dial "No needle found", until something else was changed. It now reads
-  again, and an older result never replaces a newer one.
-
-## 0.16.0b6
-
-**Fewer wrong names asked about at the door.**
-
-### Changed
-
-- **Face recognition looks at each face twice:** as it is and mirrored, and goes by the mean of
-  the two. It named more faces right on a backlit doorbell. It takes the face model about twice
-  as long per face it can use; *Compare and manage the models* under Settings → AI model now
-  shows a face model's time per face.
-- **A face too dark or grainy to tell who** (often a face against a bright sky) is no longer
-  named or asked about: it counts as no face, like a blurry one, and the **Live** tab says so and
-  suggests the camera's HDR or backlight compensation. Such faces got the wrong name most often.
-- **AuraFace names a person sooner** (from a similarity of 0.35, was 0.40), as the two changes
-  above leave fewer poor faces. A name below its sure line still needs a second check that agrees.
-- Taught faces are computed again once after the update, as when the face model is changed.
-
-## 0.16.0b5
-
-**A clean restart for ESP32 cameras after a firmware install.**
-
-### Fixed
-
-- **An ESP32 camera of ours** could crash while restarting after a firmware install, when
-  VisionState asked it for a picture at that moment. It came back on its own, but now restarts
-  cleanly. The camera also uses ESPHome's current way of setting up its control bus, so a newer
-  ESPHome keeps building it. Needs firmware 1.8.1 (*Install* in the ESPHome app).
-
-## 0.16.0b4
-
-**Fresh pictures from ESP32 cameras after a pause.**
-
-### Fixed
-
-- **An ESP32 camera of ours** could send a picture up to 10 s old when it had been idle a while.
-  The firmware now keeps one picture buffer instead of two, so every picture is taken after it is
-  asked for. Needs firmware 1.8.0 (*Install* in the ESPHome app).
-
-## 0.16.0b3
-
-**A closer look while placing a region, and the camera's exposure level.**
+**Turning dials, faces and plates seen between the checks, and wheel reader v3.**
 
 ### New
 
-- **The region editor zooms in** on a region once it is placed, so its corners are easy to set on
-  a phone. *Whole picture* in the picture's corner shows all of it again.
-- **Exposure level** for an ESP32 camera of ours (*Camera set-up*): how bright the automatic
-  exposure aims, -2 to +2. Needs firmware 1.7.0 (*Install* in the ESPHome app).
-
-## 0.16.0b2
-
-**A gentler flash for ESP32 cameras, and dial needles found in dim pictures.**
+- **Turning dials** (reading sensors, *Turning dial*): the test dial of a gas meter, the sweep hand
+  of a water meter or a dial of an electricity meter is read for how fast it goes round. The value
+  is the flow (ft³/min, L/min, m³/h, kW …), and `binary_sensor.<name>_running` is on while it
+  turns, for example to warn of water running for hours.
+- **Faces and plates between the checks:** a sensor that recognises faces or reads plates keeps
+  its camera's stream open and looks at it between the checks, and checks every second while
+  someone is there or a car comes. A Home Assistant camera is read over WebRTC, about a second
+  behind the camera, with nothing outside your network asked. Two switches under *Faces* and
+  *Licence plates* turn the extra checks off to save CPU. Pick a camera entity that can stream
+  (a Reolink camera's *Clear* entity, not *Snapshots*), and the camera's main stream for plates.
+- **Wheel reader v3**, the default for new counters: a wheel caught turning by an infrared camera
+  (a 0 on its way to 1 read as 6) is read right. Counters keep the reader they use; their Live tab
+  suggests the switch.
+- **Individual wheel crops** for meters whose wheels are not evenly spaced.
+- **US units for counters:** gal, ft³, CCF and MCF. A counter's rate in these units goes to the
+  Energy dashboard as a flow (gal/min, ft³/min); Home Assistant may offer a fix for the old rate's
+  history under Developer tools → Statistics.
+- **The region editor zooms in** on a region once it is placed, for setting corners on a phone.
+- **ESP32 cameras of ours:** *Exposure level* and *Flash strength* (35 % by default, was 100 %),
+  1600 × 1200 pictures for *People, cars and animals*, a fresh picture after a pause and a clean restart after an
+  install. Needs firmware 1.8.1 (*Install* in the ESPHome app).
+- **Export new readings** (Quality tab) holds only what was not exported yet, and needs far less
+  memory.
 
 ### Changed
 
-- **An ESP32 camera's own flash** now defaults to 35 % instead of 100 %, set per sensor with
-  *Flash strength*. Needs firmware 1.6.0 (*Install* in the ESPHome app).
+- **Detect changes in the image counts how much of the region changed clearly**, not the average
+  change, so a car turning in far off is seen. **Every sensor with change detection gets the new
+  default of 0.5 %**; the change measured just now is shown next to the setting.
+- **The `last_trigger` attribute no longer holds the time of the trigger or how much changed**, so
+  a trigger alone no longer makes Home Assistant store the entity again (the sensor's page still
+  shows both).
+- **Faces:** each face is looked at as it is and mirrored, faces too dark or grainy to tell who
+  are no longer named, AuraFace names a person sooner, and a visit that ends with a name it never
+  confirmed asks *Is this …?* in Review. Taught faces are computed again once after the update.
+- **Plates:** a vehicle too small for its plate to be read is left alone, reads from several
+  moments of an arrival agree, and the plates card warns when the picture is too small.
+- **Pointer dials:** pale pointers are found under infrared, by day and in a tinted picture, and
+  each sensor learns how far its last wheel runs ahead of its dial (a digit too high near the end
+  of a digit, before).
+- Libraries and the image's base system updated (Debian 13).
 
 ### Fixed
 
-- **Pointer dials in dim pictures:** a red needle of which a dim picture showed only the hub is
-  read whole again, instead of not at all or the wrong way round.
-
-## 0.16.0b1
-
-**Turning dials: how fast gas or water runs, and readings to share that stay small.**
-
-### New
-
-- **Turning dials** (reading sensors, *Turning dial*): the test dial of a gas meter, the sweep
-  hand of a water meter or a dial of an electricity meter is read for how fast it goes round. The
-  sensor's value is the flow (ft³/min, L/min, m³/h, kW …), and `binary_sensor.<name>_running` is
-  on while it turns — for example to warn of water running for hours. While it turns it is read
-  every few seconds; a move it cannot count for sure is left out, so the flow is never more than
-  flowed.
-
-### Changed
-
-- **Export readings** (Quality tab): once you have exported, **Export new readings** holds only
-  the readings not exported yet and those you answered since, so each file you share is new. When
-  not everything fits, the checked readings come first, then the rejected ones, then accepted ones
-  from all through the time instead of only the newest. The export also needs far less memory on a
-  sensor with many readings (a Raspberry Pi).
+- **RTSP streams on a slow host:** no more breaking off at night, old or smeared frames, growing
+  memory or streams that send no pictures staying open.
+- **MQTT:** connection attempts the broker answered too late stayed open (#90), and the connection
+  could stop for good after an unexpected error.
+- **At `debug` log level the app's Home Assistant token showed in the log**; every log line is now
+  masked.
+- **A known vulnerability in opentelemetry-api** (CVE-2026-126360), which FastAPI uses; VisionState
+  sends nothing through it.
+- **A turning dial showed as running while it stood still**, or stopped for a moment while it
+  turned (#88).
+- Many smaller fixes in readings, backups, restores and settings, found by going through the code.
 
 ## 0.15.0
 
