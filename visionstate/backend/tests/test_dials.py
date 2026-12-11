@@ -510,7 +510,8 @@ def test_real_meters_read_as_by_eye():
     digit until the ×0.1 dial is nearly round, with dark needles full of holes, and a pale pointer
     under infrared (with a crop of its own for each decimal wheel) whose last wheel runs ahead
     of the needle (issue #96: read with the lead its readings teach, "ahead"; some with the reader
-    that meter's sensor used, "reader")."""
+    that meter's sensor used, "reader"), and three wheels caught turning to the next whole m³ while
+    the needle is at 8, which once shifted every wheel by a tenth and read 1292.008 for 1291.998."""
     folder = ASSETS / "meter_readings"
     wheel_readers = {}
     for frame in json.loads((folder / "readings.json").read_text(encoding="utf-8")):

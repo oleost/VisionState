@@ -49,7 +49,8 @@ at 0.95) from his second export in [issue #96](https://github.com/oleost/VisionS
 under CC0 too; the `grandalos-c-*` dials (the same pale pointer by day, in a colour picture: by eye at 2.4, 5.1 and 7.9 for 0021, 0036 and 0044) from his third export there, under CC0, with two frames of it (0487 and 0413: a last wheel caught turning from 0 to 1 while the infrared camera took the picture, which wheels-v2 read as 6). `readings.json` lists each frame's region and its value as read by eye, not the
 reader's or the user's answer (two answers in the export contradict the needles).
 `grandalos-d-0001-dial1.jpg` (the pale pointer in evening light with a slight purple tint, by eye at
-4.9) is from his fourth export in issue #96, under CC0. `dharp-0116-dial.jpg` is a turning dial (a US
+4.9) is from his fourth export in issue #96, under CC0; `grandalos-e-0551` (at 1291.998, the pointer at 8,
+with the three wheels before it caught turning to 1292.00, whose wheels run ahead) from his fifth export there, under CC0. `dharp-0116-dial.jpg` is a turning dial (a US
 gas meter's ½ foot test dial) with its light off, nearly black, cut from a picture in the readings
 exported in [issue #88](https://github.com/oleost/VisionState/issues/88), also under CC0.
 

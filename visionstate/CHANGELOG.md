@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.1b1
+
+**A counter with pointer dials no longer jumps ahead just before a whole m³.**
+
+### Fixed
+
+- **A counter with pointer dials could be read about 10 litres too high just before a whole m³**
+  (issue #96: 1292.008 for 1291.998) and stay there until the meter caught up. The wheels already
+  turning to the next number were taken to mean the whole region was drawn a little off. Only
+  wheels that stand still count for that now.
+
 ## 0.16.0
 
 **Turning dials, faces and plates seen between the checks, and wheel reader v3.**

@@ -685,9 +685,14 @@ class WheelReader:
         if extra:
             # The wheels at rest say how far the region is off, not the last one, which may be
             # turning: shifted to fit the needle, a wheel standing on 9 would pass for one on 8.8.
+            # Nor a wheel whose right neighbour may be past 9: it may be turning with it (at 1291.998 the
+            # 1 and the 9 before the last wheel are seen at 1.7 and 9.7, and once fitted to whole digits
+            # pulled the shift that made the last wheel's 9.9 a 0.0: 1292.008). If every wheel may be, all count.
             tenth = bins // 10
             cost = READING["dial_wheel_fit_penalty"]
-            fit = {s: logp[: digits - 1, s % tenth :: tenth].max(axis=1).sum() - cost * abs(s) for s in shifts}
+            turning = 9 * tenth - READING["wheel_max_shift_bins"]
+            rest = [k for k in range(digits - 1) if int(probs[k + 1].argmax()) < turning] or list(range(digits - 1))
+            fit = {s: logp[rest, s % tenth :: tenth].max(axis=1).sum() - cost * abs(s) for s in shifts}
             shifts = [max(shifts, key=lambda s: fit[s])]
         for shift in shifts:
             if extra:  # shifted before the weights: which place a position fits depends on its digit

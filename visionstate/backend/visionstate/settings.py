@@ -266,7 +266,8 @@ READING = {
     "wheel_slack_bins": 1,
     "wheel_max_shift_bins": 2,
     "wheel_shift_penalty": 0.3,
-    # With pointer dials the shift is found from the wheels at rest alone, each bin of it costing this.
+    # With pointer dials the shift is found from the wheels at rest alone (not the last wheel, nor
+    # one whose right neighbour may be past 9: readers.WheelReader.read_counter), each bin of it costing this.
     "dial_wheel_fit_penalty": 1.0,
     # Wheel readers whose confidence is the weakest wheel ("confidence": "weakest" in the
     # registry): a wheel's share is the model's probability within this many bins of where the
