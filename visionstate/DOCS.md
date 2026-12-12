@@ -606,9 +606,9 @@ sensor on the same camera). Without a light at night no needle is found, and the
 was until the dial is seen again; *problem* says why. A dial needs a few dozen pixels across in the
 picture.
 
-**Gauges** — a needle that points at a value on a printed scale. Draw the region round the gauge,
-then open **Gauge**: the gauge's circle goes on the picture, centred on the needle's
-**pivot**, its handle at the needle's tip. Set the scale with **Tap the marks**: tap the first mark
+**Gauges** — a needle that points at a value on a printed scale; one sensor per gauge. Draw the
+region round the whole gauge, then switch the picture to **Edit: Gauge**: the gauge's circle starts
+inside the region; drag it so it is centred on the needle's **pivot**, its handle at the needle's tip. Set the scale with **Tap the marks**: tap the first mark
 of the scale (where it starts), then the next ones in order, at least the last, and type each
 mark's value (0 and 10 bar; E and F as 0 and 100 %). More marks make an uneven scale right (a
 hygrometer); tapping the marks again starts them over. Between two marks the value goes evenly
@@ -620,7 +620,9 @@ The needle is found as the longest line from the pivot, a red one first; when a 
 drag pointer, a set hand or print that is taken for it, **Tap the needle** and tap on the needle
 itself: its colour is then looked for. **Send a new value when it changed by at least** keeps Home Assistant from
 storing a new row at every check while the needle trembles (1 % of the scale when empty); 0
-sends every change. The circle can also hang a little outside the region.
+sends every change. The circle can also hang a little outside the region. A needle is read less
+surely than digits, so a new gauge sensor starts with a lower *Accept a reading when the reader is at least* value than a display;
+*What the reader sees* shows the gauge with the needle that was found drawn on it.
 
 **Several readings in one picture** — an engine panel's gauges beside its hour meter, a sign with
 several prices: make a reading sensor for each, on the same camera, each with its own region. They

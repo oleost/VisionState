@@ -103,6 +103,8 @@
       <span class="muted">Tap the gauge's marks under <em>Gauge</em>.</span>
     {:else if gauge && result && result.gauge_needle == null}
       <span class="muted">No needle found. Put the gauge's circle on its needle's pivot under <em>Gauge</em>.</span>
+    {:else if gauge && result && !result.value}
+      <span class="muted">No value. Check the gauge's marks under <em>Gauge</em>.</span>
     {:else if result?.wrong_digit_count}
       <span class="danger-text">
         Read <span class="mono">“{result.text || '—'}”</span> — {digitsSeen(result.text)} digits, not {digitsRead}.
@@ -136,13 +138,17 @@
             {/if}
           {/snippet}
         </RoiEditor>
-        <StraightenSwitch bind:checked={reading.straighten} counter={reading.display === 'counter'} />
+        <StraightenSwitch bind:checked={reading.straighten} display={reading.display} />
         <div class="row wrap" style="gap:8px"><RegionButtons bind:roi quad={reading.straighten} /></div>
         <span class="xsmall faint">
           {#if dial}
             Draw a square round the whole dial, its circle touching the sides{reading.straighten
               ? ' — with four corners when the camera sees it at an angle, the edge marked Top at its top'
               : ''}; see on the right the needle as it was found.
+          {:else if gauge}
+            Draw a square round the whole gauge{reading.straighten
+              ? ' — with four corners when the camera sees it at an angle, the edge marked Top at its top'
+              : ''}; then place its circle and set its scale under <em>Gauge</em>.
           {:else if reading.straighten}
             Put the corners on the corners of the {reading.display === 'counter' ? 'wheels' : 'digits'}; see on the right
             how the reader sees it, upright.
@@ -164,7 +170,7 @@
                 ? ` — one field per wheel${reading.dials.length ? ', then the dials' : ''}`
                 : ' — the wheels without their dividers'
               : ''}</span>
-        <img class="seen" src={result.read_image} alt="The region as the number reader saw it" />
+        <img class="seen" src={result.read_image} alt="The region as the reader saw it" />
       </div>
       {/if}
   </div>

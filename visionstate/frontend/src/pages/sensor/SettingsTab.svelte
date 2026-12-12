@@ -336,11 +336,11 @@
             {/if}
           </div>
         {:else}
-        {#if readingSensor}<StraightenSwitch bind:checked={reading.straighten} counter={reading.display === 'counter'} />{/if}
+        {#if readingSensor}<StraightenSwitch bind:checked={reading.straighten} display={reading.display} />{/if}
         <p class="small muted">
           {straightened
-            ? reading.display === 'dial'
-              ? 'Put its four corners round the whole dial, its circle touching the sides, the edge marked Top at its top; it is read upright.'
+            ? reading.display === 'dial' || reading.display === 'gauge'
+              ? `Put its four corners round the whole ${reading.display}, its circle touching the sides, the edge marked Top at its top; it is read upright.`
               : 'Put its four corners on the corners of the display or counter, the edge marked Top at its top; it is read upright.'
             : 'Drag to draw a new box, move it, or shape it with corners.'}
           {straightened ? '' : objectSensor
@@ -350,6 +350,8 @@
                 ? 'Cover the wheels from the first to the last, so each field holds one wheel. A little room above and below is fine.'
                 : reading.display === 'dial'
                   ? 'Draw a square round the whole dial, its circle touching the sides.'
+                  : reading.display === 'gauge'
+                    ? 'Draw a square round the whole gauge; place its circle and set its scale under Gauge.'
                   : 'Draw it tightly around the digits only — no labels or units.'
               : 'Changing it retrains the model.'}
         </p>

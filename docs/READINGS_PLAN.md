@@ -49,6 +49,5 @@ cost more is the camera and the light; that is what they share (§3).
 | 2 | A gauge as a reading sensor of its own (display `gauge`, [`GAUGE_PLAN.md`](GAUGE_PLAN.md)); an engine panel in the fake camera (`/panel.jpg`) read by three sensors in the tests (`tests/test_gauges.py`) and the e2e | **built** |
 | 3 | One picture in a shared light (§3; `tests/test_shared_frames.py`) | **built** |
 
-**Proposed (not asked for; for the maintainer to decide):** *Another sensor on this camera* on a
-sensor's page: the wizard started with its camera, light and triggers filled in, so a panel's second
-gauge takes a minute.
+**Not wanted:** a button *Another sensor on this camera* (the wizard started with a sensor's camera,
+light and triggers), proposed by Claude and turned down by the maintainer (2026-12-12).

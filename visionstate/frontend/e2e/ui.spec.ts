@@ -547,7 +547,7 @@ test('new reading sensor through the wizard', async ({ page, request }, info) =>
   await expect(preview.locator('.handle.corner')).toHaveCount(4);
   await expect(page.getByText('(reading…)')).toHaveCount(0, { timeout: 30_000 }); // the re-read finished
   await expect(page.getByText('65 min')).toBeVisible();
-  await expect(page.getByAltText('The region as the number reader saw it')).toBeVisible();
+  await expect(page.getByAltText('The region as the reader saw it')).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await expectNoClipping(page, '.btn, .kind, .mode, .card');
   await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'wizard-reading.png'), fullPage: true });
@@ -667,7 +667,7 @@ test('new turning dial sensor through the wizard: a flow from a needle going rou
   await page.getByLabel('How the amount is given').selectOption('amount');
   await expect(page.getByLabel('Amount per turn')).toHaveValue('0.25');
   await page.getByLabel('Amount per turn').fill('2');
-  await expect(page.getByAltText('The region as the number reader saw it')).toBeVisible();
+  await expect(page.getByAltText('The region as the reader saw it')).toBeVisible();
   await expect(page.getByText('(reading…)')).toHaveCount(0, { timeout: 30_000 });
   await expect(page.getByText(/binary_sensor\..*_running/)).toBeVisible();
   await expectNoHorizontalOverflow(page);

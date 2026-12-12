@@ -1,7 +1,9 @@
 <script lang="ts">
   // A reading sensor's region read upright (reading.straighten): four corners, its top edge marked, any
   // rotation and perspective undone (imaging.region_image). Shown with the region it changes.
-  let { checked = $bindable(false), counter = false }: { checked: boolean; counter?: boolean } = $props();
+  // ``display``: the sensor's reading display, which names what is straightened.
+  let { checked = $bindable(false), display = 'auto' }: { checked: boolean; display?: string } = $props();
+  const thing = $derived(display === 'counter' ? 'meter' : display === 'dial' || display === 'gauge' ? display : 'display');
 </script>
 
 <label class="check">
@@ -9,7 +11,7 @@
   <span class="col" style="gap:2px">
     <strong class="small">Correct rotation and perspective</strong>
     <span class="xsmall faint">
-      For a {counter ? 'meter' : 'display'} the camera sees turned or at an angle: the region gets four corners and is
+      For a {thing} the camera sees turned or at an angle: the region gets four corners and is
       read upright, as if the camera looked straight at it.
     </span>
   </span>

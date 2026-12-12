@@ -490,7 +490,7 @@ def render_gauge(
 
 
 def gauge_cut(image: Image.Image, off: tuple[float, float] = (0.0, 0.0)) -> Image.Image:
-    """A drawn gauge cut as a gauge item is (dials.read_long_needle): a square round the circle on the
+    """A drawn gauge cut as a gauge sensor cuts it (dials.read_long_needle): a square round the circle on the
     pivot whose radius is a little longer than the needle, ``off`` moving the circle by shares of
     that radius."""
     from visionstate.settings import GAUGE, READING
@@ -505,7 +505,7 @@ def render_panel(left: float, right: float, text: str = "1234.5") -> tuple[Image
     """An engine panel: an LCD hour meter showing ``text`` between two gauges (a white one with its
     needle at ``left`` degrees, an engine one at ``right``). Returns the picture, the hour meter's
     region (normalised) and each gauge's circle in units of that region's height from its top-left,
-    as a reading sensor's items place them."""
+    as a gauge sensor whose region is the hour meter places them (`reading["gauge"]`)."""
     lcd = render(text, "lcd")
     gauge = 360
     width, height = lcd.width + 2 * gauge + 80, max(lcd.height, gauge) + 80
