@@ -499,3 +499,24 @@ def gauge_cut(image: Image.Image, off: tuple[float, float] = (0.0, 0.0)) -> Imag
     x, y = c + off[0] * radius, c + off[1] * radius
     m = radius * READING["dial_margin"]
     return image.crop((round(x - m), round(y - m), round(x + m), round(y + m))).resize((GAUGE["size"],) * 2)
+
+
+def render_panel(left: float, right: float, text: str = "1234.5") -> tuple[Image.Image, dict, list[dict]]:
+    """An engine panel: an LCD hour meter showing ``text`` between two gauges (a white one with its
+    needle at ``left`` degrees, an engine one at ``right``). Returns the picture, the hour meter's
+    region (normalised) and each gauge's circle in units of that region's height from its top-left,
+    as a reading sensor's items place them."""
+    lcd = render(text, "lcd")
+    gauge = 360
+    width, height = lcd.width + 2 * gauge + 80, max(lcd.height, gauge) + 80
+    image = Image.new("RGB", (width, height), (70, 72, 76))
+    x0, y0 = gauge + 40, (height - lcd.height) // 2
+    image.paste(lcd, (x0, y0))
+    image.paste(render_gauge(left, "white", gauge), (20, (height - gauge) // 2))
+    image.paste(render_gauge(right, "engine", gauge), (width - gauge - 20, (height - gauge) // 2))
+    unit = lcd.height
+    roi = {"x": x0 / width, "y": y0 / height, "w": lcd.width / width, "h": lcd.height / height}
+    radius = gauge * 0.46 * GAUGE_NEEDLE * 1.05 / unit
+    centres = [(20 + gauge / 2, height / 2), (width - 20 - gauge / 2, height / 2)]
+    circles = [{"x": (cx - x0) / unit, "y": (cy - y0) / unit, "r": radius} for cx, cy in centres]
+    return image, roi, circles

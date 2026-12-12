@@ -30,6 +30,7 @@ from ..settings import (
     OBJECT_SENSOR_DEFAULTS,
     QUALITY,
     READING,
+    READING_KEY,
     READING_SENSOR_DEFAULTS,
     SENSOR_DEFAULTS,
     SENSOR_KINDS,
@@ -111,6 +112,8 @@ class SensorIn(BaseModel):
             defaults = OBJECT_SENSOR_DEFAULTS
         elif self.kind == KIND_READING:
             self.reading = self.reading or ReadingIn()
+            if why := self.reading.scales():
+                raise HTTPException(400, why[0].upper() + why[1:])
             defaults = READING_SENSOR_DEFAULTS
         elif self.kind == KIND_SOUND:
             self.sound = self.sound or SoundIn()
@@ -337,6 +340,8 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
                 check_teach(merge_teach(rt.backbone_id, rt.global_teach, merged["teach"]))
                 check_faces(faces.merge_limits(rt.face_choice, rt.global_faces, merged["faces"]))
             if body.reading is not None:
+                if why := body.reading.scales():
+                    raise HTTPException(400, why[0].upper() + why[1:])
                 old_mode = merge_reading(sensor.reading)["mode"]
                 sensor.reading = body.reading.model_dump()
                 if merge_reading(sensor.reading)["mode"] != old_mode:
@@ -431,6 +436,16 @@ async def reading_image(sensor_id: int, request: Request) -> Response:
     if live is None or live.reading_image is None:
         raise HTTPException(404, "No reading yet")
     return Response(live.reading_image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{sensor_id}/reading/items/{key}/image")
+async def item_image(sensor_id: int, key: str, request: Request) -> Response:
+    """What the reader saw of one item in the last check (a gauge with its needle as found)."""
+    live = runtime(request).live.get(sensor_id)
+    state = live.items.get(key) if live is not None else None
+    if state is None or state.reading_image is None:
+        raise HTTPException(404, "No reading yet")
+    return Response(state.reading_image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/{sensor_id}/classify")
@@ -614,7 +629,8 @@ def reading_quality(sensor_id: int, request: Request) -> dict:
                     "by_reason": reasons,
                 }
             )
-        mine = Prediction.sensor_id == sensor_id
+        # The sensor's own reading: its items' rows (their key as state key) are not in its Quality.
+        mine = (Prediction.sensor_id == sensor_id) & (Prediction.state_key == READING_KEY)
         rejected = Prediction.published_key.is_(None)
 
         def count(*where) -> int:

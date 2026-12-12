@@ -852,6 +852,23 @@ def settle_turning_wheel(text: Text, last: float | None, settings: dict) -> Text
     return replace(text, text=f"{other:0{digits + extra}d}", details={**found, "wheels": details})
 
 
+def gauge_text(needle: dials.Needle, reading: dict) -> Text:
+    """A gauge's needle as a reading (``"gauge"`` display): the value it points at on its scale
+    (``reading["gauge"]``) as the text, how sure as the score. Its details say where the needle points
+    (``needle``: degrees clockwise from the top) and whether that is off the scale (``off_scale``);
+    no text without a needle, off the scale or without marks."""
+    gauge = reading.get("gauge") or {}
+    details: dict = {"reader": "gauge", "needle": None, "certainty": needle.certainty}
+    if needle.position is None:
+        return Text("", 0.0, details)
+    angle = round(needle.position * 36, 1)
+    value, off_scale = dials.gauge_value(angle, gauge)
+    details.update(needle=angle, off_scale=off_scale)
+    if value is None:
+        return Text("", needle.certainty if off_scale else 0.0, details)
+    return Text(f"{value:.{value_decimals(reading)}f}", needle.certainty, details)
+
+
 def parse(text: str, settings: dict) -> float | None:
     """The number a reading stands for, or None when there is none.
 
@@ -871,7 +888,9 @@ def parse(text: str, settings: dict) -> float | None:
     digits = re.sub(r"\D", "", text)
     if not digits:
         return None
-    return int(digits) / 10 ** value_decimals(settings)
+    number = int(digits) / 10 ** value_decimals(settings)
+    # A value below zero (a vacuum gauge, a frost thermometer): its minus sign read before the digits.
+    return -number if settings["mode"] == "value" and text.lstrip().startswith("-") else number
 
 
 def right_value(text: str, settings: dict) -> float | None:

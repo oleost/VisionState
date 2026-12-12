@@ -547,6 +547,7 @@ First choose **what it looks like**:
     digits, and a reading with another number of digits than the counter has is rejected.
 - **Turning dial** — a needle that goes round while gas, water or power flows, read for **how fast**
   it turns (below).
+- **Gauge** — a needle on a scale: a pressure gauge, a thermometer, a fuel or rev gauge (below).
 
 **Pointer dials** — the small dials many water meters have beside the wheels (×0.1, ×0.01, ×0.001,
 ×0.0001 m³), each a needle turning over the numbers 0–9. A mechanical counter read by the wheel
@@ -604,6 +605,32 @@ is not a meter reading: for the meter's total, read its wheels with a mechanical
 sensor on the same camera). Without a light at night no needle is found, and the flow stays as it
 was until the dial is seen again; *problem* says why. A dial needs a few dozen pixels across in the
 picture.
+
+**Gauges** — a needle that points at a value on a printed scale. Draw the region round the gauge,
+then open **Gauge & items**: the gauge's circle goes on the picture, centred on the needle's
+**pivot**, its handle at the needle's tip. Set the scale with **Tap the marks**: tap the first mark
+of the scale (where it starts), then the next ones in order, at least the last, and type each
+mark's value (0 and 10 bar; E and F as 0 and 100 %). More marks make an uneven scale right (a
+hygrometer); tapping the marks again starts them over. Between two marks the value goes evenly
+with the angle. **Scale runs clockwise** turns to anticlockwise for a scale whose values grow the
+other way (a vacuum gauge). A needle
+up to a little below the first mark or past the last (a stop pin) reads as that end; further out,
+in the gap between the ends, the reading is rejected as *outside the scale* and waits in Review.
+The needle is found as the longest line from the pivot, a red one first; when a gauge has a red
+drag pointer, a set hand or print that is taken for it, **Tap the needle** and tap on the needle
+itself: its colour is then looked for. **Send a new value when it changed by at least** keeps Home Assistant from
+storing a new row at every check while the needle trembles (1 % of the scale when empty); 0
+sends every change. The circle can hang outside the region: one region can be the whole panel.
+
+**Several readings in one picture** — an engine panel's gauges beside its hour meter, a sign with
+several prices. A reading sensor's own reading is the one its region shows; under **Gauge(s) &
+items** (in the wizard and the Region card in Settings) **+ Gauge** and **+ Display** add more, each
+placed on the same straightened picture (a display as a box round its digits) and
+read from the same picture at every check. Each has its own name, unit, device class and decimals,
+its own entity in Home Assistant (`sensor.<sensor>_<name>`, with its own *raw*, *problem*,
+*accepted* and *reader image* to turn on under the Home Assistant tab), its own rows in History
+and its own questions in Review; one that cannot be read does not hold the others back. The Live
+tab lists them under **Also read here**. The Quality tab is for the sensor's own reading.
 
 **A display or meter seen turned or at an angle** — a camera that cannot hang straight above it:
 with **Correct rotation and perspective** (with the region: under the picture in the wizard, in

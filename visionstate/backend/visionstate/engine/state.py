@@ -281,6 +281,19 @@ class Debouncer:
 
 
 @dataclass
+class ItemLive:
+    """What the checks know about one item of a reading sensor (engine/items.py): its published
+    value, its last read and the picture the reader saw, and (time, accepted) of its last day's reads."""
+
+    debouncer: Debouncer = field(default_factory=Debouncer)
+    reading: dict | None = None
+    reading_image: bytes | None = None
+    reads: deque = field(default_factory=deque)
+    restored: bool = False
+    anchors: int = 0  # values confirmed in Review: a check under way ends
+
+
+@dataclass
 class ObjectTrack:
     """Published state of one object class of an object sensor."""
 
@@ -449,6 +462,7 @@ class LiveState:
     # ({"from": [w, h], "to": [w, h], "since": epoch seconds}); readings are held until it is
     # back or the user accepts it (engine/reading.py).
     camera_changed: dict | None = None
+    items: dict[str, ItemLive] = field(default_factory=dict)  # a reading sensor's items, by key
     sound: SoundLive | None = None  # sound sensors, while they listen
     # Sent to Home Assistant when it changed: topic -> (what it showed, when), see PublishingMixin._send_on_change.
     sent_on_change: dict[str, tuple[object, float]] = field(default_factory=dict)

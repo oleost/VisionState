@@ -214,9 +214,9 @@ export interface ThresholdAdvice {
 export type ReadingMode = 'counter' | 'value' | 'time_left' | 'flow';
 /** 'counter' is a mechanical counter with rolling digit wheels, 'dial' a turning dial; the others are
  * digital displays. */
-export type ReadingDisplay = 'auto' | 'led' | 'lcd' | 'counter' | 'dial';
+export type ReadingDisplay = 'auto' | 'led' | 'lcd' | 'counter' | 'dial' | 'gauge';
 /** What is being read, as chosen first in the reading editor ('display' covers auto, led and lcd). */
-export type ReadingType = 'display' | 'counter' | 'dial';
+export type ReadingType = 'display' | 'counter' | 'dial' | 'gauge';
 /** What reads a mechanical counter: each wheel's position, or the wheels as text (OCR). */
 export type CounterReader = 'wheels' | 'ocr';
 
@@ -277,6 +277,70 @@ export interface ReadingSettings {
   ccw: boolean;
   /** A turning dial: the flow is the turns over about this many seconds. */
   flow_window_s: number;
+  /** A gauge ("gauge" display): its circle, scale, needle colour and the change that is sent. */
+  gauge: Gauge;
+  /** Further things read in the same picture, each with its own entities (docs/READINGS_PLAN.md). */
+  items: ReadingItem[];
+}
+
+/** A mark of a gauge's scale: where it is (degrees clockwise from the top) and its value. */
+export interface GaugeMark {
+  angle: number;
+  value: number;
+}
+
+/** A gauge (settings.READING_DEFAULTS["gauge"]): its circle in the plane (units of the region's height;
+ * none: the circle inside the region), its marks (the first where the scale starts), whether the scale
+ * runs anticlockwise, the needle's colour (null: auto) and the change that is sent (null: the default). */
+export interface Gauge {
+  x?: number | null;
+  y?: number | null;
+  r?: number | null;
+  marks?: GaugeMark[];
+  ccw?: boolean;
+  colour?: [number, number, number] | null;
+  min_change?: number | null;
+}
+
+/** A display item's place: a box in the plane, in units of the region's height from its top-left. */
+export interface PlaneBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A further thing a reading sensor reads in its picture (settings.READING_ITEM_DEFAULTS). */
+export interface ReadingItem {
+  key: string;
+  name: string;
+  display: 'auto' | 'led' | 'lcd' | 'gauge';
+  box?: PlaneBox | null;
+  gauge?: Gauge;
+  threshold?: number | null;
+  decimals: number;
+  unit: string;
+  device_class: string;
+  max_step: number;
+}
+
+/** An item as a test read read it. */
+export interface ItemRead {
+  key: string;
+  text: string;
+  value: string | null;
+  score: number;
+  read_image?: string;
+  gauge_needle?: number | null;
+  off_scale?: boolean;
+  error?: string;
+}
+
+/** An item's published value and last read (the sensor's view). */
+export interface ItemState {
+  value: string | null;
+  last: (ReadingResult & { needle?: number | null; error?: string }) | null;
+  has_image: boolean;
 }
 
 /** One period on a reading sensor's Quality tab (today, 7 days, 30 days). */
@@ -340,6 +404,11 @@ export interface ReadPreview {
   dials: DialRead[];
   /** A turning dial: where its needle points (0.0-9.9), null when none was found. */
   needle?: number | null;
+  /** A gauge: where its needle points (degrees clockwise from the top), whether off its scale. */
+  gauge_needle?: number | null;
+  off_scale?: boolean;
+  /** Each item as read. */
+  items?: ItemRead[];
 }
 
 /** The last read of a reading sensor; reason = why it was rejected (null = accepted). */
@@ -362,6 +431,8 @@ export interface SensorReading extends ReadingSettings {
   camera_changed: { from: [number, number]; to: [number, number]; since: number } | null;
   /** Counters only. */
   limit: CounterLimit | null;
+  /** Each item's published value and last read, by key. */
+  item_states: Record<string, ItemState>;
 }
 
 /**
@@ -783,7 +854,7 @@ export interface HaEntityOption {
   on: boolean;
   /** An object sensor's: the class or own label it belongs to, and what it is of that object. */
   object?: string;
-  column?: 'detected' | 'count' | 'snapshot' | 'identified';
+  column?: 'detected' | 'count' | 'snapshot' | 'identified' | 'value' | 'raw' | 'problem' | 'accepted' | 'reader_image';
 }
 
 export interface SensorInput {
@@ -889,6 +960,8 @@ export interface AppConfig {
   /** Pointer dials: at most max_dials, radius within dial_radius, centre at most dial_reach outside the
    * region (both in units of the region's height). */
   reading_dials: { max_dials: number; dial_radius: [number, number]; dial_reach: number };
+  /** Items of a reading sensor besides its own reading (settings.READING["max_items"]). */
+  reading_max_items: number;
   /** Longest "What meter is this?" text of a readings export. */
   reading_export_meter_max_chars: number;
   storage_defaults: { history_max_gb: number };

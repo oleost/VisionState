@@ -30,6 +30,7 @@ from ..settings import (
     KIND_READING,
     KIND_SOUND,
     KIND_STATES,
+    READING_KEY,
     SENSOR_LIMITS,
     SOUND,
     SOUND_LIMITS,
@@ -155,7 +156,7 @@ def advice_items(rt: Runtime, s: Session, sensor: Sensor) -> list[dict]:
             )
         ]
     if sensor.kind == KIND_READING:
-        rows = _answered(s, sensor.id, Prediction.read_ok.is_not(None))
+        rows = _answered(s, sensor.id, Prediction.read_ok.is_not(None), Prediction.state_key == READING_KEY)
         answers = _split([(r.confidence, bool(r.read_ok)) for r in rows])
         return [_item(THRESHOLD, "Threshold", "accepted", sensor.threshold, SENSOR_LIMITS[THRESHOLD], answers)]
     if sensor.kind == KIND_SOUND:

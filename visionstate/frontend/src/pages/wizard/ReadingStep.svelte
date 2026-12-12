@@ -6,11 +6,12 @@
   import CounterDialsSwitch from '../../lib/components/CounterDialsSwitch.svelte';
   import DialsEditor from '../../lib/components/DialsEditor.svelte';
   import DigitCells from '../../lib/components/DigitCells.svelte';
+  import ItemsEditor from '../../lib/components/ItemsEditor.svelte';
   import ReadingEditor from '../../lib/components/ReadingEditor.svelte';
   import RegionButtons from '../../lib/components/RegionButtons.svelte';
   import RoiEditor from '../../lib/components/RoiEditor.svelte';
   import StraightenSwitch from '../../lib/components/StraightenSwitch.svelte';
-  import { pct } from '../../lib/format';
+  import { haSlug, pct } from '../../lib/format';
   import { digitsSeen, extraDigits, readingUnit } from '../../lib/reading';
   import { toPoints, toRectangle } from '../../lib/roi';
   import type { ReadPreview, ReadingSettings, Roi } from '../../lib/types';
@@ -30,11 +31,13 @@
   let result = $state<ReadPreview | null>(null);
   let error = $state('');
   let busy = $state(false);
-  // A counter read by a wheel reader can also have pointer dials: the picture edits one or the other.
-  let editing = $state<'counter' | 'dials'>('counter');
+  // A counter read by a wheel reader can also have pointer dials, and any reading a gauge of its own and
+  // further items: the picture edits the region, the dials or those.
+  let editing = $state<'counter' | 'dials' | 'items'>('counter');
   const canDial = $derived(reading.display === 'counter' && reading.counter_reader === 'wheels');
   const digitsRead = $derived(reading.digits + extraDigits(reading));
   const dial = $derived(reading.display === 'dial');
+  const gauge = $derived(reading.display === 'gauge');
 
   /** Read a fresh frame with the current region and settings (also called when the light is on).
    * Only the last read asked for is shown; a choice made while a read was under way (the first
@@ -95,6 +98,11 @@
       <span class="muted">— the flow comes once it has turned for a while.</span>
     {:else if dial && result}
       <span class="muted">No needle found. Draw the region round the whole dial in the image below.</span>
+    {:else if gauge && result?.off_scale}
+      <span class="danger-text">The needle points outside the scale.</span>
+      <span class="muted">Tap the gauge's marks under <em>Gauge &amp; items</em>.</span>
+    {:else if gauge && result && result.gauge_needle == null}
+      <span class="muted">No needle found. Put the gauge's circle on its needle's pivot under <em>Gauge &amp; items</em>.</span>
     {:else if result?.wrong_digit_count}
       <span class="danger-text">
         Read <span class="mono">“{result.text || '—'}”</span> — {digitsSeen(result.text)} digits, not {digitsRead}.
@@ -108,12 +116,16 @@
     {/if}
     {#if busy && result}<span class="faint"> (reading…)</span>{/if}
   {/snippet}
-  {#if canDial && result}
-    <div class="edit-switch"><CounterDialsSwitch bind:editing dials={reading.dials.length} /></div>
+  {#if result}
+    <div class="edit-switch">
+      <CounterDialsSwitch bind:editing dials={reading.dials.length} {canDial} items={reading.items.length} {gauge} counter={reading.display === 'counter'} />
+    </div>
   {/if}
-  <div class="read-images">
+  <div class="read-images" class:wide={editing === 'items' && result}>
       {#if canDial && editing === 'dials' && result}
         <DialsEditor preview={result} bind:dials={reading.dials} decimals={reading.decimals} />
+      {:else if editing === 'items' && result}
+        <ItemsEditor preview={result} bind:reading />
       {:else}
       <div class="col" style="gap:6px">
         <!-- The first step's frame until the test has one: the first test loads the reader, and may fail. -->
@@ -143,9 +155,9 @@
         </span>
       </div>
       {/if}
-      {#if result}
+      {#if result && editing !== 'items'}
       <div class="col" style="gap:6px">
-        <span class="xsmall faint">What the reader sees{dial
+        <span class="xsmall faint">What the reader sees{dial || gauge
             ? ' — the dial, with the needle that was found drawn on it'
             : reading.display === 'counter'
               ? reading.counter_reader === 'wheels'
@@ -160,6 +172,7 @@
 <HaPreview>
   <span class="mono">sensor.{entity}</span>
   {#if dial}<span class="mono">binary_sensor.{entity}_running</span>{/if}
+  {#each reading.items as item (item.key)}<span class="mono">sensor.{entity}_{haSlug(item.name || item.key)}</span>{/each}
   <span class="mono xsmall muted">
     {reading.mode === 'counter' ? 'state_class: total_increasing' : 'state_class: measurement'}{readingUnit(reading)
       ? ` · unit: ${readingUnit(reading)}`
@@ -173,6 +186,9 @@
   }
   .edit-switch {
     padding: 0 16px 12px;
+  }
+  .read-images.wide {
+    grid-template-columns: minmax(0, 1fr);
   }
   .read-images {
     display: grid;

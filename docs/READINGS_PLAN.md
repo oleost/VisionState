@@ -4,7 +4,7 @@ A reading sensor reads **several things from one picture**: the gauges of an eng
 meter's display, a water meter's counter and its sweep hand, a price sign with four prices, an
 electricity meter's two registers. Each thing read is an **item** with its own type, place, settings,
 entities, history and Review. Today a reading sensor reads one thing. It applies to the `reading`
-sensor kind. Planned on 2026-12-12; nothing is built yet.
+sensor kind. Planned on 2026-12-12; a first version is built (§8): displays and gauges as items.
 
 ## 1. What was asked, and what is proposed
 
@@ -85,9 +85,10 @@ sensor may have in `settings.py`. Everything a user sets today keeps its name in
 
 | Step | What | Status |
 |---|---|---|
-| 1 | The item model in the backend: settings, the migration (one item, its entities unchanged), the engine per item, MQTT per item, history and Review per item, export, import, backup; every test of today passes unchanged on one item | planned |
-| 2 | The UI: *What is read here?*, items placed in the shared editor, Live, Review and Quality per item; e2e | planned |
-| 3 | Gauges as an item type ([`GAUGE_PLAN.md`](GAUGE_PLAN.md)); a sensor with gauges and a display on one panel in the fake camera and the e2e seed | planned |
+| 1 | Items in the backend, as built in §8: settings, the engine per item, MQTT per item, history and Review per item; export, import and backup carry them with the settings | **built** (`tests/test_gauges.py`) |
+| 2 | The UI: items placed on the straightened picture (*Gauges & items*), Live and Review per item; e2e | **built** |
+| 3 | Gauges as an item type ([`GAUGE_PLAN.md`](GAUGE_PLAN.md)); an engine panel in the fake camera (`/panel.jpg`) and the e2e | **built** |
+| 4 | Counters and turning dials as items; Quality, threshold advice and the readings export per item | later |
 
 ## 7. Risks and open questions
 
@@ -98,3 +99,31 @@ sensor may have in `settings.py`. Everything a user sets today keeps its name in
   What counts as "the region changed" with items outside it is to be decided (the union of them).
 - An item placed in a plane straightened for another part of the panel is read at that plane's
   angle; a panel is flat, a counter with a gauge on a pipe beside it is not (two sensors).
+
+## 8. As built (Claude, 2026-12-12)
+
+The maintainer asked Claude to judge and build it. Built differently from §3–§4, to touch no released
+sensor:
+
+- **No new database version.** A reading sensor's own flat settings stay what they are, and are its
+  first reading, on its own topics and unique IDs, its history rows the state key "reading"
+  (`settings.READING_KEY`). Nothing migrates; every backup restores as before.
+- **`reading["items"]` is a list of further items** (at most `settings.READING["max_items"]`), each a
+  display (`auto`, `led`, `lcd`; a value) or a gauge, with a key (never changed), name, unit, device
+  class and decimals. A display is placed as a box, a gauge as a circle round its pivot, in the plane
+  of the sensor's region (the units of pointer dials: the region's height, from its top-left corner),
+  and may lie outside the region within `settings.READING["dial_reach"]`. An item is read with the
+  sensor's settings merged with its own (`settings.merge_item`).
+- **A gauge can also be the sensor's own reading** (display `gauge`), so one gauge needs no items.
+- **The engine** (`engine/items.py`) reads every item from the same picture after the sensor's own
+  reading, each with its own debounce, value and rejection; one that fails is logged once and does
+  not hold the others back. Items are not read while the camera's picture has changed size.
+- **Home Assistant:** an item has a value entity `<key>` and diagnostics (raw, problem, accepted,
+  reader image, off by default) on `visionstate/<slug>/items/<key>/…`, chosen on the Home Assistant
+  tab like an object sensor's classes; a removed item's entities are removed. Keys are checked
+  against the sensor's own entities (`settings.READING_ITEM_RESERVED`).
+- **History and Review** per item (its key as the state key): a rejected item's reading is asked
+  about with the item's name, and a *misread* answer anchors that item's value.
+- **Not per item yet:** the Quality tab, the threshold advice and the readings export cover the
+  sensor's own reading only.
+- **Counters and turning dials** stay the sensor's own reading for now (step 4).

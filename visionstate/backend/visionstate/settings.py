@@ -88,13 +88,30 @@ READING_MODES = ("counter", "value", "time_left", "flow")
 # counter with rolling digit wheels: the region is split into ``digits`` equal cells and only the
 # middle of each cell is read, so the dividers between the wheels are never read as digits.
 # "dial" is a turning dial: the region is the dial, its needle is read (dials.read_needle) and its
-# turns counted (turns.py); it goes with the "flow" mode.
-READING_DISPLAYS = ("auto", "led", "lcd", "counter", "dial")
+# turns counted (turns.py); it goes with the "flow" mode. "gauge" is a needle on a scale (a manometer,
+# a thermometer): its needle is read (dials.read_long_needle) and its value is where it points between
+# the marks of its scale (READING_DEFAULTS["gauge"]); it goes with the "value" mode.
+READING_DISPLAYS = ("auto", "led", "lcd", "counter", "dial", "gauge")
+# What an item of a reading sensor may be (READING_DEFAULTS["items"]): a digital display or a gauge.
+READING_ITEM_DISPLAYS = ("auto", "led", "lcd", "gauge")
 # What reads a "counter" display: "wheels" gives each wheel's position (readers.WheelReader, a wheel
 # half way between two digits is read as such); "ocr" reads the wheels as text with the number reader.
 COUNTER_READERS = ("wheels", "ocr")
 # Home Assistant device classes offered for readings ("" = none).
-READING_DEVICE_CLASSES = ("", "energy", "water", "gas", "volume", "monetary", "duration", "power", "temperature")
+READING_DEVICE_CLASSES = (
+    "",
+    "energy",
+    "water",
+    "gas",
+    "volume",
+    "monetary",
+    "duration",
+    "power",
+    "temperature",
+    "pressure",
+    "humidity",
+    "voltage",
+)
 # Counters: what limits how fast the value may go up (see READING_DEFAULTS["change_limit"]).
 READING_CHANGE_LIMITS = ("auto", "fixed", "step", "off")
 READING_DEFAULTS = {
@@ -127,6 +144,19 @@ READING_DEFAULTS = {
     "per_turn": 1.0,
     "ccw": False,
     "flow_window_s": 60.0,
+    # A gauge ("gauge" display, "value" mode; docs/GAUGE_PLAN.md): where its needle's pivot is and how
+    # long the needle is ({"x", "y", "r"} in the plane the region is read in, units of the region's
+    # height, as pointer dials; without them: the circle inside the region), the marks of its scale
+    # ([{"angle": degrees clockwise from the top, "value"}, ...], the first where the scale starts; at
+    # least two), whether the scale runs anticlockwise ("ccw"), the needle's colour ([r, g, b], tapped
+    # on it; None: GAUGE's auto) and the change that is sent ("min_change", in its unit; None: a share
+    # of the scale, GAUGE["min_change_share"]).
+    "gauge": {},
+    # Further things read in the same picture (docs/READINGS_PLAN.md): each an item with its own key,
+    # name, type ("display": READING_ITEM_DISPLAYS), place in the plane the region is read in
+    # ("box" {"x", "y", "w", "h"} for a display, the gauge's circle for a gauge), the settings of its
+    # type and its own entities. The sensor's own reading (everything above) stays its first item.
+    "items": [],
     # Values and times left: the largest plausible change between two readings (0 = no limit).
     # Counters use change_limit instead (see COUNTER_LIMIT).
     "max_step": 0.0,
@@ -152,6 +182,7 @@ READING_LIMITS = {
     "rate_window_min": (1.0, 1440.0),
     "per_turn": (1e-6, 1e6),
     "flow_window_s": (10.0, 3600.0),
+    "min_change": (0.0, 1e9),
 }
 # The long-needle path of the needle reader (dials.read_long_needle, docs/GAUGE_PLAN.md §2): a gauge's
 # needle is the longest run of ink from its pivot. The dial is cut at ``size`` pixels, its circle (the
@@ -189,6 +220,16 @@ GAUGE = {
     "apart_deg": 15.0,
     "axis_band": 0.06,
     "axis_max_deg": 6.0,
+    # Reading a gauge's value (dials.gauge_value): a needle up to ``stop_deg`` beyond either end of its
+    # scale reads as that end (resting on a stop pin); further out, in the gap between the ends, it is
+    # rejected as "off scale". A new value is sent when it differs from the last one sent by at least
+    # min_change_share of the scale (or the gauge's own min_change; 0 sends every change): a still
+    # needle jitters by a degree or two. Its certainty is lower than a display's confidence for a
+    # reading as good (docs/GAUGE_PLAN.md §2): a gauge starts with ``threshold``.
+    "stop_deg": 10.0,
+    "min_change_share": 0.01,
+    "threshold": 0.3,
+    "max_marks": 24,
 }
 # Counting a turning dial's turns (turns.py). Between two readings it may turn at most max_turn of a
 # turn: as a new position counts only once the next reading agrees with it, two moves in a row must
@@ -256,6 +297,7 @@ READING_PROBLEMS = (
     "camera_changed",
     "jumped",
     "too_fast",
+    "off_scale",
 )
 # Unit of a counter -> (unit of its rate, Home Assistant device class, factor from "per hour").
 # Other units get "<unit>/h" without a device class.
@@ -282,6 +324,9 @@ HA_DEVICE_CLASS_UNITS = {
     "duration": ("d", "h", "min", "s", "ms", "μs"),
     "power": ("mW", "W", "kW", "MW", "GW", "TW"),
     "temperature": ("°C", "°F", "K"),
+    "pressure": ("mPa", "Pa", "hPa", "kPa", "bar", "cbar", "mbar", "mmHg", "inHg", "inH₂O", "psi", "atm"),
+    "humidity": ("%",),
+    "voltage": ("μV", "mV", "V", "kV", "MV"),
 }
 READING = {
     "chars": "0123456789.,:-",  # the reader may only output these characters
@@ -351,6 +396,7 @@ READING = {
     "dial_wheel_lead_outside": 0.03,
     "dial_wheel_lead_max": 3,
     "max_dials": 6,
+    "max_items": 12,  # items of a reading sensor (READING_DEFAULTS["items"]) besides its own reading
     "dial_radius": (0.1, 4.0),
     "dial_reach": 6.0,
     "face_size": 720,
@@ -1455,6 +1501,44 @@ def value_decimals(reading: dict) -> int:
 def merge_reading(stored: dict | None) -> dict:
     """Reading settings of a sensor: stored values on top of READING_DEFAULTS."""
     return {**READING_DEFAULTS, **(stored or {})}
+
+
+# An item of a reading sensor (READING_DEFAULTS["items"]): what it has besides the settings of its
+# type ("display": READING_ITEM_DISPLAYS). "key" names its entities and is never changed; "box" is a
+# display's place ({"x", "y", "w", "h"} in the plane the sensor's region is read in, units of the
+# region's height); a gauge's place is its circle in "gauge". "threshold": None takes the sensor's
+# for a display and GAUGE["threshold"] for a gauge.
+READING_ITEM_DEFAULTS = {
+    "key": "",
+    "name": "",
+    "display": "auto",
+    "box": None,
+    "gauge": {},
+    "threshold": None,
+    "decimals": 0,
+    "unit": "",
+    "device_class": "",
+    "max_step": 0.0,
+}
+# The state key of the history rows of a reading sensor's own reading (an item's rows have its key).
+READING_KEY = "reading"
+# Keys an item may not take: its entities' ids would be the sensor's own (mqtt.reading_item_ids).
+READING_ITEM_RESERVED = ("reading", "state", "confidence", "frame", "classify", "enabled", "raw", "problem")
+READING_ITEM_RESERVED += ("accepted", "rate", "running", "reader_image", "plate")
+
+
+def merge_item(item: dict, reading: dict) -> dict:
+    """An item's reading settings: its own on top of READING_ITEM_DEFAULTS, read as a value in the
+    plane of its sensor's region (``reading``: the sensor's, for whether it is straightened)."""
+    own = {**READING_ITEM_DEFAULTS, **item}
+    return {**READING_DEFAULTS, **own, "mode": "value", "straighten": bool(reading.get("straighten")), "items": []}
+
+
+def item_threshold(item: dict, sensor_threshold: float) -> float:
+    """The confidence an item's reading needs (READING_ITEM_DEFAULTS["threshold"])."""
+    if item.get("threshold") is not None:
+        return float(item["threshold"])
+    return GAUGE["threshold"] if item.get("display") == "gauge" else sensor_threshold
 
 
 def merge_triggers(stored: dict | None) -> dict:

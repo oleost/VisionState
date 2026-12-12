@@ -532,3 +532,120 @@ def read_turning(image: Image.Image, roi: dict | None, reading: dict, straighten
     dial = turning_dial(reading, flat)
     size = (READING["dial_size"], READING["dial_size"])
     return read_needle(flat.crop(image, dial_box(dial, flat.height), size), dial["ccw"])
+
+
+def gauge_circle(gauge: dict, flat: imaging.Plane) -> dict:
+    """A gauge's circle in the plane its region is read in (units of the region's height): where it was
+    placed, or the circle inside the region (a region drawn round the gauge)."""
+    if all(gauge.get(k) is not None for k in ("x", "y", "r")):
+        return {"x": float(gauge["x"]), "y": float(gauge["y"]), "r": float(gauge["r"])}
+    width = flat.width / flat.height
+    return {"x": width / 2, "y": 0.5, "r": min(width, 1.0) / 2}
+
+
+def gauge_colour(gauge: dict) -> tuple[int, int, int] | None:
+    colour = gauge.get("colour")
+    return (int(colour[0]), int(colour[1]), int(colour[2])) if colour else None
+
+
+def read_gauge_in(image: Image.Image, flat: imaging.Plane, gauge: dict) -> Needle:
+    """A gauge's needle, read in ``flat`` (the plane of its sensor's region): its position is the
+    needle's angle (clockwise from the top) / 36, whichever way the scale runs."""
+    size = (GAUGE["size"], GAUGE["size"])
+    return read_long_needle(
+        flat.crop(image, dial_box(gauge_circle(gauge, flat), flat.height), size), gauge_colour(gauge)
+    )
+
+
+def read_gauge(image: Image.Image, roi: dict | None, reading: dict, straightened: bool) -> Needle:
+    """A gauge's needle (``"gauge"`` display): its circle (``reading["gauge"]``) read in the plane the
+    region is straightened to; no needle without a region that makes an area."""
+    flat = imaging.reading_plane(image, roi, straightened)
+    if flat is None:
+        return Needle(None, 0.0, np.full(BINS, 1.0 / BINS), Image.new("RGB", (GAUGE["size"],) * 2))
+    return read_gauge_in(image, flat, reading.get("gauge") or {})
+
+
+def _along(angle: float, start: float, ccw: bool) -> float:
+    """How far ``angle`` lies from ``start`` the way a scale runs (0-360 degrees)."""
+    return ((start - angle) if ccw else (angle - start)) % 360
+
+
+def gauge_marks_fit(gauge: dict) -> str | None:
+    """Why a gauge's marks make no scale (None: they do): at least two, each further along the scale
+    than the one before (the first is where it starts) and their values all going up or all down."""
+    marks = gauge.get("marks") or []
+    if len(marks) < 2:
+        return "a gauge needs at least two marks on its scale"
+    start, ccw = float(marks[0]["angle"]), bool(gauge.get("ccw"))
+    along = [_along(float(m["angle"]), start, ccw) for m in marks[1:]]
+    if any(b <= a for a, b in zip([0.0, *along], along, strict=False)):
+        return "each mark of a gauge must lie further along its scale than the one before"
+    values = [float(m["value"]) for m in marks]
+    steps = [b - a for a, b in zip(values, values[1:], strict=False)]
+    if not (all(d > 0 for d in steps) or all(d < 0 for d in steps)):
+        return "the values of a gauge's marks must all go up or all go down"
+    return None
+
+
+def gauge_span(gauge: dict) -> float:
+    """How much a gauge's scale covers, in its unit (0 without a scale)."""
+    marks = gauge.get("marks") or []
+    return abs(float(marks[-1]["value"]) - float(marks[0]["value"])) if len(marks) >= 2 else 0.0
+
+
+def gauge_value(angle: float, gauge: dict) -> tuple[float | None, bool]:
+    """The value a needle at ``angle`` (degrees clockwise from the top) shows on a gauge's scale, and
+    whether it is off the scale. Between two marks the value goes in a straight line with the angle;
+    up to GAUGE["stop_deg"] beyond an end it reads as that end (a needle resting on its stop pin);
+    further out it is off the scale (None, True). (None, False): the marks make no scale."""
+    if gauge_marks_fit(gauge) is not None:
+        return None, False
+    marks = gauge["marks"]
+    start, ccw = float(marks[0]["angle"]), bool(gauge.get("ccw"))
+    along = [0.0, *(_along(float(m["angle"]), start, ccw) for m in marks[1:])]
+    values = [float(m["value"]) for m in marks]
+    t = _along(angle, start, ccw)
+    if t <= along[-1]:
+        for (a0, v0), (a1, v1) in zip(
+            zip(along, values, strict=True), zip(along[1:], values[1:], strict=True), strict=False
+        ):
+            if t <= a1:
+                return v0 + (v1 - v0) * (t - a0) / (a1 - a0), False
+    beyond, before = t - along[-1], 360 - t
+    if beyond <= GAUGE["stop_deg"] and beyond <= before:
+        return values[-1], False
+    if before <= GAUGE["stop_deg"]:
+        return values[0], False
+    return None, True
+
+
+def min_change(gauge: dict) -> float:
+    """The least change of a gauge's value that is sent (its own, or a share of its scale)."""
+    own = gauge.get("min_change")
+    return float(own) if own is not None else gauge_span(gauge) * GAUGE["min_change_share"]
+
+
+def place_picture(image: Image.Image, roi: dict | None, straightened: bool, details: dict) -> Image.Image | None:
+    """What one thing read in a picture looked like, from the details of its reading: a gauge's circle
+    (``details["gauge"]``, a needle found drawn on it) or a display item's box (``details["box"]``), cut
+    from the plane of the region. None for a reading of a whole region."""
+    gauge, box = details.get("gauge"), details.get("box")
+    if gauge is None and box is None:
+        return None
+    flat = imaging.reading_plane(image, roi, straightened)
+    if flat is None:
+        return None
+    unit = flat.height
+    if box is not None:
+        area = (box["x"] * unit, box["y"] * unit, (box["x"] + box["w"]) * unit, (box["y"] + box["h"]) * unit)
+        return flat.crop(image, area, (max(8, round(box["w"] * unit)), max(8, round(box["h"] * unit))))
+    circle = gauge_circle(gauge or {}, flat)
+    picture = flat.crop(image, dial_box(circle, unit), (GAUGE["size"] * 2,) * 2)
+    angle = details.get("needle")
+    if angle is not None:
+        c, reach = GAUGE["size"], GAUGE["size"] / READING["dial_margin"] * 0.9
+        turn = math.radians(float(angle))
+        tip = (c + math.sin(turn) * reach, c - math.cos(turn) * reach)
+        ImageDraw.Draw(picture).line([(c, c), tip], fill=NEEDLE_COLOUR, width=4)
+    return picture

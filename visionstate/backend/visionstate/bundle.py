@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from .db import Database, Face, Person, Prediction, Sample, Sensor, Setting
 from .redact import has_credentials, redact
-from .settings import EXPORT_STRIP_CREDENTIALS, UPLOAD_LIMITS, VERSION
+from .settings import EXPORT_STRIP_CREDENTIALS, READING_KEY, UPLOAD_LIMITS, VERSION
 from .storage import Storage
 
 log = logging.getLogger(__name__)
@@ -242,7 +242,7 @@ def _readings_to_share(s: Session, sensor_id: int, only_new: bool) -> tuple[list
             Prediction.published_key.is_(None),
             func.json_extract(Prediction.probs, "$.shared"),
         )
-        .where(Prediction.sensor_id == sensor_id, Prediction.frame.is_not(None))
+        .where(Prediction.sensor_id == sensor_id, Prediction.state_key == READING_KEY, Prediction.frame.is_not(None))
         .order_by(Prediction.created_at.desc(), Prediction.id.desc())
     )
     checked: list[int] = []

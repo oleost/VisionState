@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import change_limit, detectors, imaging, readers, sounds, teach
+from .. import change_limit, detectors, dials, imaging, mqtt, readers, sounds, teach
 from ..db import Face, ModelInfo, Sample, SampleLabel, Sensor
 from ..engine import LiveState, ObjectTrack, Runtime, SensorConfig, car_looks, with_shared
 from ..engine.logic import burst_pace
@@ -26,6 +26,7 @@ from ..settings import (
     FACE_DEFAULTS,
     FACE_LIMITS,
     FACE_UNKNOWN_KEY,
+    GAUGE,
     KIND_OBJECTS,
     KIND_READING,
     KIND_SOUND,
@@ -42,6 +43,7 @@ from ..settings import (
     READING_DEFAULTS,
     READING_DEVICE_CLASSES,
     READING_DISPLAYS,
+    READING_ITEM_DISPLAYS,
     READING_LIMITS,
     READING_MODES,
     READING_NEW_SENSOR,
@@ -390,6 +392,79 @@ class DialIn(BaseModel):
     ccw: bool = False
 
 
+_PLANE_X = (-READING["dial_reach"], READING_LIMITS["digits"][1] * 2 + READING["dial_reach"])
+_PLANE_Y = (-READING["dial_reach"], 1 + READING["dial_reach"])
+
+
+class MarkIn(BaseModel):
+    """A mark of a gauge's scale: where it is (degrees clockwise from the top) and its value."""
+
+    angle: float = Field(ge=0, le=360)
+    value: float = Field(ge=-1e9, le=1e9)
+
+
+class GaugeIn(BaseModel):
+    """A gauge (settings.READING_DEFAULTS["gauge"]): its circle in the plane (pivot and the needle's
+    length, units of the region's height; none: the circle inside the region), its scale, the needle's
+    colour and the change that is sent."""
+
+    x: float | None = Field(default=None, ge=_PLANE_X[0], le=_PLANE_X[1])
+    y: float | None = Field(default=None, ge=_PLANE_Y[0], le=_PLANE_Y[1])
+    r: float | None = Field(default=None, ge=READING["dial_radius"][0], le=READING["dial_radius"][1])
+    marks: list[MarkIn] = Field(default_factory=list, max_length=GAUGE["max_marks"])
+    ccw: bool = False
+    colour: list[int] | None = Field(default=None, min_length=3, max_length=3)
+    min_change: float | None = Field(default=None, ge=_dlo["min_change"], le=_dhi["min_change"])
+
+    @field_validator("colour")
+    @classmethod
+    def _colour(cls, value: list[int] | None) -> list[int] | None:
+        if value is not None and not all(0 <= c <= 255 for c in value):
+            raise ValueError("A colour is three numbers from 0 to 255")
+        return value
+
+    @property
+    def placed(self) -> bool:
+        return self.x is not None and self.y is not None and self.r is not None
+
+
+class BoxIn(BaseModel):
+    """A display item's place: a box in the plane (units of the region's height from its top-left)."""
+
+    x: float = Field(ge=_PLANE_X[0], le=_PLANE_X[1])
+    y: float = Field(ge=_PLANE_Y[0], le=_PLANE_Y[1])
+    w: float = Field(gt=0, le=READING_LIMITS["digits"][1] * 2 + 2 * READING["dial_reach"])
+    h: float = Field(gt=0, le=1 + 2 * READING["dial_reach"])
+
+
+class ItemIn(BaseModel):
+    """A further thing a reading sensor reads in its picture (settings.READING_ITEM_DEFAULTS)."""
+
+    key: str = Field(pattern=r"^[a-z0-9][a-z0-9_]{0,39}$")
+    name: str = Field(default="", max_length=60)
+    display: str = "auto"
+    box: BoxIn | None = None
+    gauge: GaugeIn = GaugeIn()
+    threshold: float | None = Field(default=None, ge=0, le=1)
+    decimals: int = Field(default=0, ge=_dlo["decimals"], le=_dhi["decimals"])
+    unit: str = Field(default="", max_length=16)
+    device_class: str = ""
+    max_step: float = Field(default=0.0, ge=_dlo["max_step"], le=_dhi["max_step"])
+
+    @model_validator(mode="after")
+    def _placed(self) -> ItemIn:
+        if self.display not in READING_ITEM_DISPLAYS:
+            raise ValueError(f"An item is a display or a gauge, not {self.display!r}")
+        if self.display == "gauge" and not self.gauge.placed:
+            raise ValueError(f"Place the gauge {self.name or self.key!r} on the picture")
+        if self.display != "gauge" and self.box is None:
+            raise ValueError(f"Place the display {self.name or self.key!r} on the picture")
+        if self.device_class not in READING_DEVICE_CLASSES or self.device_class == "duration":
+            raise ValueError(f"Unknown device class {self.device_class!r}")
+        self.unit = self.unit.strip()
+        return self
+
+
 class ReadingIn(BaseModel):
     """How a reading sensor turns what it reads into a value. Defaults and limits: settings.READING_*."""
 
@@ -416,13 +491,37 @@ class ReadingIn(BaseModel):
     flow_window_s: float = Field(
         default=READING_DEFAULTS["flow_window_s"], ge=_dlo["flow_window_s"], le=_dhi["flow_window_s"]
     )
+    gauge: GaugeIn = GaugeIn()
+    items: list[ItemIn] = Field(default_factory=list, max_length=READING["max_items"])
 
     @model_validator(mode="after")
     def _dial_is_flow(self) -> ReadingIn:
-        """A turning dial gives a flow, and only a turning dial does."""
+        """A turning dial gives a flow, and only a turning dial does; a gauge gives a value."""
         if (self.display == "dial") != (self.mode == "flow"):
             raise ValueError("A turning dial (display 'dial') goes with the mode 'flow', and only it")
+        if self.display == "gauge" and self.mode != "value":
+            raise ValueError("A gauge (display 'gauge') goes with the mode 'value'")
         return self
+
+    @model_validator(mode="after")
+    def _item_keys(self) -> ReadingIn:
+        """Every item has its own key, and none would share an entity with another or the sensor's."""
+        taken: set[str] = set()
+        for item in self.items:
+            if mqtt.item_key_clashes(item.key, taken):
+                raise ValueError(f"Another item, or the sensor itself, already has the key {item.key!r}")
+            taken.add(item.key)
+        return self
+
+    def scales(self) -> str | None:
+        """Why a gauge of these settings has no scale to read on (checked when a sensor is saved; a test
+        read takes a gauge without one)."""
+        gauges = [("", self.gauge)] if self.display == "gauge" else []
+        gauges += [(item.name or item.key, item.gauge) for item in self.items if item.display == "gauge"]
+        for name, gauge in gauges:
+            if why := dials.gauge_marks_fit(gauge.model_dump()):
+                return f"{name}: {why}" if name else why
+        return None
 
     @field_validator("mode")
     @classmethod
@@ -730,6 +829,11 @@ def reading_view(sensor: Sensor, live: LiveState | None) -> dict | None:
         "value": live.debouncer.published if live else None,
         "last": live.reading if live else None,
         "has_image": bool(live and live.reading_image),
+        # Each item: its published value and last read (an item not read yet: none).
+        "item_states": {
+            key: {"value": state.debouncer.published, "last": state.reading, "has_image": bool(state.reading_image)}
+            for key, state in (live.items.items() if live else ())
+        },
         "camera_changed": live.camera_changed if live else None,
         "limit": limit_view(settings, live.watch) if live and settings["mode"] == "counter" else None,
     }

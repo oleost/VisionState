@@ -231,6 +231,7 @@ export const api = {
     }),
   /** The image the reader saw in the last check; `at` busts the browser cache per check. */
   readingImageUrl: (id: number, at: number) => `${BASE}sensors/${id}/reading/image?${qs({ t: at })}`,
+  itemImageUrl: (id: number, key: string, at: number) => `${BASE}sensors/${id}/reading/items/${encodeURIComponent(key)}/image?${qs({ t: at })}`,
   /** The exact frame a check analysed (while cached); stable URL, so the browser can cache it. */
   analysedFrameUrl: (id: number, frameId: string) => `${BASE}sensors/${id}/frame?${qs({ frame_id: frameId })}`,
   capture: (id: number, stateKey: string, frameId: string | null) =>

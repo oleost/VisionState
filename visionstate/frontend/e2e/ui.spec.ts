@@ -8,8 +8,11 @@ import {
   DIAL_SENSOR_NAME,
   DIAL_URL,
   DISPLAY_URL,
+  GAUGE_URL,
   METER_REGION,
   METER_URL,
+  PANEL_REGION,
+  PANEL_URL,
   PHOTO_URL,
   PLAY_URL,
   READING_SENSOR_NAME,
@@ -694,6 +697,43 @@ test('new turning dial sensor through the wizard: a flow from a needle going rou
   await request.delete(`api/v1/sensors/${sensorId}`);
 });
 
+test('new gauge sensor through the wizard: its scale set on the picture, its value where the needle points', async ({ page, request }, info) => {
+  const errors = watchErrors(page);
+  await page.goto('#/sensors/new');
+  await page.getByPlaceholder('Garage door').fill('Boiler pressure');
+  await press(page.getByText('HTTP snapshot URL'), info);
+  await page.getByLabel('Source URL').fill(GAUGE_URL(0)); // half way along a 0-10 bar scale
+  await toDetect(page, info);
+  await press(page.getByRole('radio', { name: /Reading/ }), info);
+  await press(page.getByRole('radio', { name: /^Gauge/ }), info);
+  // A gauge gives a value: no modes to choose; it starts with a 0-100 scale over 270° to be set.
+  await expect(page.getByText('What is the number?')).toHaveCount(0);
+  await expect(page.getByText(/Read “[\d.]+” → /)).toBeVisible({ timeout: 60_000 });
+  await press(page.getByTestId('edit-items'), info);
+  const card = page.getByTestId('item-card');
+  await expect(card).toHaveCount(1);
+  await press(card.getByRole('button', { name: /This gauge/ }), info);
+  await card.getByTestId('mark-value').nth(1).fill('10');
+  await page.getByLabel('Digits after the decimal point').fill('1');
+  await page.getByLabel('Unit').first().fill('bar');
+  await expect(card.getByTestId('item-read')).toContainText(/Reads [45]\.\d/, { timeout: 30_000 });
+  await expectNoHorizontalOverflow(page);
+  await expectNoClipping(page, '.btn, .kind, .mode, .card');
+  await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'wizard-gauge.png'), fullPage: true });
+
+  await press(page.getByRole('button', { name: 'Next' }), info);
+  await press(page.getByRole('button', { name: 'Create sensor' }), info);
+  await expect(page).toHaveURL(/\/live$/);
+  const sensorId = Number(page.url().match(/sensors\/(\d+)\//)![1]);
+  await expect(page.locator('.value-card .value')).toHaveText(/^[45]\.\d bar$/, { timeout: 60_000 });
+  const view = await (await request.get(`api/v1/sensors/${sensorId}`)).json();
+  expect(view.reading.display).toBe('gauge');
+  expect(view.reading.gauge.marks.map((m: { value: number }) => m.value)).toEqual([0, 10]);
+  errors.expectNone();
+  await page.goto('about:blank');
+  await request.delete(`api/v1/sensors/${sensorId}`);
+});
+
 test('individual wheel crop follows unsaved edge edits on the same image', async ({ page, request }, info) => {
   const roi = await (await request.get(TURNED_COUNTER_REGION(125))).json();
   const created = await request.post('api/v1/sensors', {
@@ -873,6 +913,90 @@ test('a water meter with pointer dials: placed on its face in Settings, read as 
     await expect.poll(() => seen.evaluate((img: HTMLImageElement) => img.naturalWidth), { timeout: 30_000 }).toBeGreaterThan(0);
     await expectNoHorizontalOverflow(page);
     await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'review-dials.png'), fullPage: true });
+    errors.expectNone();
+  } finally {
+    await page.goto('about:blank');
+    await request.delete(`api/v1/sensors/${sensor.id}`);
+  }
+});
+
+test('an engine panel: gauges placed in Settings, their scale and needle tapped, each read on the Live tab', async ({ page, request }, info) => {
+  const errors = watchErrors(page);
+  // The hour meter is the sensor's own reading; the two gauges beside it are its items (docs/READINGS_PLAN.md).
+  const { region, gauges } = await (await request.get(PANEL_REGION)).json();
+  const made = await request.post('api/v1/sensors', {
+    data: {
+      name: 'Engine panel',
+      kind: 'reading',
+      source_type: 'http',
+      source: PANEL_URL(0, 90),
+      roi: region,
+      reading: { mode: 'value', display: 'lcd', decimals: 1, unit: 'h' },
+      interval_s: 3600,
+    },
+  });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  const sensor = await made.json();
+  try {
+    await page.goto(`#/sensors/${sensor.id}/settings/detect`);
+    await expect(page.locator('.frame .roi')).toBeVisible();
+    await press(page.getByTestId('edit-items'), info);
+    const card = page.getByTestId('items-card');
+    const editor = card.getByTestId('items-editor');
+    await expect(editor.locator('img')).toBeVisible({ timeout: 60_000 });
+    // A gauge added beside the region: a circle with its card open; dragged it moves.
+    await press(card.getByTestId('item-add-gauge'), info);
+    await expect(card.getByTestId('item-card')).toHaveCount(1);
+    const circle = editor.locator('circle').first();
+    await circle.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const before = (await circle.boundingBox())!;
+    const centre = { x: before.x + before.width / 2, y: before.y + before.height / 2 };
+    await drag(page, info, centre, { x: centre.x - before.width * 0.4, y: centre.y });
+    await expect.poll(async () => Math.round((await circle.boundingBox())!.x)).toBeLessThan(Math.round(before.x));
+    // Its scale: two marks tapped on the picture (the first starts it over), each with a value typed.
+    await press(card.getByTestId('tap-marks'), info);
+    const c = (await circle.boundingBox())!;
+    const mid = { x: c.x + c.width / 2, y: c.y + c.height / 2 };
+    await drag(page, info, { x: mid.x - c.width * 0.35, y: mid.y + c.height * 0.35 }, { x: mid.x - c.width * 0.35, y: mid.y + c.height * 0.35 });
+    await drag(page, info, { x: mid.x + c.width * 0.35, y: mid.y + c.height * 0.35 }, { x: mid.x + c.width * 0.35, y: mid.y + c.height * 0.35 });
+    await expect(card.getByTestId('mark-value')).toHaveCount(2);
+    await card.getByTestId('mark-value').nth(1).fill('10');
+    await press(card.getByTestId('tap-marks'), info);
+    // The needle's colour, tapped on the picture.
+    await press(card.getByTestId('tap-colour'), info);
+    // Where the circle is now: pressing the buttons below may have scrolled the page.
+    await circle.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const now = await center(circle);
+    await drag(page, info, now, now);
+    await expect(card.getByTestId('tap-colour')).toContainText('Needle colour');
+    await expect(card.getByTestId('item-read')).toContainText(/Reads|No needle found|outside the scale/, { timeout: 30_000 });
+    await expectNoHorizontalOverflow(page);
+    await expectNoClipping(page, '.btn, .card');
+    await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'settings-items.png'), fullPage: true });
+
+    // Both gauges where they are, with their scale: each its own value, shown on the Live tab.
+    const scale = { marks: [{ angle: 225, value: 0 }, { angle: 135, value: 10 }] };
+    const items = [
+      { key: 'oil', name: 'Oil pressure', display: 'gauge', decimals: 1, unit: 'bar', device_class: 'pressure', max_step: 0, gauge: { ...gauges[0], ...scale } },
+      { key: 'temp', name: 'Temperature', display: 'gauge', decimals: 1, unit: '°C', device_class: 'temperature', max_step: 0, gauge: { ...gauges[1], ...scale } },
+    ];
+    const saved = await request.patch(`api/v1/sensors/${sensor.id}`, { data: { reading: { ...sensor.reading, items } } });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+    await request.post(`api/v1/sensors/${sensor.id}/classify`);
+    await page.goto(`#/sensors/${sensor.id}/live`);
+    const live = page.getByTestId('items-live');
+    await expect(live).toContainText(/Oil pressure\s*[45]\.\d bar/, { timeout: 60_000 });
+    await expect(live).toContainText(/Temperature\s*8\.\d °C/);
+    await expect(page.locator('.value-card .value')).toHaveText('1234.5 h');
+    await expect.poll(() => live.locator('img').first().evaluate((img: HTMLImageElement) => img.naturalWidth), { timeout: 30_000 }).toBeGreaterThan(0);
+    await expectNoHorizontalOverflow(page);
+    await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'live-items.png'), fullPage: true });
+    // In Home Assistant each is an entity of its own, with its diagnostics to choose from.
+    await page.goto(`#/sensors/${sensor.id}/settings/home-assistant`);
+    const oil = page.locator('table.entities tr', { has: page.getByText('Oil pressure', { exact: true }) });
+    await expect(oil.getByRole('checkbox')).toHaveCount(5);
+    await expect(oil.getByRole('checkbox', { name: 'Oil pressure', exact: true })).toBeChecked();
+    await expectNoHorizontalOverflow(page);
     errors.expectNone();
   } finally {
     await page.goto('about:blank');

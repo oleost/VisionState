@@ -1,13 +1,32 @@
 """Gauges: the needle reader's long-needle path (dials.read_long_needle, docs/GAUGE_PLAN.md)."""
 
+import io
+
 import pytest
+from fastapi.testclient import TestClient
 from PIL import Image
 
 from visionstate import dials
-from visionstate.settings import GAUGE, READING
+from visionstate.main import create_app
+from visionstate.mqtt import SensorDescriptor, discovery_messages, entity_options, item_key_clashes, main_entities
+from visionstate.settings import GAUGE, KIND_READING, READING
 
-from .conftest import ASSETS
-from .displays import GAUGE_DRAG, GAUGE_STYLES, gauge_cut, render_gauge
+from .conftest import ASSETS, MODEL_DIR, requires_reader
+from .displays import GAUGE_DRAG, GAUGE_STYLES, gauge_cut, render_gauge, render_panel
+from .test_integration import wait_for
+
+
+@pytest.fixture
+def settings(tmp_path):
+    from visionstate.settings import Settings
+
+    return Settings(
+        data_dir=tmp_path / "data",
+        media_dir=tmp_path / "media",
+        frontend_dir=tmp_path / "none",
+        bundled_models_dir=MODEL_DIR,
+    )
+
 
 ANGLES = [228.0, 250.0, 291.5, 333.0, 0.0, 47.0, 90.0, 131.0]
 
@@ -74,3 +93,253 @@ def test_real_gauges(name, radius, angle):
     c, m = photo.width / 2, radius * READING["dial_margin"]
     needle = dials.read_long_needle(photo.crop((c - m, c - m, c + m, c + m)).resize((GAUGE["size"],) * 2))
     assert off_by(angle_of(needle), angle) < 4.0, needle.position
+
+
+# --- A gauge's scale (dials.gauge_value) ------------------------------------------------------------
+
+SCALE = {"marks": [{"angle": 225, "value": 0}, {"angle": 135, "value": 10}]}  # 270° clockwise from lower left
+
+
+@pytest.mark.parametrize(
+    ("angle", "value"),
+    [(225, 0.0), (0, 5.0), (135, 10.0), (270, 10 / 6), (220, 0.0), (140, 10.0), (180, None), (210, None)],
+)
+def test_a_value_is_where_the_needle_points_between_the_marks(angle, value):
+    """Between two marks in a straight line; a little beyond an end (a stop pin) that end; in the gap
+    between the ends off the scale."""
+    found, off = dials.gauge_value(angle, SCALE)
+    assert off == (value is None)
+    assert found == (None if value is None else pytest.approx(value))
+
+
+def test_an_uneven_scale_and_one_that_runs_anticlockwise():
+    """A hair hygrometer's scale is crowded at its ends: more marks make it right. An anticlockwise
+    scale (and values going down: a vacuum gauge) reads the same way."""
+    uneven = {"marks": [{"angle": 225, "value": 0}, {"angle": 0, "value": 70}, {"angle": 135, "value": 100}]}
+    assert dials.gauge_value(292.5, uneven)[0] == pytest.approx(35.0)
+    assert dials.gauge_value(67.5, uneven)[0] == pytest.approx(85.0)
+    vacuum = {"ccw": True, "marks": [{"angle": 135, "value": 0}, {"angle": 225, "value": -1}]}
+    assert dials.gauge_value(0, vacuum)[0] == pytest.approx(-0.5)
+    assert dials.gauge_marks_fit(vacuum) is None and dials.gauge_span(vacuum) == 1
+
+
+@pytest.mark.parametrize(
+    "marks",
+    [
+        [{"angle": 225, "value": 0}],
+        [{"angle": 225, "value": 0}, {"angle": 135, "value": 10}, {"angle": 0, "value": 5}],  # back along the scale
+        [{"angle": 225, "value": 0}, {"angle": 0, "value": 10}, {"angle": 135, "value": 5}],  # values not one way
+    ],
+)
+def test_marks_that_make_no_scale(marks):
+    assert dials.gauge_marks_fit({"marks": marks}) is not None
+    assert dials.gauge_value(0, {"marks": marks}) == (None, False)
+
+
+def test_the_change_that_is_sent():
+    assert dials.min_change(SCALE) == pytest.approx(10 * GAUGE["min_change_share"])
+    assert dials.min_change({**SCALE, "min_change": 0}) == 0
+
+
+def test_a_gauge_reading_off_its_scale_is_rejected_as_such():
+    from visionstate import readers
+    from visionstate.engine.logic import reading_verdict
+    from visionstate.settings import merge_reading
+
+    settings = merge_reading({"mode": "value", "display": "gauge", "decimals": 1, "gauge": SCALE})
+    needle = dials.read_long_needle(gauge_cut(render_gauge(180.0)))
+    text = readers.gauge_text(needle, settings)
+    assert text.text == "" and text.details and text.details["off_scale"]
+    assert reading_verdict(text, None, None, 0.3, settings) == ("off scale", False)
+    assert readers.problem_key("off scale") == "off_scale"
+    needle = dials.read_long_needle(gauge_cut(render_gauge(0.0)))
+    assert readers.gauge_text(needle, settings).text == "5.0"
+    assert readers.parse("-0.5", {**settings, "decimals": 1}) == -0.5  # a value below zero keeps its sign
+
+
+# --- Gauges and items in a reading sensor (docs/READINGS_PLAN.md) ------------------------------------
+
+
+class PanelCamera:
+    """A camera looking at a drawn engine panel (displays.render_panel)."""
+
+    def __init__(self, left: float, right: float):
+        self.set(left, right)
+
+    def set(self, left: float, right: float) -> None:
+        image, self.roi, self.circles = render_panel(left, right)
+        buf = io.BytesIO()
+        image.save(buf, format="JPEG", quality=92)
+        self.jpeg = buf.getvalue()
+
+    async def grab(self, source_type, source, camera=None):
+        return self.jpeg
+
+    async def close(self):
+        pass
+
+
+def _items(circles: list[dict]) -> list[dict]:
+    return [
+        {"key": "oil", "name": "Oil", "display": "gauge", "decimals": 1, "unit": "bar", "device_class": "pressure",
+         "gauge": {**circles[0], **SCALE, "min_change": 0}},
+        {"key": "temp", "name": "Temp", "display": "gauge", "decimals": 1, "unit": "°C", "device_class": "temperature",
+         "gauge": {**circles[1], **SCALE}},
+    ]  # fmt: skip
+
+
+def test_items_are_validated(settings):
+    camera = PanelCamera(0.0, 90.0)
+    with TestClient(create_app(settings)) as client:
+        client.app.state.runtime.grabber = camera
+        body = {"name": "Panel", "kind": "reading", "source_type": "http", "source": "http://fake", "roi": camera.roi}
+        reading = {"mode": "value", "display": "lcd", "decimals": 1}
+        items = _items(camera.circles)
+
+        def post(**changes):
+            return client.post("/api/v1/sensors", json={**body, "reading": {**reading, **changes}})
+
+        assert post(items=[{**items[0], "gauge": SCALE}]).status_code == 422  # a gauge not placed
+        assert post(items=[{**items[0], "display": "lcd"}]).status_code == 422  # a display without a box
+        assert post(items=[items[0], {**items[1], "key": "oil"}]).status_code == 422  # one key twice
+        assert post(items=[{**items[0], "key": "raw"}]).status_code == 422  # the sensor's own entity
+        assert post(items=[items[0], {**items[1], "key": "oil_raw"}]).status_code == 422  # another item's
+        no_scale = {**items[0], "gauge": {**items[0]["gauge"], "marks": [SCALE["marks"][0]]}}
+        resp = post(items=[no_scale])
+        assert resp.status_code == 400 and "Oil" in resp.json()["detail"]
+        assert post(display="gauge").status_code == 400  # a gauge of its own without marks
+        assert post(display="gauge", mode="counter", gauge=SCALE).status_code == 422
+        assert post(items=items * 7).status_code == 422  # more than READING["max_items"]
+
+
+def test_item_entities_in_home_assistant():
+    reading = {"mode": "value", "display": "lcd", "items": _items([{"x": -2, "y": 0.5, "r": 1}] * 2)}
+    sensor = SensorDescriptor(slug="panel", name="Panel", state_keys=[], kind=KIND_READING, reading=reading)
+    configs = dict(discovery_messages("homeassistant", sensor))
+    oil = configs["homeassistant/sensor/visionstate_panel/oil/config"]
+    assert oil["unique_id"] == "visionstate_panel_oil" and oil["name"] == "Oil"
+    assert oil["state_topic"] == "visionstate/panel/items/oil/state"
+    assert oil["unit_of_measurement"] == "bar" and oil["device_class"] == "pressure" and oil["icon"] == "mdi:gauge"
+    assert configs["homeassistant/sensor/visionstate_panel/temp/config"]["device_class"] == "temperature"
+    # Its diagnostics are off by default, as the sensor's own.
+    assert "homeassistant/sensor/visionstate_panel/oil_problem/config" not in configs
+    options = {o["id"]: o for o in entity_options(sensor)}
+    assert options["oil"]["default"] and not options["oil_problem"]["default"] and options["oil_raw"]["object"] == "Oil"
+    chosen = SensorDescriptor(**{**sensor.__dict__, "chosen": {"oil_problem": True}})
+    problem = dict(discovery_messages("homeassistant", chosen))[
+        "homeassistant/sensor/visionstate_panel/oil_problem/config"
+    ]
+    assert problem["state_topic"] == "visionstate/panel/items/oil/problem" and "off_scale" in problem["options"]
+    # On the Live tab: the sensor's value, then each item's (turned off: not there).
+    assert main_entities(sensor) == [
+        ("visionstate_panel_state", "sensor.panel"),
+        ("visionstate_panel_oil", "sensor.panel_oil"),
+        ("visionstate_panel_temp", "sensor.panel_temp"),
+    ]
+    without = SensorDescriptor(**{**sensor.__dict__, "chosen": {"temp": False}})
+    assert [uid for uid, _ in main_entities(without)] == ["visionstate_panel_state", "visionstate_panel_oil"]
+    assert (
+        item_key_clashes("state", set())
+        and item_key_clashes("oil_raw", {"oil"})
+        and not item_key_clashes("fuel", {"oil"})
+    )
+
+
+def test_a_gauge_of_its_own(settings):
+    """A reading sensor that is one gauge: the region drawn round it, its value where the needle points
+    on the scale; a needle that moved less than its min_change sends nothing new."""
+    camera = PanelCamera(0.0, 90.0)
+    image, _, circles = render_panel(0.0, 90.0)
+    circle = circles[0]  # the white gauge, the region round it
+    unit = image.height * camera.roi["h"]
+    x0, y0 = camera.roi["x"] * image.width, camera.roi["y"] * image.height
+    cx, cy, r = x0 + circle["x"] * unit, y0 + circle["y"] * unit, circle["r"] * unit
+    roi = {
+        "x": (cx - r) / image.width,
+        "y": (cy - r) / image.height,
+        "w": 2 * r / image.width,
+        "h": 2 * r / image.height,
+    }
+    with TestClient(create_app(settings)) as client:
+        client.app.state.runtime.grabber = camera
+        reading = {"mode": "value", "display": "gauge", "decimals": 2, "unit": "bar", "gauge": SCALE}
+        preview = {"source_type": "http", "source": "http://fake", "roi": roi, "reading": reading}
+        read = client.post("/api/v1/preview/read", json=preview).json()
+        assert read["value"] == "5.00" and abs(read["gauge_needle"]) % 360 < 2 and not read["off_scale"]
+        body = {"name": "Pump", "kind": "reading", "source_type": "http", "source": "http://fake", "roi": roi}
+        resp = client.post("/api/v1/sensors", json={**body, "reading": reading, "interval_s": 1})
+        assert resp.status_code == 201, resp.text
+        sid = resp.json()["id"]
+        view = lambda: client.get(f"/api/v1/sensors/{sid}").json()["reading"]  # noqa: E731
+        assert wait_for(lambda: view()["value"] == "5.00", timeout=20), view()["last"]
+        camera.set(1.0, 90.0)  # 1° on: 0.04 bar, under the 0.1 bar min_change
+        assert wait_for(lambda: (view()["last"] or {}).get("value") not in (None, "5.00"), timeout=20)
+        assert view()["value"] == "5.00"
+        camera.set(30.0, 90.0)
+        # 30° on: 6.11 bar; a drawn needle reads within a degree or two (0.07 bar).
+        assert wait_for(lambda: abs(float(view()["value"]) - 6.11) < 0.1, timeout=20), view()["last"]
+        rows = client.get(f"/api/v1/history?sensor={sid}").json()["items"]
+        assert rows[0]["probs"]["gauge"]["marks"] == SCALE["marks"]
+        region = Image.open(io.BytesIO(client.get(f"/api/v1/history/{rows[0]['id']}/image?size=region").content))
+        assert region.size == (GAUGE["size"] * 2,) * 2
+
+
+@requires_reader
+def test_a_panel_with_items(settings):
+    """An engine panel: its hour meter read as the sensor's own reading, its two gauges as items with
+    their own value, entities, history, Review and removal."""
+    camera = PanelCamera(0.0, 90.0)
+    with TestClient(create_app(settings)) as client:
+        rt = client.app.state.runtime
+        rt.grabber = camera
+        sent: dict[str, object] = {}
+
+        async def publish(topic, payload, retain=False):
+            sent[topic] = payload
+
+        rt.mqtt.publish = publish
+        reading = {"mode": "value", "display": "lcd", "decimals": 1, "unit": "h", "items": _items(camera.circles)}
+        preview = {"source_type": "http", "source": "http://fake", "roi": camera.roi, "reading": reading}
+        read = client.post("/api/v1/preview/read", json=preview).json()
+        assert read["value"] == "1234.5"
+        assert [i["key"] for i in read["items"]] == ["oil", "temp"]
+        assert [float(i["value"]) for i in read["items"]] == pytest.approx([5.0, 8.33], abs=0.1)
+        body = {"name": "Panel", "kind": "reading", "source_type": "http", "source": "http://fake", "roi": camera.roi}
+        chosen = {"oil_problem": True}
+        resp = client.post("/api/v1/sensors", json={**body, "reading": reading, "interval_s": 1, "ha_entities": chosen})
+        assert resp.status_code == 201, resp.text
+        sid = resp.json()["id"]
+        view = lambda: client.get(f"/api/v1/sensors/{sid}").json()["reading"]  # noqa: E731
+        assert wait_for(lambda: view()["item_states"].get("temp", {}).get("value"), timeout=30), view()
+        assert float(view()["item_states"]["temp"]["value"]) == pytest.approx(8.33, abs=0.1)
+        oil_value = view()["item_states"]["oil"]["value"]
+        assert view()["value"] == "1234.5" and float(oil_value) == pytest.approx(5.0, abs=0.1)
+        assert wait_for(lambda: sent.get("visionstate/panel/items/oil/state") == oil_value, timeout=10)
+        assert sent["visionstate/panel/state"] == "1234.5" and sent["visionstate/panel/items/oil/problem"] == "ok"
+        # What the reader saw of each item, for the Live tab; none for an item that is not there.
+        image = client.get(f"/api/v1/sensors/{sid}/reading/items/oil/image")
+        assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"
+        assert client.get(f"/api/v1/sensors/{sid}/reading/items/nothing/image").status_code == 404
+        history = client.get(f"/api/v1/history?sensor={sid}").json()["items"]
+        oil = next(row for row in history if row["state_key"] == "oil")
+        assert oil["probs"]["item_name"] == "Oil" and oil["probs"]["gauge"]["x"] == camera.circles[0]["x"]
+
+        # The oil gauge's needle in the gap between the ends of its scale: rejected, to Review, the value stays.
+        camera.set(180.0, 90.0)
+        assert wait_for(lambda: sent.get("visionstate/panel/items/oil/problem") == "off_scale", timeout=20)
+        assert view()["item_states"]["oil"]["value"] == oil_value and view()["value"] == "1234.5"
+        queue = client.get("/api/v1/review").json()["items"]
+        asked = next(row for row in queue if row["state_key"] == "oil")
+        assert asked["probs"]["reason"] == "off scale"
+        # Confirmed as 4.2 in Review: the item's value, not the sensor's.
+        answer = client.post(f"/api/v1/review/{asked['id']}", json={"action": "misread", "value": "4.2"})
+        assert answer.status_code == 200, answer.text
+        assert wait_for(lambda: sent.get("visionstate/panel/items/oil/state") == "4.2", timeout=10)
+        assert view()["value"] == "1234.5"
+
+        # An item removed: its entities go from Home Assistant.
+        kept = {**reading, "items": reading["items"][:1]}
+        assert client.patch(f"/api/v1/sensors/{sid}", json={"reading": kept}).status_code == 200
+        assert wait_for(lambda: sent.get("homeassistant/sensor/visionstate_panel/temp/config") == "", timeout=10)
+        assert sent.get("visionstate/panel/items/temp/state") == ""
+        assert sent.get("homeassistant/sensor/visionstate_panel/oil/config") not in (None, "")

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // What a reading sensor reads: the type (digital display, mechanical counter or turning dial), mode,
+  // What a reading sensor reads: the type (digital display, mechanical counter, turning dial or gauge), mode,
   // decimals, unit, Home Assistant device class and display details; for a turning dial what one turn
   // is and which way it turns.
   // Options and limits come from the backend config.
@@ -7,7 +7,7 @@
   import { app } from '../app.svelte';
   import { decimalsSeen, rateUnit, readingType } from '../reading';
   import type { ReadingMode, ReadingSettings, ReadingType, Roi, WheelBox } from '../types';
-  import { COUNTER_READER_INFO, READING_DISPLAY_INFO, READING_MODE_INFO, READING_TYPE_INFO, READING_TYPE_MODES, UNIT_DEVICE_CLASS } from '../ui';
+  import { COUNTER_READER_INFO, GAUGE_NEW, GAUGE_UNITS, READING_DISPLAY_INFO, READING_MODE_INFO, READING_TYPE_INFO, READING_TYPE_MODES, UNIT_DEVICE_CLASS } from '../ui';
   import WheelCropPreview from './WheelCropPreview.svelte';
 
   // seen: the text the reader last saw (a test read), to suggest the number of decimals.
@@ -19,7 +19,7 @@
   const types = Object.keys(READING_TYPE_INFO) as ReadingType[];
   const modes = $derived((app.config?.reading_modes ?? []).filter((m) => READING_TYPE_MODES[type].includes(m)));
   // The display details of a digital display; a mechanical counter and a turning dial are chosen as the type above.
-  const displays = $derived((app.config?.reading_displays ?? []).filter((d) => d !== 'counter' && d !== 'dial'));
+  const displays = $derived((app.config?.reading_displays ?? []).filter((d) => d !== 'counter' && d !== 'dial' && d !== 'gauge'));
   const perTurnLimits = $derived(app.config?.reading_limits.per_turn ?? [1e-6, 1e6]);
   // A turning dial's amount: as printed on it, "a turn is 2 ft³", or "150 turns a kWh" (stored as 1/150).
   let perTurnAs = $state<'amount' | 'turns'>(untrack(() => (value.per_turn > 0 && value.per_turn < 0.1 ? 'turns' : 'amount')));
@@ -91,6 +91,10 @@
       value.display = 'counter';
     } else if (next === 'dial') {
       value.display = 'dial';
+    } else if (next === 'gauge') {
+      value.display = 'gauge';
+      // A scale to start with: the user sets it to the gauge's own marks on the picture.
+      if (!value.gauge?.marks?.length) value.gauge = { ...(value.gauge ?? {}), marks: GAUGE_NEW.marks.map((m) => ({ ...m })) };
     } else {
       value.display = app.config?.reading_defaults.display ?? 'auto';
     }
@@ -121,7 +125,7 @@
 <div class="col editor">
   <div class="col group">
     <span class="group-label">What does it look like?</span>
-    <div class="modes" class:two={types.length === 2} role="radiogroup" aria-label="What it looks like">
+    <div class="modes" class:two={types.length === 2 || types.length === 4} role="radiogroup" aria-label="What it looks like">
       {#each types as t (t)}
         <button class="mode" class:selected={type === t} role="radio" aria-checked={type === t} onclick={() => setType(t)}>
           <strong>{READING_TYPE_INFO[t].title}</strong>
@@ -183,7 +187,7 @@
         <span class="hint">The arrow on the dial shows which way.</span>
       </label>
     </div>
-  {:else}
+  {:else if type !== 'gauge'}
   <span class="group-label">What is the number?</span>
   <div class="modes" class:two={modes.length === 2} role="radiogroup" aria-label="What the number is">
     {#each modes as mode (mode)}
@@ -206,8 +210,11 @@
         Digits after the decimal point
         <input class="input" type="number" min={decimals[0]} max={decimals[1]} step="1" bind:value={value.decimals} />
         <span class="hint"
-          >{type === 'counter' ? 'The wheels show' : 'The display shows'} e.g. <span class="mono">{exampleDigits}</span> →
-          <span class="mono">{example}</span>{type === 'counter' && value.decimals ? ' — often the coloured wheels' : ''}</span
+          >{#if type === 'gauge'}How exact the value is: 1 gives e.g. <span class="mono">2.4</span>, 2 gives
+            <span class="mono">2.45</span>{:else}{type === 'counter' ? 'The wheels show' : 'The display shows'} e.g.
+            <span class="mono">{exampleDigits}</span> → <span class="mono">{example}</span>{type === 'counter' && value.decimals
+              ? ' — often the coloured wheels'
+              : ''}{/if}</span
         >
       </label>
       {#if suggested !== null}
@@ -226,7 +233,7 @@
           placeholder={READING_MODE_INFO[value.mode].units[0] ?? ''}
         />
         <datalist id="reading-units">
-          {#each READING_MODE_INFO[value.mode].units as u (u)}<option value={u}></option>{/each}
+          {#each type === 'gauge' ? GAUGE_UNITS : READING_MODE_INFO[value.mode].units as u (u)}<option value={u}></option>{/each}
         </datalist>
       </label>
       <label class="field">
@@ -245,6 +252,11 @@
 
   {#if type === 'dial'}
     <!-- nothing more: the needle is read without a reader to choose -->
+  {:else if type === 'gauge'}
+    <p class="small muted">
+      Draw the region round the gauge, then place it on the picture under <em>Gauge &amp; items</em>: put the circle on the
+      needle's pivot, as wide as the needle is long, and tap the first and the last mark of its scale.
+    </p>
   {:else if type === 'display'}
     <label class="field" style="max-width:360px">
       Display

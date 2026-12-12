@@ -295,6 +295,7 @@ export const READING_DISPLAY_INFO: Record<ReadingDisplay, string> = {
   lcd: 'Dark digits on light (LCD)',
   counter: 'Mechanical counter',
   dial: 'Turning dial',
+  gauge: 'Gauge',
 };
 
 /** What reads a mechanical counter (reading editor). */
@@ -320,13 +321,35 @@ export const READING_TYPE_INFO: Record<ReadingType, { title: string; text: strin
     text: 'A needle that goes round while gas, water or power flows.',
     example: "e.g. a gas meter's 2 ft³ test dial, a water meter's sweep hand",
   },
+  gauge: {
+    title: 'Gauge',
+    text: 'A needle on a scale: pressure, temperature, fuel, volts.',
+    example: 'e.g. a manometer, a boiler thermometer, an engine panel',
+  },
 };
 /** Modes that make sense per type (a mechanical counter shows no countdown; a turning dial gives a flow). */
 export const READING_TYPE_MODES: Record<ReadingType, ReadingMode[]> = {
   display: ['counter', 'value', 'time_left'],
   counter: ['counter', 'value'],
   dial: ['flow'],
+  gauge: ['value'],
 };
+
+/** A new gauge (ItemsEditor): its radius in units of the region's height, and the scale it starts with
+ * (a common 270° sweep from lower left, set to the gauge's own marks by tapping them). */
+export const GAUGE_NEW = {
+  radius: 1,
+  marks: [
+    { angle: 225, value: 0 },
+    { angle: 135, value: 100 },
+  ],
+};
+
+/** A new display item (ItemsEditor): its size in units of the region's height. */
+export const DISPLAY_ITEM_NEW = { w: 2, h: 0.6 };
+
+/** Units offered for a gauge. */
+export const GAUGE_UNITS = ['bar', 'kPa', 'psi', '°C', '°F', '%', 'V', 'rpm', 'mbar', 'hPa'];
 
 /** A new pointer dial (DialsEditor): its radius in units of the counter region's height, and how far
  * beside the last dial it is put (in its radii). */
@@ -345,6 +368,13 @@ export const UNIT_DEVICE_CLASS: Record<string, string> = {
   NOK: 'monetary',
   '€': 'monetary',
   '°C': 'temperature',
+  '°F': 'temperature',
+  bar: 'pressure',
+  mbar: 'pressure',
+  hPa: 'pressure',
+  kPa: 'pressure',
+  psi: 'pressure',
+  V: 'voltage',
 };
 
 /** Domains listed first when picking trigger entities (the most useful triggers). */

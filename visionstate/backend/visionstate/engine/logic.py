@@ -327,6 +327,8 @@ def reading_verdict(
     step below the last value, the last wheel of a counter turning; the value stays, but that is
     no rejection.
     """
+    if (text.details or {}).get("off_scale"):
+        return "off scale", False  # a gauge's needle in the gap between the ends of its scale
     if value is None:
         return "nothing read", False
     if readers.wrong_digit_count(text.text, settings):

@@ -237,8 +237,9 @@ change that is sent, the change that starts a burst, and the most items a sensor
 | Step | What | Status |
 |---|---|---|
 | 1 | The long-needle path in `dials.py` (auto and a tapped colour); a local benchmark on Open Analog Gauge Keypoints; drawn gauges in `tests/displays.py`; CC0 and public-domain photos in the tests; the reader we have untouched | **built** (`tests/test_gauges.py`) |
-| 2 | Items ([`READINGS_PLAN.md`](READINGS_PLAN.md) steps 1–2) | planned |
-| 3 | The gauge item: the scale (marks, off the scale, the change that is sent, bursts), `pressure`, `humidity` and `voltage`, gauges, marks and the tapped colour in `DialsEditor`; the fake camera's gauges and engine panel (`scripts/fake_camera.py`); e2e on desktop, Pixel and iPhone | planned |
+| 2 | Items ([`READINGS_PLAN.md`](READINGS_PLAN.md) §8) | **built** |
+| 3 | The gauge item: the scale (marks, off the scale, the change that is sent), `pressure`, `humidity` and `voltage`, gauges, marks and the tapped colour placed on the straightened picture (`ItemsEditor`, not `DialsEditor`: boxes too); the fake camera's gauge and engine panel (`scripts/fake_camera.py`); e2e on desktop, Pixel and iPhone | **built** |
+| 3b | Bursts on a pressure surge, a drag pointer's highest value | later |
 | 4 | Tried on real gauges (the maintainer's, a user's), by day and at night | planned |
 
 ## 8. Risks and open questions

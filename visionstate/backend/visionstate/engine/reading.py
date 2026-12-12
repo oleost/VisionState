@@ -12,11 +12,20 @@ from PIL import Image
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .. import change_limit, imaging, readers, timing, turns
+from .. import change_limit, dials, imaging, readers, timing, turns
 from ..db import Prediction, ReadingStat, ReadingWatch, Sensor
 from ..mqtt import rate_unit, topics
 from ..redact import redact
-from ..settings import COUNTER_LIMIT, READING, REMINDER, TURNING, VERSION, extra_digits, merge_reading
+from ..settings import (
+    COUNTER_LIMIT,
+    READING,
+    READING_KEY,
+    REMINDER,
+    TURNING,
+    VERSION,
+    extra_digits,
+    merge_reading,
+)
 from .base import RuntimeBase
 from .logic import percent, reading_verdict, trigger_for_ha
 from .models import ModelsMixin
@@ -104,7 +113,12 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
 
         changed = False
         if reason is None and not settling and shown is not None:  # never let a lower reading through
-            changed = live.debouncer.update(shown, cfg.debounce)
+            candidate = shown
+            if settings["display"] == "gauge" and last is not None and value is not None:
+                # A gauge's needle jitters: a value that moved less than its min_change is the one sent.
+                if abs(value - last) < dials.min_change(settings["gauge"] or {}) and live.debouncer.published:
+                    candidate = live.debouncer.published
+            changed = live.debouncer.update(candidate, 1 if settings["display"] == "gauge" else cfg.debounce)
         if changed:
             live.changes.append(now)
             if counter and (wheels := (text.details or {}).get("wheels")):
@@ -373,6 +387,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
                 "roi": cfg.roi,
                 "straighten": cfg.reading["straighten"],
                 **({"dials": cfg.reading["dials"]} if cfg.reading.get("dials") else {}),
+                **({"gauge": cfg.reading["gauge"]} if cfg.reading["display"] == "gauge" else {}),
                 **(text.details or {}),
                 "app": VERSION,
                 "lamp": lit,
@@ -464,6 +479,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
                 select(Prediction.probs)
                 .where(
                     Prediction.sensor_id == sensor_id,
+                    Prediction.state_key == READING_KEY,
                     Prediction.published_key.is_not(None),
                     Prediction.is_change.is_(True),  # as the checks learn it: new values, not spot checks
                     or_(Prediction.read_ok.is_(None), Prediction.read_ok.is_(True)),  # not misread
@@ -489,7 +505,11 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         with self.db.session() as s:
             last = s.execute(
                 select(Prediction.published_key, Prediction.created_at)
-                .where(Prediction.sensor_id == sensor_id, Prediction.published_key.is_not(None))
+                .where(
+                    Prediction.sensor_id == sensor_id,
+                    Prediction.state_key == READING_KEY,
+                    Prediction.published_key.is_not(None),
+                )
                 .order_by(Prediction.created_at.desc())
                 .limit(1)
             ).first()
@@ -541,6 +561,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             waiting = s.scalars(
                 select(Prediction).where(
                     Prediction.sensor_id == sensor_id,
+                    Prediction.state_key == READING_KEY,
                     Prediction.review_reason == "rejected",
                     Prediction.reviewed.is_(False),
                 )
@@ -573,7 +594,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             s.add(
                 Prediction(
                     sensor_id=sensor_id,
-                    state_key="reading",
+                    state_key=READING_KEY,
                     published_key=published,
                     confidence=score,
                     probs=details,

@@ -8,6 +8,7 @@
   import ConfirmButton from '../../lib/components/ConfirmButton.svelte';
   import CounterDialsSwitch from '../../lib/components/CounterDialsSwitch.svelte';
   import DialsEditor from '../../lib/components/DialsEditor.svelte';
+  import ItemsEditor from '../../lib/components/ItemsEditor.svelte';
   import RegionButtons from '../../lib/components/RegionButtons.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import LightEditor from '../../lib/components/LightEditor.svelte';
@@ -75,7 +76,7 @@
     !!sensor.objects && (taughtCount > 0 || sensor.objects.custom.some((l) => !l.face && !l.car)),
   );
   const readingSensor = isReadingSensor(initial);
-  const { value: _v, last: _l, has_image: _h, limit: _lim, camera_changed: _cc, ...initialReading } = initial.reading ?? ({} as NonNullable<typeof initial.reading>);
+  const { value: _v, last: _l, has_image: _h, limit: _lim, camera_changed: _cc, item_states: _is, ...initialReading } = initial.reading ?? ({} as NonNullable<typeof initial.reading>);
   let reading = $state({ ...app.config!.reading_defaults, ...initialReading });
   const soundSensor = isSoundSensor(initial);
   const { custom: _sc, live: _sl, levels: _sv, line: _sn, analysed: _sa, stream: _ss, ...initialSound } =
@@ -120,8 +121,11 @@
   // A counter read by a wheel reader: its pointer dials, placed on a fresh frame's meter face (read with
   // the settings being edited, so it shows what they would read).
   const canDial = $derived(readingSensor && reading.display === 'counter' && reading.counter_reader === 'wheels');
-  let editing = $state<'counter' | 'dials'>('counter');
+  let editing = $state<'counter' | 'dials' | 'items'>('counter');
   const editingDials = $derived(canDial && editing === 'dials');
+  // Its own gauge and further items (gauges, displays) are placed on the same face.
+  const editingItems = $derived(readingSensor && editing === 'items');
+  const placing = $derived(editingDials || editingItems);
   let dialPreview = $state<ReadPreview | null>(null);
   let dialBusy = $state(false);
   let dialError = $state('');
@@ -136,9 +140,18 @@
       dialBusy = false;
     }
   }
-  // Each time the picture turns to the dials: the region may have changed since.
+  // Each time the picture turns to the dials or items: the region may have changed since.
   $effect(() => {
-    if (editingDials) untrack(readDials);
+    if (placing) untrack(readDials);
+  });
+  // Items moved or set up otherwise: read again shortly, so each shows what it would read.
+  let itemsTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const snapshot = JSON.stringify([reading.items, reading.gauge]);
+    if (!editingItems) return;
+    clearTimeout(itemsTimer);
+    itemsTimer = setTimeout(() => snapshot && untrack(readDials), 700);
+    return () => clearTimeout(itemsTimer);
   });
   const labels = $derived(SETTINGS_SECTION_LABELS[sensor.kind]);
   const sections = $derived(SETTINGS_SECTIONS.filter((id) => labels[id]));
@@ -291,7 +304,7 @@
         <div class="card-title">
           <span></span>
           <span class="row wrap region-actions" style="gap:8px">
-            {#if editingDials}
+            {#if placing}
               <button class="btn sm" onclick={readDials} disabled={dialBusy}>
                 <Icon name="refresh" size={14} /> {dialBusy ? 'Reading…' : 'Read now'}
               </button>
@@ -300,8 +313,21 @@
             {/if}
           </span>
         </div>
-        {#if canDial}<CounterDialsSwitch bind:editing dials={reading.dials.length} />{/if}
-        {#if editingDials}
+        {#if readingSensor}
+          <CounterDialsSwitch bind:editing dials={reading.dials.length} {canDial} items={reading.items.length}
+            gauge={reading.display === 'gauge'} counter={reading.display === 'counter'} />
+        {/if}
+        {#if editingItems}
+          <div class="col" data-testid="items-card">
+            <p class="small muted">
+              More gauges and displays in the same picture, each with its own entity in Home Assistant{reading.display === 'gauge'
+                ? ", and this sensor's own gauge"
+                : ''}. The picture is straightened the way the region is read.
+            </p>
+            {#if dialError}<p class="notice danger small">{dialError}</p>{/if}
+            <ItemsEditor preview={dialPreview} bind:reading />
+          </div>
+        {:else if editingDials}
           <div class="col" data-testid="dials-card">
             <p class="small muted">
               The small dials beside the wheels (×0.1, ×0.01 …): each one more digit, read with the wheels. The face is

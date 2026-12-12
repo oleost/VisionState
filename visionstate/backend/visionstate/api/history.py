@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 
-from .. import imaging
+from .. import dials, imaging
 from ..db import Prediction, Sensor
 from ..settings import HISTORY, HISTORY_EVENTS, KIND_READING, SENSOR_KINDS, merge_reading
 from ..storage import VIDEO_CLIP_SUFFIX, is_clip
@@ -249,7 +249,9 @@ def history_image(prediction_id: int, request: Request, size: Literal["full", "t
     if not path.exists():
         raise HTTPException(404, "Frame file missing")
     if size == "region":
-        image = imaging.region_image(imaging.load(path), roi, straightened)
+        frame = imaging.load(path)
+        # A gauge or an item: its own place in the plane of the region (dials.place_picture).
+        image = dials.place_picture(frame, roi, straightened, details) or imaging.region_image(frame, roi, straightened)
         return Response(imaging.encode_jpeg(image), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
     if size == "thumb":
         path = rt.storage.thumbnail("history", prediction_id, path)

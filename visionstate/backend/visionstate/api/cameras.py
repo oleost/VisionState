@@ -12,6 +12,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, field_validator
 
 from .. import imaging, readers
+from ..engine import Runtime
 from ..redact import redact
 from ..settings import (
     DETECTION,
@@ -20,6 +21,7 @@ from ..settings import (
     TRIGGER_DEFAULTS,
     TRIGGER_LIMITS,
     extra_digits,
+    merge_item,
     merge_objects,
     merge_reading,
 )
@@ -210,7 +212,10 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
         if published is not None and readers.same_precision(published, settings):
             text = readers.settle_turning_wheel(text, float(published), settings)
     used_jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
-    face = await asyncio.to_thread(meter_face, image, body.roi.normalised() if body.roi else None, settings)
+    roi = body.roi.normalised() if body.roi else None
+    face = await asyncio.to_thread(meter_face, image, roi, settings)
+    gauge = settings["display"] == "gauge"
+    items = await _read_items(rt, image, roi, settings)
     return {
         **face,
         "image": "data:image/jpeg;base64," + base64.b64encode(data).decode(),
@@ -220,6 +225,10 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
         # A turning dial reads a needle, not a value: its position is in "needle".
         "value": None if dial else readers.format_value(readers.parse(text.text, settings), settings),
         **({"needle": (text.details or {}).get("needle")} if dial else {}),
+        # A gauge: where its needle points (degrees clockwise from the top; None: none found), whether
+        # that is off its scale, and how sure.
+        **(_gauge_read(text) if gauge else {}),
+        "items": items,
         # A mechanical counter read with another number of digits than it has wheels.
         "wrong_digit_count": readers.wrong_digit_count(text.text, settings),
         # Its pointer dials as read: where each needle was found (None: none seen) and how sure.
@@ -230,12 +239,52 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
     }
 
 
+def _gauge_read(text: readers.Text) -> dict:
+    details = text.details or {}
+    return {
+        "gauge_needle": details.get("needle"),
+        "off_scale": bool(details.get("off_scale")),
+        "certainty": details.get("certainty", 0.0),
+    }
+
+
+async def _read_items(rt: Runtime, image: Image.Image, roi: dict | None, settings: dict) -> list[dict]:
+    """Each item of the settings as its checks read it (engine/items.py): its text, value, how sure,
+    and a gauge's needle. An item that cannot be read says why."""
+    if not settings.get("items"):
+        return []
+    straightened = bool(settings.get("straighten")) and imaging.region_corners(roi) is not None
+    flat = await asyncio.to_thread(imaging.reading_plane, image, roi, straightened)
+    out = []
+    for item in settings["items"]:
+        merged = merge_item(item, settings)
+        if flat is None:
+            out.append({"key": item["key"], "text": "", "value": None, "score": 0.0, "error": "No region"})
+            continue
+        try:
+            text, used = await rt.read_item(image, flat, merged)
+        except Exception as err:  # noqa: BLE001 - reader missing: said for this item, the others read
+            out.append({"key": item["key"], "text": "", "value": None, "score": 0.0, "error": redact(str(err))})
+            continue
+        jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
+        out.append(
+            {
+                "key": item["key"],
+                "text": text.text,
+                "value": readers.format_value(readers.parse(text.text, merged), merged),
+                "score": round(text.score, 4),
+                "read_image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(),
+                **(_gauge_read(text) if merged["display"] == "gauge" else {}),
+            }
+        )
+    return out
+
+
 def meter_face(image: Image.Image, roi: dict | None, settings: dict) -> dict:
-    """For a counter read by a wheel reader: the meter face around its region, straightened as the
-    counter is read (imaging.meter_face), where pointer dials are placed — the picture and the part
-    of the plane it shows (``face_box``, in units of the region's height). Nothing for others."""
-    if not readers.uses_wheels(settings):
-        return {}
+    """The meter face (or panel) around a reading sensor's region, straightened as it is read
+    (imaging.meter_face), where pointer dials, gauges and items are placed — the picture and the part
+    of the plane it shows (``face_box``, in units of the region's height). Nothing without a region
+    that makes an area."""
     straightened = bool(settings.get("straighten")) and imaging.region_corners(roi) is not None
     flat = imaging.reading_plane(image, roi, straightened)
     if flat is None:

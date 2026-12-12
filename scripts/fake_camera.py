@@ -20,6 +20,12 @@ GET /meter-region.json?digits=5&dials=4&ccw=0,1&turn=125&tilt=0.4   its region (
                                  its dials as a reading sensor stores them (placed in the straightened region)
 GET /dial.jpg?rpm=2&ccw=0       a drawn gas meter test dial (a black needle with a counterweight, "2 FEET")
                                  turning rpm times a minute, in real time (&position=4.7 holds it still there)
+GET /panel.jpg?left=0&right=90&text=1234.5   an engine panel: an LCD hour meter showing text between two gauges
+                                 (a white one with its needle at left degrees clockwise from the top, an engine
+                                 one at right); without left its needle sweeps the scale once a minute
+GET /gauge.jpg?angle=0&style=white   one round gauge (0-10 bar over 270°), its needle at angle degrees; style engine:
+                                 a red needle under a hub cap on a black face
+GET /panel-region.json           the hour meter's region and each gauge's circle as a reading sensor stores them
 GET /set?wider=400&camera=a      counter.jpg?…&camera=a comes back 400 px wider (a camera that changed
                                  its picture size after a restart); wider=0 sets it back
 GET /sound.wav                   endless sound (a quiet room), as an ESP32 microphone sends it (for sound sensors)
@@ -36,6 +42,7 @@ GET /esp32/snapshot.jpg?size=800x600&quality=10&clock=20&exposure=auto&gain=4&ae
 
 import io
 import json
+import math
 import random
 import sys
 import threading
@@ -55,6 +62,8 @@ from displays import (  # noqa: E402  (shared with the backend tests)
     car_with_plate,
     counter_box,
     render_counter,
+    render_gauge,
+    render_panel,
     render_test_dial,
     turned,
     turned_meter,
@@ -73,6 +82,7 @@ def sound_source():  # noqa: ANN201
 
             SOUND = SoundSource()
         return SOUND
+
 
 STATE = {"state": "closed", "night": False}
 WIDER: dict[str, int] = {}  # counter.jpg's "camera" -> pixels added on the right
@@ -103,6 +113,7 @@ def render() -> bytes:
 # a snapshot asks for something).
 ESP32_SETTINGS = ("size", "quality", "clock", "exposure", "gain", "ae")
 ESP32 = dict.fromkeys(ESP32_SETTINGS, "unknown")
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # keep test output quiet
@@ -142,7 +153,7 @@ class Handler(BaseHTTPRequestHandler):
             source = sound_source()
             try:
                 source.send_wav(self.wfile) if url.path == "/sound.wav" else source.send_camera(self.wfile)
-            except (BrokenPipeError, ConnectionResetError):
+            except BrokenPipeError, ConnectionResetError:
                 pass
             return
         if url.path == "/play":
@@ -241,6 +252,34 @@ class Handler(BaseHTTPRequestHandler):
                 return
             buf = io.BytesIO()
             render_test_dial(position, query.get("ccw", ["0"])[0] == "1").save(buf, format="JPEG", quality=90)
+            self._send(buf.getvalue(), "image/jpeg")
+        elif url.path == "/gauge.jpg":
+            query = parse_qs(url.query)
+            try:
+                angle = float(query.get("angle", ["0"])[0]) % 360
+            except ValueError:
+                self.send_error(400)
+                return
+            style = "engine" if query.get("style", ["white"])[0] == "engine" else "white"
+            buf = io.BytesIO()
+            render_gauge(angle, style).save(buf, format="JPEG", quality=90)
+            self._send(buf.getvalue(), "image/jpeg")
+        elif url.path in ("/panel.jpg", "/panel-region.json"):
+            query = parse_qs(url.query)
+            try:
+                held = query.get("left", [""])[0]
+                # Without left: the needle sweeps the scale (225° round to 135°) and back once a minute.
+                left = float(held) if held else 225 + 135 * (1 - math.cos(time.time() / 60 * 2 * math.pi))
+                right = float(query.get("right", ["90"])[0])
+            except ValueError:
+                self.send_error(400)
+                return
+            image, region, circles = render_panel(left % 360, right % 360, query.get("text", ["1234.5"])[0][:8])
+            if url.path == "/panel-region.json":
+                self._send(json.dumps({"region": region, "gauges": circles}).encode(), "application/json")
+                return
+            buf = io.BytesIO()
+            image.save(buf, format="JPEG", quality=90)
             self._send(buf.getvalue(), "image/jpeg")
         elif url.path == "/plate.jpg":
             text = (parse_qs(url.query).get("text") or ["VS 12345"])[0][:12]
