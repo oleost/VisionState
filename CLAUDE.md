@@ -30,6 +30,8 @@ Every fact has **one** home; other files link to it instead of repeating it.
 | The plan for better counter readings, and its status | [`docs/WHEEL_READER_PLAN.md`](docs/WHEEL_READER_PLAN.md) |
 | Pointer dials: research, decisions, the plan and its status | [`docs/POINTER_DIAL_PLAN.md`](docs/POINTER_DIAL_PLAN.md) |
 | Turning dials (a flow from one dial going round): research, decisions, the plan and its status | [`docs/TURNING_DIAL_PLAN.md`](docs/TURNING_DIAL_PLAN.md) |
+| Gauges (a needle on a scale): research, the proposals, the plan and its status | [`docs/GAUGE_PLAN.md`](docs/GAUGE_PLAN.md) |
+| Several readings in one picture (items of any type in one reading sensor): the plan and its status | [`docs/READINGS_PLAN.md`](docs/READINGS_PLAN.md) |
 | Face recognition: models, licences, privacy, the plan and the decisions made building it | [`docs/FACE_RECOGNITION_PLAN.md`](docs/FACE_RECOGNITION_PLAN.md) |
 | Licence plates: models, licences, privacy, the plan and its status | [`docs/PLATE_RECOGNITION_PLAN.md`](docs/PLATE_RECOGNITION_PLAN.md) |
 | Sound sensors: models, licences, privacy, measurements, the decisions, status and what is left | [`docs/SOUND_PLAN.md`](docs/SOUND_PLAN.md) |

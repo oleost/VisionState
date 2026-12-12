@@ -34,9 +34,6 @@ taught from a few clips.
 - Tracking objects across frames (identities, paths, line crossing), zones within one sensor,
   custom-trained detectors.
 - Multi-label sensors (the data model allows this later, see §10).
-- Reading needle gauges (a pressure or temperature gauge). The pointer dials of a water meter are
-  read as part of its counter: [`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md); a dial that goes
-  round is read for how fast it turns, not where it points: [`TURNING_DIAL_PLAN.md`](TURNING_DIAL_PLAN.md).
 - Understanding speech: a sound sensor may know *that* someone speaks, never *what* is said (no
   transcription, keywords or speaker recognition) — see [`SOUND_PLAN.md`](SOUND_PLAN.md) §6.
 - Cloud training or cloud inference; telemetry of any kind.
@@ -1294,6 +1291,8 @@ is part of backups and needs no restart.
 | **Faces and plates between the checks** ✅ | A camera's stream kept open (only its key frames decoded until someone comes), faces and plates looked for in it between the checks and in a burst while someone is there, Home Assistant cameras over WebRTC (about a second behind), streams that stall opened again — [`FACE_RECOGNITION_PLAN.md`](FACE_RECOGNITION_PLAN.md), [`PLATE_RECOGNITION_PLAN.md`](PLATE_RECOGNITION_PLAN.md) §11 | 0.16.0 (betas 0.16.0b6–b22) |
 | **Wheel reader v3, pale pointers** ✅ | `wheels-v3` the default for new counters (a wheel caught turning under infrared read right), a wheel with its own crop for unevenly spaced wheels, a pale pointer found under infrared, by day and in a tinted picture (issue #96) — [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) | 0.16.0 (betas 0.16.0b20–b29) |
 | **Better counter readings** | More shared meters, labels, loss and calibration for the next model, later the last value as an expectation — status per step in [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) | planned |
+| **Several readings in one picture** | A reading sensor reads a list of items of any type (display, counter, turning dial, gauge) from one picture, each with its own entities, history and Review; sensors released before become one item with their entities unchanged — [`READINGS_PLAN.md`](READINGS_PLAN.md) | planned |
+| **Gauges** | A reading sensor for needles on scales (pressure, temperature, humidity), several gauges in one picture (an engine panel): the needle reader's long-needle path, a scale set from marks the user points at, an entity per gauge — [`GAUGE_PLAN.md`](GAUGE_PLAN.md) | planned |
 | **Sound sensors** ✅ | A fourth sensor kind: sounds in a camera's or a microphone's stream, own sounds taught from clips, clips with the camera's video, review questions — status and what is left in [`SOUND_PLAN.md`](SOUND_PLAN.md) §13 | 0.13.0 (betas 0.13.0b1–b10) |
 
 **Open ideas** (not scheduled): more on the History page (export of a filtered selection, a
@@ -1309,9 +1308,7 @@ one in it is read over WebRTC, §6); a sensor's stream rewound when a vehicle fi
 seconds of packets scanned for its plate) — only if the debug trace shows plates readable before
 the burst started;
 video de-duplication on the ROI instead of the full frame; light theme following Home
-Assistant; mechanical counters beyond [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) and
-[`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md): gauges; several readings per sensor (a sign with
-four prices); per-sensor model
+Assistant; per-sensor model
 choice with unloading of idle models (DINOv2 stays loaded: object sensors that were taught use
 it); zones and line crossing for object sensors; classes outside COCO (an open-vocabulary
 detector) — until then, a state sensor covers many of them ("parcel on the doorstep"); for sound
