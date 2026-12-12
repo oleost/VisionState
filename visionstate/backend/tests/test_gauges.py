@@ -464,3 +464,73 @@ def test_a_counter_as_an_item(settings):
         with rt.db.session() as s:
             assert not s.scalars(select(ItemStat).where(ItemStat.sensor_id == sid)).all()
             assert not s.scalars(select(ItemWatch).where(ItemWatch.sensor_id == sid)).all()
+
+
+@requires_reader
+def test_a_dial_both_a_digit_of_its_counter_and_a_flow_of_its_own(settings):
+    """The ×0.1 dial of a water meter is a digit of its counter (``dials``: one value with the wheels)
+    and may also be a turning dial item (its own entity: a flow, never added to the counter's value),
+    read from the same picture."""
+
+    class Camera:
+        jpeg = b""
+
+        def show(self, value: float) -> None:
+            buf = io.BytesIO()
+            render_meter(value)[0].save(buf, format="JPEG", quality=92)
+            self.jpeg = buf.getvalue()
+
+        async def grab(self, source_type, source, camera=None):
+            return self.jpeg
+
+        async def close(self):
+            pass
+
+    _, roi, placed = render_meter(187.79)
+    first = placed[0]  # the ×0.1 dial: a tenth of a m³ a number, a whole m³ a turn
+    sweep = {"key": "flow", "name": "Flow", "mode": "flow", "display": "dial", "unit": "m³", "per_turn": 1}
+    sweep["box"] = {
+        "x": first["x"] - first["r"],
+        "y": first["y"] - first["r"],
+        "w": 2 * first["r"],
+        "h": 2 * first["r"],
+    }
+    reading = {"mode": "counter", "display": "counter", "digits": 5, "decimals": 0, "dials": placed, "items": [sweep]}
+    reading |= {"change_limit": "fixed", "max_rate": 1000}
+    camera = Camera()
+    camera.show(187.79)
+    with TestClient(create_app(settings)) as client:
+        rt = client.app.state.runtime
+        rt.grabber = camera
+        sent: dict[str, object] = {}
+
+        async def publish(topic, payload, retain=False):
+            sent[topic] = payload
+
+        rt.mqtt.publish = publish
+        read = client.post(
+            "/api/v1/preview/read",
+            json={"source_type": "http", "source": "http://fake", "roi": roi, "reading": reading},
+        ).json()
+        assert read["value"] == "187.7900" and read["items"][0]["needle"] == pytest.approx(7.9, abs=0.2)
+        body = {"name": "Water", "kind": "reading", "source_type": "http", "source": "http://fake", "roi": roi}
+        resp = client.post("/api/v1/sensors", json=body | {"interval_s": 1, "debounce": 1, "reading": reading})
+        assert resp.status_code == 201, resp.text
+        sid = resp.json()["id"]
+        view = lambda: client.get(f"/api/v1/sensors/{sid}").json()["reading"]  # noqa: E731
+        flow = lambda: float(view()["item_states"].get("flow", {}).get("value") or 0)  # noqa: E731
+        at = lambda: (view()["item_states"].get("flow", {}).get("last") or {}).get("at")  # noqa: E731
+        # The meter runs: 0.02 m³ a check, the ×0.1 dial a fifth of a number on.
+        value = 187.79
+        for _ in range(40):
+            seen = at()
+            value = round(value + 0.02, 2)
+            camera.show(value)
+            wait_for(lambda seen=seen: at() != seen, timeout=10)
+            if flow() > 0:
+                break
+        assert flow() > 0, view()["item_states"]
+        assert sent["visionstate/water/items/flow/running"] == "ON"
+        # The counter goes on with its own value, the dial as its first decimal; the flow is not in it.
+        assert wait_for(lambda: abs(float(view()["value"] or 0) - value) < 0.03, timeout=20), (view()["value"], value)
+        assert float(view()["value"]) < 188

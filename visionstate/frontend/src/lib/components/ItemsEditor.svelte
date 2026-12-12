@@ -407,6 +407,10 @@
       {/each}
       {#if !things.length}<span class="xsmall faint">More to read in the same picture? Each gets its own entities.</span>{/if}
     </div>
+    <p class="xsmall faint" style="margin:0" data-testid="dials-or-items">
+      A small dial that gives a counter more decimals (×0.1, ×0.01 …) belongs to the counter: add it under its
+      <em>Dials</em>. A turning dial here is a reading of its own (a flow), never added to the counter; one dial can be both.
+    </p>
     {#each things as index (index)}
       {@const item = index >= 0 ? reading.items[index] : null}
       {@const g = gaugeOf(index)}
