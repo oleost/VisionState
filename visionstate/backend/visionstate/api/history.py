@@ -250,7 +250,7 @@ def history_image(prediction_id: int, request: Request, size: Literal["full", "t
         raise HTTPException(404, "Frame file missing")
     if size == "region":
         frame = imaging.load(path)
-        # A gauge or an item: its own place in the plane of the region (dials.place_picture).
+        # A gauge: its circle, with the needle as found (dials.place_picture).
         image = dials.place_picture(frame, roi, straightened, details) or imaging.region_image(frame, roi, straightened)
         return Response(imaging.encode_jpeg(image), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
     if size == "thumb":

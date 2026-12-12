@@ -4,7 +4,7 @@ A reading sensor reads **several things from one picture**: the gauges of an eng
 meter's display, a water meter's counter and its sweep hand, a price sign with four prices, an
 electricity meter's two registers. Each thing read is an **item** with its own type, place, settings,
 entities, history and Review. Today a reading sensor reads one thing. It applies to the `reading`
-sensor kind. Planned on 2026-12-12; a first version is built (§8): displays and gauges as items.
+sensor kind. Planned on 2026-12-12 and built (§8): items of every type.
 
 ## 1. What was asked, and what is proposed
 
@@ -88,7 +88,7 @@ sensor may have in `settings.py`. Everything a user sets today keeps its name in
 | 1 | Items in the backend, as built in §8: settings, the engine per item, MQTT per item, history and Review per item; export, import and backup carry them with the settings | **built** (`tests/test_gauges.py`) |
 | 2 | The UI: items placed on the straightened picture (*Gauges & items*), Live and Review per item; e2e | **built** |
 | 3 | Gauges as an item type ([`GAUGE_PLAN.md`](GAUGE_PLAN.md)); an engine panel in the fake camera (`/panel.jpg`) and the e2e | **built** |
-| 4 | Counters and turning dials as items; Quality, threshold advice and the readings export per item | later |
+| 4 | Counters and turning dials as items; Quality, threshold advice and the readings export per item | **built** (`tests/test_gauges.py`) |
 
 ## 7. Risks and open questions
 
@@ -105,25 +105,33 @@ sensor may have in `settings.py`. Everything a user sets today keeps its name in
 The maintainer asked Claude to judge and build it. Built differently from §3–§4, to touch no released
 sensor:
 
-- **No new database version.** A reading sensor's own flat settings stay what they are, and are its
-  first reading, on its own topics and unique IDs, its history rows the state key "reading"
-  (`settings.READING_KEY`). Nothing migrates; every backup restores as before.
-- **`reading["items"]` is a list of further items** (at most `settings.READING["max_items"]`), each a
-  display (`auto`, `led`, `lcd`; a value) or a gauge, with a key (never changed), name, unit, device
-  class and decimals. A display is placed as a box, a gauge as a circle round its pivot, in the plane
-  of the sensor's region (the units of pointer dials: the region's height, from its top-left corner),
-  and may lie outside the region within `settings.READING["dial_reach"]`. An item is read with the
-  sensor's settings merged with its own (`settings.merge_item`).
+- **No migration.** A reading sensor's own flat settings stay what they are, and are its first
+  reading, on its own topics and unique IDs, its history rows the state key "reading"
+  (`settings.READING_KEY`). Database version 19 only adds two tables for its items (`db.ItemStat`,
+  `db.ItemWatch`: what `db.ReadingStat` and `db.ReadingWatch` are for the sensor's own); every older
+  backup restores as before.
+- **`reading["items"]` is a list of further items** (at most `settings.READING["max_items"]`), each
+  with a key (never changed), a name, a box and **all the reading settings** of its own: any type (a
+  display, a counter with pointer dials, a turning dial, a gauge) and mode but *time left*
+  (`api.common.ItemIn`, `settings.merge_item`). Its **box is its region**: placed in the plane of the
+  sensor's region (units of the region's height, from its top-left corner; within
+  `settings.READING["dial_reach"]` of it), mapped back to four corners in the picture at every check
+  (`engine.items.item_roi`) and read straightened. A gauge's and a turning dial's box is the square
+  round its circle; a counter item's pointer dials are placed in its own plane.
 - **A gauge can also be the sensor's own reading** (display `gauge`), so one gauge needs no items.
-- **The engine** (`engine/items.py`) reads every item from the same picture after the sensor's own
-  reading, each with its own debounce, value and rejection; one that fails is logged once and does
-  not hold the others back. Items are not read while the camera's picture has changed size.
-- **Home Assistant:** an item has a value entity `<key>` and diagnostics (raw, problem, accepted,
-  reader image, off by default) on `visionstate/<slug>/items/<key>/…`, chosen on the Home Assistant
-  tab like an object sensor's classes; a removed item's entities are removed. Keys are checked
-  against the sensor's own entities (`settings.READING_ITEM_RESERVED`).
-- **History and Review** per item (its key as the state key): a rejected item's reading is asked
-  about with the item's name, and a *misread* answer anchors that item's value.
-- **Not per item yet:** the Quality tab, the threshold advice and the readings export cover the
-  sensor's own reading only.
-- **Counters and turning dials** stay the sensor's own reading for now (step 4).
+- **One engine for all** (`engine/reading.py`): a check reads the sensor's own reading, then each item
+  (`engine.items.Part`), with the same code — debounce, a counter's limit and what it learns, its rate
+  and wheel lead, a turning dial's flow, rejections, Review, restore after a restart, a mode change
+  that starts it over — each kept by key; one that fails is logged once and does not hold the others
+  back. Nothing is read while the camera's picture has changed size. Bursts stay per sensor.
+- **Home Assistant:** an item has a value entity `<key>`, a counter item its rate `<key>_rate`, a
+  turning dial `<key>_running`, and diagnostics (raw, problem, accepted, reader image, off by default)
+  on `visionstate/<slug>/items/<key>/…`, chosen on the Home Assistant tab like an object sensor's
+  classes; a removed item's entities, days and limit are removed. Keys are checked against the
+  sensor's own entities (`settings.READING_ITEM_RESERVED`).
+- **History, Review, Quality, advice, export** per item (its key as the state key): a rejected item's
+  reading is asked about with the item's name, an answer anchors that item's value; the Quality tab
+  picks the sensor or an item (`?item=` on the API), with its export of readings; the threshold
+  advice has one threshold per item (`item:<key>`).
+- **Not built:** reading a gauge more often during a pressure surge ([`GAUGE_PLAN.md`](GAUGE_PLAN.md)
+  step 3b), by the maintainer's choice.

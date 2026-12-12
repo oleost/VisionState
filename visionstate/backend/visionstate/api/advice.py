@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from .. import advice, faces, sounds
 from ..db import Face, Prediction, Sample, SampleLabel, Sensor, State
 from ..engine import Runtime
+from ..engine.items import item_threshold
 from ..settings import (
     FACE_LIMITS,
     KIND_OBJECTS,
@@ -38,6 +39,7 @@ from ..settings import (
     active_custom,
     faces_on,
     merge_objects,
+    merge_reading,
     merge_sound,
     merge_teach,
 )
@@ -50,6 +52,7 @@ THRESHOLD = "threshold"  # a state or reading sensor's own threshold
 TEACH_MATCH = "teach:match_similarity"
 FACE_MATCH = "faces:match_similarity"
 SOUND_PREFIX = "sound:"
+ITEM_PREFIX = "item:"  # an item of a reading sensor (docs/READINGS_PLAN.md §8): "item:<its key>"
 
 
 def _answered(s: Session, sensor_id: int, *where) -> list:  # noqa: ANN002 - SQLAlchemy clauses
@@ -156,9 +159,23 @@ def advice_items(rt: Runtime, s: Session, sensor: Sensor) -> list[dict]:
             )
         ]
     if sensor.kind == KIND_READING:
-        rows = _answered(s, sensor.id, Prediction.read_ok.is_not(None), Prediction.state_key == READING_KEY)
-        answers = _split([(r.confidence, bool(r.read_ok)) for r in rows])
-        return [_item(THRESHOLD, "Threshold", "accepted", sensor.threshold, SENSOR_LIMITS[THRESHOLD], answers)]
+
+        def read(key: str) -> tuple[list[float], list[float]]:
+            rows = _answered(s, sensor.id, Prediction.read_ok.is_not(None), Prediction.state_key == key)
+            return _split([(r.confidence, bool(r.read_ok)) for r in rows])
+
+        items = [
+            _item(THRESHOLD, "Threshold", "accepted", sensor.threshold, SENSOR_LIMITS[THRESHOLD], read(READING_KEY))
+        ]
+        for reading_item in merge_reading(sensor.reading)["items"]:
+            key, name = reading_item["key"], reading_item.get("name") or reading_item["key"]
+            threshold = item_threshold(reading_item, sensor.threshold)
+            items.append(
+                _item(
+                    ITEM_PREFIX + key, f"{name}: threshold", "accepted", threshold, SENSOR_LIMITS[THRESHOLD], read(key)
+                )
+            )
+        return items
     if sensor.kind == KIND_SOUND:
         settings = merge_sound(sensor.sound)
         own = {c["key"]: c["name"] for c in settings["custom"]}
@@ -236,6 +253,11 @@ async def apply_advice(sensor_id: int, key: str, body: ApplyIn, request: Request
             value = round(body.threshold, 4)
             if key == THRESHOLD:
                 sensor.threshold = value
+            elif key.startswith(ITEM_PREFIX):
+                stored = dict(sensor.reading or {})
+                own = key[len(ITEM_PREFIX) :]
+                stored["items"] = [{**i, "threshold": value} if i.get("key") == own else i for i in stored["items"]]
+                sensor.reading = stored
             elif key.startswith(SOUND_PREFIX):
                 stored = dict(sensor.sound or {})
                 stored["thresholds"] = {**(stored.get("thresholds") or {}), key[len(SOUND_PREFIX) :]: value}

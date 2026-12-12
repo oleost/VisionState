@@ -98,15 +98,24 @@ export function repeatedNote(p: Prediction): string | null {
 /** The item of a reading sensor a stored reading is of (its key is the row's state key), or null for the
  * sensor's own reading. */
 export function itemOf(p: Prediction, reading: Pick<ReadingSettings, 'items'> | null | undefined): ReadingItem | null {
-  if (!p.state_key || p.state_key === 'reading') return null;
+  if (!p.state_key || p.state_key === READING_KEY) return null;
   return reading?.items?.find((i) => i.key === p.state_key) ?? null;
 }
 
-/** The settings a stored reading was read with: its item's (always a value), or the sensor's. */
+/** The history rows' state key of a reading sensor's own reading (settings.READING_KEY); an item's is its key. */
+export const READING_KEY = 'reading';
+
+/** The settings of a sensor's own reading (``key`` READING_KEY) or of its item ``key`` (null: no longer there). */
+export function partSettings(reading: ReadingSettings | null | undefined, key: string): ReadingSettings | null {
+  if (!reading || key === READING_KEY) return reading ?? null;
+  const item = reading.items.find((i) => i.key === key);
+  return item ? { ...item, items: [] } : null;
+}
+
+/** The settings a stored reading was read with: its item's, or the sensor's. */
 export function settingsOf(p: Prediction, reading: ReadingSettings | null | undefined): ReadingSettings | null {
   const item = itemOf(p, reading);
-  if (!reading || !item) return reading ?? null;
-  return { ...reading, mode: 'value', display: item.display, decimals: item.decimals, unit: item.unit, dials: [], items: [] };
+  return item ? { ...item, items: [] } : (reading ?? null);
 }
 
 export function readingRoi(p: Prediction, sensor: Pick<Sensor, 'roi'>): Roi | null {

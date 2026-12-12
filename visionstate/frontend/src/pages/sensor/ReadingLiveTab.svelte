@@ -154,9 +154,9 @@
             {/if}
             <div class="col item-text">
               <span class="small muted">{item.name || item.key}</span>
-              <span class="mono item-value">{state?.value != null ? `${state.value}${item.unit ? ` ${item.unit}` : ''}` : '—'}</span>
-              {#if state?.last?.error}
-                <span class="chip warn">{state.last.error}</span>
+              <span class="mono item-value">{state?.value != null ? `${state.value} ${readingUnit(item)}`.trim() : '—'}</span>
+              {#if state?.error || state?.last?.error}
+                <span class="chip warn">{state.error || state.last?.error}</span>
               {:else if state?.last?.reason}
                 <span class="chip warn">{rejectReason(state.last.reason, item.display)}</span>
               {:else if state?.last}

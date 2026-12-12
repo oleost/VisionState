@@ -104,14 +104,16 @@ def object_topics(slug: str, key: str) -> dict[str, str]:
     }
 
 
-# An item of a reading sensor (docs/READINGS_PLAN.md): its value is the entity "<key>", its
-# diagnostics "<key>_<diagnostic>" (off by default, as the sensor's own).
+# An item of a reading sensor (docs/READINGS_PLAN.md §8): its value is the entity "<key>", its
+# diagnostics "<key>_<diagnostic>" (off by default, as the sensor's own), and as the sensor's own a
+# counter's rate "<key>_rate" and a turning dial's running "<key>_running" (ITEM_EXTRAS).
 ITEM_DIAGNOSTICS = {
     "raw": "Raw reading",
     "problem": "Problem",
     "accepted": "Accepted (24 h)",
     "reader_image": "Reader image",
 }
+ITEM_EXTRAS = {"rate": ("counter", "Rate"), "running": ("flow", "Running")}  # entity: (the mode, its name)
 
 
 def item_topics(slug: str, key: str) -> dict[str, str]:
@@ -124,12 +126,14 @@ def item_topics(slug: str, key: str) -> dict[str, str]:
         "problem": f"{base}/problem",
         "accepted": f"{base}/accepted",
         "reader_image": f"{base}/reader_image",
+        "rate": f"{base}/rate",
+        "running": f"{base}/running",
     }
 
 
 def reading_item_ids(key: str) -> set[str]:
     """The ids of the entities one item of a reading sensor has."""
-    return {key, *(f"{key}_{d}" for d in ITEM_DIAGNOSTICS)}
+    return {key, *(f"{key}_{d}" for d in (*ITEM_DIAGNOSTICS, *ITEM_EXTRAS))}
 
 
 def item_key_clashes(key: str, taken: set[str]) -> bool:
@@ -289,6 +293,18 @@ def entity_options(sensor: SensorDescriptor) -> list[dict]:
         for item in merge_reading(sensor.reading)["items"]:
             key, name = item["key"], item.get("name") or item["key"]
             options.append({"id": key, "object": name, "column": "value", "name": name, "default": True})
+            mode = merge_item(item)["mode"]
+            options += [
+                {
+                    "id": f"{key}_{e}",
+                    "object": name,
+                    "column": e,
+                    "name": f"{name} {label.lower()}",
+                    "default": e != "rate",
+                }
+                for e, (extra_mode, label) in ITEM_EXTRAS.items()
+                if mode == extra_mode
+            ]
             options += [
                 {
                     "id": f"{key}_{d}",
@@ -554,8 +570,10 @@ def _item_entities(d: _Discovery, reading: dict) -> list[tuple[str, dict]]:
     hidden = {"entity_category": "diagnostic"}
     for item in reading.get("items") or []:
         key, name = item["key"], item.get("name") or item["key"]
-        settings, it = merge_item(item, reading), item_topics(d.sensor.slug, key)
-        icon = "mdi:gauge" if settings["display"] == "gauge" else "mdi:numeric"
+        settings, it = merge_item(item), item_topics(d.sensor.slug, key)
+        icon = {"gauge": "mdi:gauge", "counter": "mdi:counter", "dial": "mdi:rotate-right"}.get(
+            settings["display"], "mdi:numeric"
+        )
         value = {
             "name": name,
             **d.suggest("sensor", key),
@@ -593,6 +611,21 @@ def _item_entities(d: _Discovery, reading: dict) -> list[tuple[str, dict]]:
             d.config("sensor", f"{key}_accepted", {**accepted, **hidden, **d.with_camera}),
             d.config("image", f"{key}_reader_image", {**reader_image, **hidden, **d.with_camera}),
         ]
+        if settings["mode"] == "counter":
+            rate = {**rate_entity(settings, it), "name": f"{name} rate", **d.suggest("sensor", f"{key}_rate")}
+            entities.append(d.config("sensor", f"{key}_rate", {**rate, **d.with_camera}))
+        if settings["mode"] == "flow":
+            running = {
+                "name": f"{name} running",
+                **d.suggest("binary_sensor", f"{key}_running"),
+                "state_topic": it["running"],
+                "payload_on": "ON",
+                "payload_off": "OFF",
+                "device_class": "running",
+                "icon": "mdi:rotate-right",
+                **d.with_camera,
+            }
+            entities.append(d.config("binary_sensor", f"{key}_running", running))
     return entities
 
 
@@ -1076,6 +1109,8 @@ class MqttBridge:
         for component, object_id in (
             ("sensor", key),
             *(("image" if d == "reader_image" else "sensor", f"{key}_{d}") for d in ITEM_DIAGNOSTICS),
+            ("sensor", f"{key}_rate"),
+            ("binary_sensor", f"{key}_running"),
         ):
             await self.publish(f"{prefix}/{component}/{uid}/{object_id}/config", "", retain=True)
         for topic in item_topics(slug, key).values():

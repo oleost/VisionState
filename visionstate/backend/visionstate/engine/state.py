@@ -282,15 +282,24 @@ class Debouncer:
 
 @dataclass
 class ItemLive:
-    """What the checks know about one item of a reading sensor (engine/items.py): its published
-    value, its last read and the picture the reader saw, and (time, accepted) of its last day's reads."""
+    """What the checks know about one item of a reading sensor (docs/READINGS_PLAN.md §8): the same
+    as its own reading keeps in LiveState, under the same names, so engine/reading.py reads either."""
 
     debouncer: Debouncer = field(default_factory=Debouncer)
+    top: str | None = None
+    confidence: float = 0.0
+    error: str = ""
+    changes: deque = field(default_factory=lambda: deque(maxlen=50))
     reading: dict | None = None
     reading_image: bytes | None = None
-    reads: deque = field(default_factory=deque)
-    restored: bool = False
+    reading_restored: bool = False
+    reading_mode: str | None = None
     anchors: int = 0  # values confirmed in Review: a check under way ends
+    reads: deque = field(default_factory=deque)
+    rate_samples: deque = field(default_factory=deque)
+    watch: Watch = field(default_factory=Watch)
+    wheel_leads: deque = field(default_factory=lambda: deque(maxlen=READING["dial_wheel_lead_samples"]))
+    turns: Turns = field(default_factory=Turns)
 
 
 @dataclass

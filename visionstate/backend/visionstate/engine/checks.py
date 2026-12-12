@@ -19,7 +19,6 @@ from ..settings import ESPHOME, PLATES, RUNTIME, UNKNOWN_STATE, VEHICLE_CLASSES,
 from ..shared_frames import SharedFrame
 from ..sources import Scan, SourceError
 from .base import RuntimeBase
-from .items import ItemChecksMixin
 from .logic import burst_until, in_burst, next_check_at, percent, review_reason, trigger_for_ha
 from .objects import ObjectChecksMixin
 from .reading import ReadingChecksMixin
@@ -29,7 +28,7 @@ from .state import LiveState, SensorConfig
 log = logging.getLogger(__name__)
 
 
-class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, ItemChecksMixin, SoundMixin, RuntimeBase):
+class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase):
     async def _sensor_loop(self, sensor_id: int) -> None:
         event = self._wake[sensor_id]
         last_error = ""
@@ -512,9 +511,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, ItemChecksMixin, SoundM
             return True
         live.frame_id = frame_id
         if cfg.is_reading:
-            await self._run_reading(cfg, image, lit)
-            if live.camera_changed is None:  # held while the camera's picture has another size
-                await self._run_items(cfg, image, lit)
+            await self._run_reading(cfg, image, lit)  # its own reading and its items
             return True
         await self._run_states(cfg, image)
         return True

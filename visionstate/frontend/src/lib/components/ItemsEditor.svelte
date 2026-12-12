@@ -1,29 +1,50 @@
 <script lang="ts">
-  // What else a reading sensor reads in its picture (docs/READINGS_PLAN.md), and where its own gauge is
+  // What else a reading sensor reads in its picture (docs/READINGS_PLAN.md §8), and where its own gauge is
   // (docs/GAUGE_PLAN.md): placed on the meter face or panel round its region, straightened the way the
-  // region is read (the backend's imaging.meter_face), like the pointer dials in DialsEditor. A gauge is
-  // a circle on its needle's pivot, as wide as the needle is long; a display a box round its digits.
-  // Drag one to move it, its handle to size it. A gauge's scale is set by tapping its marks, and its
-  // needle's colour by tapping the needle. Mouse and touch (pointer events).
+  // region is read (the backend's imaging.meter_face), like the pointer dials in DialsEditor. Each item is a
+  // box, its own region, of any type — a display, a counter (with pointer dials of its own), a turning dial or
+  // a gauge (the circle inside a square box, on its needle's pivot and as wide as the needle is long) — set up
+  // with the same editors as the sensor's own reading. Drag one to move it, its handle to size it. A gauge's
+  // scale is set by tapping its marks, and its needle's colour by tapping the needle. Mouse and touch.
   import { app } from '../app.svelte';
   import type { Gauge, GaugeMark, ItemRead, PlaneBox, ReadPreview, ReadingItem, ReadingSettings } from '../types';
-  import { DISPLAY_ITEM_NEW, GAUGE_NEW, GAUGE_UNITS, READING_DISPLAY_INFO, UNIT_DEVICE_CLASS } from '../ui';
+  import { DISPLAY_ITEM_NEW, GAUGE_NEW } from '../ui';
+  import { extraDigits, readingUnit, valueDecimals } from '../reading';
+  import DialsEditor from './DialsEditor.svelte';
   import Icon from './Icon.svelte';
+  import ReadingEditor from './ReadingEditor.svelte';
+  import ReadingParams from './ReadingParams.svelte';
 
   type Circle = { x: number; y: number; r: number };
   // What is dragged: the sensor's own gauge (index -1) or an item; its body or its handle.
   type Drag = { mode: 'move' | 'size'; index: number; start: [number, number]; circle?: Circle; box?: PlaneBox };
   type Tapping = 'marks' | 'colour' | null;
+  type Kind = 'gauge' | 'display' | 'counter' | 'dial';
 
-  let { preview, reading = $bindable() }: { preview: ReadPreview | null; reading: ReadingSettings } = $props();
+  let {
+    preview,
+    reading = $bindable(),
+    sourceType,
+    source,
+    threshold = null,
+    intervalS = null,
+  }: {
+    preview: ReadPreview | null;
+    reading: ReadingSettings;
+    sourceType: string;
+    source: string;
+    /** The sensor's threshold and check interval (Settings; the wizard has the defaults). */
+    threshold?: number | null;
+    intervalS?: number | null;
+  } = $props();
 
   const limits = $derived(app.config!.reading_dials);
   const maxItems = $derived(app.config?.reading_max_items ?? 12);
   const box = $derived(preview?.face_box ?? null);
   const regionWidth = $derived(preview?.region_width ?? 1);
   const ownGauge = $derived(reading.display === 'gauge');
-  const deviceClasses = $derived((app.config?.reading_device_classes ?? []).filter((c) => c !== 'duration'));
-  const decimalLimits = $derived(app.config?.reading_limits.decimals ?? [0, 4]);
+  const sensorThreshold = $derived(threshold ?? app.config!.sensor_defaults.threshold);
+  const interval = $derived(intervalS ?? app.config!.sensor_defaults.interval_s);
 
   let surface = $state<HTMLDivElement>();
   let picture = $state<HTMLImageElement>();
@@ -32,9 +53,13 @@
   let selected = $state(-2);
   let tapping = $state<Tapping>(null);
   let fresh = false; // tapping marks starts the scale over with the first tap
+  // A counter item's card shows its pointer dials on its own face instead of its settings.
+  let itemDials = $state(false);
 
   const round = (n: number) => Math.round(n * 1e4) / 1e4;
   const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+  /** A gauge and a turning dial are round: the circle inside a square box. */
+  const isRound = (item: ReadingItem) => item.display === 'gauge' || item.display === 'dial';
 
   function planePoint(e: PointerEvent): [number, number] {
     const r = surface!.getBoundingClientRect();
@@ -44,9 +69,14 @@
 
   /** The circle inside the region: where the sensor's own gauge is until it is placed (dials.gauge_circle). */
   const inside = (): Circle => ({ x: regionWidth / 2, y: 0.5, r: Math.min(regionWidth, 1) / 2 });
-  function circleOf(g: Gauge | undefined, own: boolean): Circle {
-    if (g && g.x != null && g.y != null && g.r != null) return { x: g.x, y: g.y, r: g.r };
-    return own ? inside() : { x: regionWidth + 1.2, y: 0.5, r: GAUGE_NEW.radius };
+  /** The sensor's own gauge (index -1), or the circle inside a round item's box. */
+  function circleOf(index: number): Circle {
+    if (index >= 0) {
+      const b = reading.items[index].box;
+      return { x: b.x + b.w / 2, y: b.y + b.h / 2, r: Math.min(b.w, b.h) / 2 };
+    }
+    const g = reading.gauge;
+    return g && g.x != null && g.y != null && g.r != null ? { x: g.x, y: g.y, r: g.r } : inside();
   }
 
   function keptCircle(c: Circle): Circle {
@@ -59,10 +89,12 @@
     };
   }
 
-  function keptBox(b: PlaneBox): PlaneBox {
+  /** A box kept on the face; a round item's square. */
+  function keptBox(b: PlaneBox, square = false): PlaneBox {
     const [x0, y0, x1, y1] = box!;
-    const w = clamp(b.w, 0.1, x1 - x0);
-    const h = clamp(b.h, 0.1, y1 - y0);
+    let w = clamp(b.w, 0.1, x1 - x0);
+    let h = clamp(b.h, 0.1, y1 - y0);
+    if (square) w = h = Math.min(Math.max(w, h), x1 - x0, y1 - y0);
     return { x: round(clamp(b.x, x0, x1 - w)), y: round(clamp(b.y, y0, y1 - h)), w: round(w), h: round(h) };
   }
 
@@ -75,6 +107,14 @@
     else reading.items[index] = { ...reading.items[index], gauge: g };
   }
 
+  function select(index: number) {
+    if (selected !== index) {
+      tapping = null;
+      itemDials = false;
+    }
+    selected = index;
+  }
+
   function start(e: PointerEvent, index: number, mode: Drag['mode']) {
     if (!box || tapping) return;
     e.stopPropagation();
@@ -84,13 +124,11 @@
     } catch {
       /* pointer no longer active: moves still bubble to the surface */
     }
-    if (selected !== index) tapping = null;
-    selected = index;
-    const item = index >= 0 ? reading.items[index] : null;
+    select(index);
     drag =
-      item && item.display !== 'gauge'
-        ? { mode, index, start: planePoint(e), box: { ...item.box! } }
-        : { mode, index, start: planePoint(e), circle: circleOf(gaugeOf(index), index === -1) };
+      index >= 0
+        ? { mode, index, start: planePoint(e), box: { ...reading.items[index].box } }
+        : { mode, index, start: planePoint(e), circle: circleOf(-1) };
   }
 
   function move(e: PointerEvent) {
@@ -99,13 +137,18 @@
     const [dx, dy] = [p[0] - drag.start[0], p[1] - drag.start[1]];
     if (drag.box) {
       const b = drag.box;
-      const next = drag.mode === 'move' ? { ...b, x: b.x + dx, y: b.y + dy } : { ...b, w: b.w + dx, h: b.h + dy };
-      reading.items[drag.index] = { ...reading.items[drag.index], box: keptBox(next) };
+      const item = reading.items[drag.index];
+      const round = isRound(item);
+      // A round one sizes from its centre's side: its square grows with the larger move.
+      const grow = round ? Math.max(dx, dy) : 0;
+      const next =
+        drag.mode === 'move' ? { ...b, x: b.x + dx, y: b.y + dy } : round ? { ...b, w: b.w + grow, h: b.h + grow } : { ...b, w: b.w + dx, h: b.h + dy };
+      reading.items[drag.index] = { ...item, box: keptBox(next, round) };
       return;
     }
     const c = drag.circle!;
     const next = drag.mode === 'move' ? { ...c, x: c.x + dx, y: c.y + dy } : { ...c, r: Math.hypot(p[0] - c.x, p[1] - c.y) };
-    setGauge(drag.index, { ...gaugeOf(drag.index), ...keptCircle(next) });
+    setGauge(-1, { ...gaugeOf(-1), ...keptCircle(next) });
   }
 
   function end() {
@@ -124,7 +167,7 @@
       tapping = null;
       return;
     }
-    const c = circleOf(g, selected === -1);
+    const c = circleOf(selected);
     const angle = Math.round((((Math.atan2(p[0] - c.x, -(p[1] - c.y)) * 180) / Math.PI + 360) % 360) * 10) / 10;
     const marks = fresh ? [] : [...(g.marks ?? [])];
     fresh = false;
@@ -133,7 +176,6 @@
     marks.push({ angle, value: last ? last.value + step : 0 });
     setGauge(selected, { ...g, marks });
   }
-
   /**
    * The needle's colour where the picture was tapped. A finger is wider than a needle: near the tap, the pixels
    * unlike the face (what most of a wide square round it is) nearest to it are the needle's, its own colour the
@@ -199,21 +241,44 @@
     return `${kind}_${n}`;
   }
 
-  /** A new item beside the region, or beside the last item. */
-  function add(kind: 'gauge' | 'display') {
+  const KIND_NAMES: Record<Kind, string> = { gauge: 'Gauge', display: 'Display', counter: 'Counter', dial: 'Turning dial' };
+
+  /** A new item beside the region, or beside the last item: the reading defaults, as the type it is. */
+  function add(kind: Kind) {
     if (!box || reading.items.length >= maxItems) return;
+    const { items: _items, ...defaults } = $state.snapshot(app.config!.reading_defaults);
     const key = newKey(kind);
-    const count = reading.items.filter((i) => (kind === 'gauge') === (i.display === 'gauge')).length + 1;
-    const base = { key, name: `${kind === 'gauge' ? 'Gauge' : 'Display'} ${count}`, decimals: kind === 'gauge' ? 1 : 0, unit: '', device_class: '', max_step: 0 };
+    const count = reading.items.filter((i) => kindOf(i) === kind).length + 1;
     const last = reading.items.at(-1);
-    const right = last ? (last.display === 'gauge' ? circleOf(last.gauge, false).x + 2.2 : last.box!.x + last.box!.w + 1.2) : regionWidth + 1.2;
-    const item: ReadingItem =
-      kind === 'gauge'
-        ? { ...base, display: 'gauge', gauge: { ...keptCircle({ x: right, y: 0.5, r: GAUGE_NEW.radius }), marks: GAUGE_NEW.marks.map((m) => ({ ...m })) } }
-        : { ...base, display: 'auto', box: keptBox({ x: right - 0.2, y: 0.2, ...DISPLAY_ITEM_NEW }) };
+    const right = last ? last.box.x + last.box.w + 0.6 : regionWidth + 0.6;
+    const side = 2 * GAUGE_NEW.radius;
+    const place: Record<Kind, PlaneBox> = {
+      gauge: { x: right, y: 0.5 - GAUGE_NEW.radius, w: side, h: side },
+      dial: { x: right, y: 0.5 - GAUGE_NEW.radius, w: side, h: side },
+      display: { x: right, y: 0.2, ...DISPLAY_ITEM_NEW },
+      counter: { x: right, y: 0.2, w: DISPLAY_ITEM_NEW.w * 1.5, h: DISPLAY_ITEM_NEW.h },
+    };
+    const type: Record<Kind, Partial<ReadingItem>> = {
+      gauge: { display: 'gauge', mode: 'value', decimals: 1, gauge: { marks: GAUGE_NEW.marks.map((m) => ({ ...m })) } },
+      dial: { display: 'dial', mode: 'flow' },
+      display: { mode: 'value' },
+      counter: { display: 'counter', mode: 'counter', counter_reader: 'wheels' },
+    };
+    const item: ReadingItem = {
+      ...defaults,
+      straighten: true,
+      ...type[kind],
+      key,
+      name: `${KIND_NAMES[kind]} ${count}`,
+      box: keptBox(place[kind], kind === 'gauge' || kind === 'dial'),
+      threshold: null,
+    };
     reading.items = [...reading.items, item];
-    selected = reading.items.length - 1;
-    tapping = null;
+    select(reading.items.length - 1);
+  }
+
+  function kindOf(item: ReadingItem): Kind {
+    return item.display === 'gauge' || item.display === 'dial' || item.display === 'counter' ? item.display : 'display';
   }
 
   function remove(index: number) {
@@ -234,13 +299,18 @@
     setGauge(index, { ...g, marks: (g.marks ?? []).filter((_, i) => i !== k) });
   }
 
-  function setUnit(index: number, unit: string) {
-    const item = reading.items[index];
-    const suggested = UNIT_DEVICE_CLASS[unit.trim()];
-    reading.items[index] = { ...item, unit, device_class: suggested && !item.device_class ? suggested : item.device_class };
-  }
+  // An item turned into a gauge or a turning dial (its type chosen in its card) gets a square box.
+  $effect(() => {
+    if (!box) return;
+    reading.items.forEach((item, i) => {
+      if (isRound(item) && item.box.w !== item.box.h) reading.items[i] = { ...item, box: keptBox(item.box, true) };
+    });
+  });
 
   const readOf = (key: string): ItemRead | undefined => preview?.items?.find((r) => r.key === key);
+  /** A counter item's read, as the preview its pointer dials are placed on (its own face). */
+  const dialsPreview = (read: ItemRead | null | undefined): ReadPreview | null =>
+    read?.face ? ({ ...read, image: '', read_image: read.read_image ?? '', dials: read.dials ?? [] } as unknown as ReadPreview) : null;
 
   /** Where a needle points, drawn from the pivot. */
   function needleEnd(c: Circle, angle: number | null | undefined) {
@@ -248,6 +318,9 @@
     const a = (angle * Math.PI) / 180;
     return { x: c.x + Math.sin(a) * c.r, y: c.y - Math.cos(a) * c.r };
   }
+
+  /** A turning dial's needle: its position is a tenth of a turn per unit (0–10). */
+  const dialAngle = (position: number | null | undefined) => (position == null ? null : position * 36);
 
   /** A mark's tick on the circle. */
   function tick(c: Circle, m: GaugeMark) {
@@ -259,6 +332,7 @@
   const pctY = (y: number) => `${((y - box![1]) / (box![3] - box![1])) * 100}%`;
   const colourCss = (c: [number, number, number] | null | undefined) => (c ? `rgb(${c[0]}, ${c[1]}, ${c[2]})` : 'transparent');
   const nameOf = (index: number) => (index === -1 ? 'This gauge' : reading.items[index]?.name || reading.items[index]?.key);
+  const itemThreshold = (item: ReadingItem) => item.threshold ?? (item.display === 'gauge' ? app.config!.gauge_threshold : sensorThreshold);
 
   // The things on the picture: the sensor's own gauge first, then every item.
   const things = $derived([...(ownGauge ? [-1] : []), ...reading.items.map((_, i) => i)]);
@@ -282,14 +356,15 @@
         <rect x="0" y="0" width={regionWidth} height="1" class="region" />
         {#each things as index (index)}
           {@const item = index >= 0 ? reading.items[index] : null}
-          {#if item && item.display !== 'gauge' && item.box}
+          {#if item && !isRound(item)}
             <rect x={item.box.x} y={item.box.y} width={item.box.w} height={item.box.h} class="thing" class:selected={selected === index}
               onpointerdown={(e) => start(e, index, 'move')} role="presentation" />
           {:else}
-            {@const c = circleOf(gaugeOf(index), index === -1)}
-            {@const n = needleEnd(c, index === -1 ? preview.gauge_needle : readOf(item!.key)?.gauge_needle)}
+            {@const c = circleOf(index)}
+            {@const read = item ? readOf(item.key) : null}
+            {@const n = needleEnd(c, !item ? preview.gauge_needle : item.display === 'dial' ? dialAngle(read?.needle) : read?.gauge_needle)}
             <circle cx={c.x} cy={c.y} r={c.r} class="thing" class:selected={selected === index} onpointerdown={(e) => start(e, index, 'move')} role="presentation" />
-            {#if selected === index}
+            {#if selected === index && (!item || item.display === 'gauge')}
               {#each gaugeOf(index).marks ?? [] as m, k (k)}
                 {@const t = tick(c, m)}
                 <line x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} class="mark" class:first={k === 0} />
@@ -301,15 +376,15 @@
       </svg>
       {#each things as index (index)}
         {@const item = index >= 0 ? reading.items[index] : null}
-        {#if item && item.display !== 'gauge' && item.box}
+        {#if item && !isRound(item)}
           <span class="label" style:left={pctX(item.box.x + item.box.w / 2)} style:top={pctY(item.box.y)}>{nameOf(index)}</span>
           <span class="handle" style:left={pctX(item.box.x + item.box.w)} style:top={pctY(item.box.y + item.box.h)}
             onpointerdown={(e) => start(e, index, 'size')} title="Drag to size it" role="presentation" data-testid="item-size"></span>
         {:else}
-          {@const c = circleOf(gaugeOf(index), index === -1)}
+          {@const c = circleOf(index)}
           <span class="label" style:left={pctX(c.x)} style:top={pctY(c.y - c.r)}>{nameOf(index)}</span>
-          <span class="handle" style:left={pctX(c.x + c.r)} style:top={pctY(c.y)} onpointerdown={(e) => start(e, index, 'size')}
-            title="Drag to size the gauge" role="presentation" data-testid="item-size"></span>
+          <span class="handle" style:left={pctX(item ? item.box.x + item.box.w : c.x + c.r)} style:top={pctY(item ? item.box.y + item.box.h : c.y)}
+            onpointerdown={(e) => start(e, index, 'size')} title="Drag to size it" role="presentation" data-testid="item-size"></span>
         {/if}
       {/each}
     </div>
@@ -320,18 +395,17 @@
       {:else if tapping === 'colour'}
         Tap the needle of {nameOf(selected)}.
       {:else}
-        The dashed box is the region. Put a gauge's circle on its needle's pivot, as wide as the needle is long; a display's
-        box round its digits. Drag to move, drag the handle to size.
+        The dashed box is the region. Put a gauge's circle on its needle's pivot, as wide as the needle is long; a turning
+        dial's round the dial; a display's or counter's box round its digits. Drag to move, drag the handle to size.
       {/if}
     </p>
     <div class="row wrap" style="gap:8px">
-      <button class="btn sm" onclick={() => add('gauge')} disabled={reading.items.length >= maxItems} data-testid="item-add-gauge">
-        <Icon name="plus" size={14} /> Gauge
-      </button>
-      <button class="btn sm" onclick={() => add('display')} disabled={reading.items.length >= maxItems} data-testid="item-add-display">
-        <Icon name="plus" size={14} /> Display
-      </button>
-      {#if !things.length}<span class="xsmall faint">More gauges or displays in the same picture? Each gets its own entity.</span>{/if}
+      {#each ['gauge', 'display', 'counter', 'dial'] as const as kind (kind)}
+        <button class="btn sm" onclick={() => add(kind)} disabled={reading.items.length >= maxItems} data-testid="item-add-{kind}">
+          <Icon name="plus" size={14} /> {KIND_NAMES[kind]}
+        </button>
+      {/each}
+      {#if !things.length}<span class="xsmall faint">More to read in the same picture? Each gets its own entities.</span>{/if}
     </div>
     {#each things as index (index)}
       {@const item = index >= 0 ? reading.items[index] : null}
@@ -340,7 +414,7 @@
       {@const read = item ? readOf(item.key) : null}
       <div class="thing-card col" class:selected={selected === index} data-testid="item-card">
         <div class="row wrap head">
-          <button class="btn sm ghost name" onclick={() => { selected = selected === index ? -2 : index; tapping = null; }} aria-expanded={selected === index}>
+          <button class="btn sm ghost name" onclick={() => (selected === index ? (selected = -2) : select(index))} aria-expanded={selected === index}>
             <Icon name={selected === index ? 'chevron-down' : 'chevron'} size={14} /> <strong>{nameOf(index)}</strong>
           </button>
           <span class="xsmall muted grow" data-testid="item-read">
@@ -348,9 +422,13 @@
               <span class="warn-text">{read.error}</span>
             {:else if (item ? read?.off_scale : preview.off_scale)}
               <span class="warn-text">The needle points outside the scale</span>
+            {:else if item?.display === 'dial'}
+              {#if read?.needle != null}Needle at <strong class="mono">{read.needle.toFixed(1)}</strong> of 10{:else if read}<span class="warn-text">No needle found</span>{:else}Not read yet{/if}
+            {:else if item && read?.wrong_digit_count}
+              <span class="warn-text">Read {read.text.length} digits: make the box cover the {item.digits + extraDigits(item)} wheels</span>
             {:else if item ? read?.value : preview.value}
               Reads <strong class="mono">{item ? read?.value : preview.value}</strong>
-              {item ? item.unit : reading.unit}
+              {item ? readingUnit(item) : reading.unit}
             {:else if isGauge && (item ? read?.gauge_needle : preview.gauge_needle) == null && (item ? read : preview)}
               <span class="warn-text">No needle found</span>
             {:else if item && !read}
@@ -365,38 +443,41 @@
         </div>
         {#if selected === index}
           {#if item}
-            <div class="grid">
-              <label class="field">
-                Name
-                <input class="input" value={item.name} maxlength="60" oninput={(e) => (reading.items[index] = { ...item, name: e.currentTarget.value })} />
-              </label>
-              {#if !isGauge}
-                <label class="field">
-                  Display
-                  <select class="input" value={item.display} onchange={(e) => (reading.items[index] = { ...item, display: e.currentTarget.value as ReadingItem['display'] })}>
-                    {#each ['auto', 'led', 'lcd'] as const as d (d)}<option value={d}>{READING_DISPLAY_INFO[d]}</option>{/each}
-                  </select>
-                </label>
-              {/if}
-              <label class="field">
-                Unit
-                <input class="input" list="item-units" value={item.unit} oninput={(e) => setUnit(index, e.currentTarget.value)} />
-              </label>
-              <label class="field">
-                Home Assistant type
-                <select class="input" value={item.device_class} onchange={(e) => (reading.items[index] = { ...item, device_class: e.currentTarget.value })}>
-                  {#each deviceClasses as c (c)}<option value={c}>{c ? c.charAt(0).toUpperCase() + c.slice(1) : 'None'}</option>{/each}
-                </select>
-              </label>
-              <label class="field">
-                Digits after the point
-                <input class="input" type="number" min={decimalLimits[0]} max={decimalLimits[1]} step="1" value={item.decimals}
-                  oninput={(e) => {
-                    const n = e.currentTarget.valueAsNumber;
-                    if (Number.isInteger(n) && n >= decimalLimits[0] && n <= decimalLimits[1]) reading.items[index] = { ...item, decimals: n };
-                  }} />
-              </label>
-            </div>
+            {@const canDial = item.display === 'counter' && item.counter_reader === 'wheels'}
+            <label class="field" style="max-width:360px">
+              Name
+              <input class="input" value={item.name} maxlength="60" oninput={(e) => (reading.items[index] = { ...item, name: e.currentTarget.value })} />
+            </label>
+            {#if canDial}
+              <div class="row wrap" style="gap:8px" role="group" aria-label="What the card edits">
+                <button class="btn sm" class:primary={!itemDials} aria-pressed={!itemDials} onclick={() => (itemDials = false)}>Settings</button>
+                <button class="btn sm" class:primary={itemDials} aria-pressed={itemDials} onclick={() => (itemDials = true)} data-testid="item-edit-dials">
+                  Dials{item.dials.length ? ` (${item.dials.length})` : ''}
+                </button>
+              </div>
+            {/if}
+            {#if canDial && itemDials}
+              <p class="small muted">
+                The small dials beside its wheels (×0.1, ×0.01 …), placed on its own face, straightened the way it is read.
+              </p>
+              <DialsEditor preview={dialsPreview(read)} bind:dials={reading.items[index].dials} decimals={item.decimals} />
+            {:else}
+              <ReadingEditor bind:value={reading.items[index]} seen={read?.text} {sourceType} {source} roi={read?.roi ?? null} item />
+              <ReadingParams
+                bind:threshold={() => itemThreshold(item), (v) => (reading.items[index] = { ...reading.items[index], threshold: v })}
+                bind:maxStep={reading.items[index].max_step}
+                bind:changeLimit={reading.items[index].change_limit}
+                bind:maxRate={reading.items[index].max_rate}
+                bind:spotRate={reading.items[index].spot_rate}
+                bind:rateWindow={reading.items[index].rate_window_min}
+                bind:flowWindow={reading.items[index].flow_window_s}
+                mode={item.mode}
+                unit={item.unit}
+                decimals={valueDecimals(item)}
+                hasDials={extraDigits(item) > 0}
+                intervalS={interval}
+              />
+            {/if}
           {/if}
           {#if isGauge}
             <div class="col" style="gap:6px">
@@ -431,7 +512,6 @@
         {/if}
       </div>
     {/each}
-    <datalist id="item-units">{#each GAUGE_UNITS as u (u)}<option value={u}></option>{/each}</datalist>
   </div>
 {:else}
   <p class="small muted">The picture to place them on shows here once the region has been read.</p>
@@ -559,11 +639,6 @@
   .grow {
     flex: 1 1 8em;
   }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-2);
-  }
   .mark-row {
     gap: 8px;
     align-items: center;
@@ -583,10 +658,5 @@
   }
   .warn-text {
     color: var(--c-warn);
-  }
-  @media (max-width: 760px) {
-    .grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
   }
 </style>

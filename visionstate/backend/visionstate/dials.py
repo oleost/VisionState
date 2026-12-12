@@ -627,20 +627,17 @@ def min_change(gauge: dict) -> float:
 
 
 def place_picture(image: Image.Image, roi: dict | None, straightened: bool, details: dict) -> Image.Image | None:
-    """What one thing read in a picture looked like, from the details of its reading: a gauge's circle
-    (``details["gauge"]``, a needle found drawn on it) or a display item's box (``details["box"]``), cut
-    from the plane of the region. None for a reading of a whole region."""
-    gauge, box = details.get("gauge"), details.get("box")
-    if gauge is None and box is None:
+    """What a gauge's reading looked like, from its details: its circle (``details["gauge"]``, placed in
+    the plane or the one inside the region) cut from the plane of the region, the needle found drawn
+    on it. None for another reading: its region is the picture."""
+    gauge = details.get("gauge")
+    if gauge is None:
         return None
     flat = imaging.reading_plane(image, roi, straightened)
     if flat is None:
         return None
     unit = flat.height
-    if box is not None:
-        area = (box["x"] * unit, box["y"] * unit, (box["x"] + box["w"]) * unit, (box["y"] + box["h"]) * unit)
-        return flat.crop(image, area, (max(8, round(box["w"] * unit)), max(8, round(box["h"] * unit))))
-    circle = gauge_circle(gauge or {}, flat)
+    circle = gauge_circle(gauge, flat)
     picture = flat.crop(image, dial_box(circle, unit), (GAUGE["size"] * 2,) * 2)
     angle = details.get("needle")
     if angle is not None:

@@ -92,8 +92,6 @@ READING_MODES = ("counter", "value", "time_left", "flow")
 # a thermometer): its needle is read (dials.read_long_needle) and its value is where it points between
 # the marks of its scale (READING_DEFAULTS["gauge"]); it goes with the "value" mode.
 READING_DISPLAYS = ("auto", "led", "lcd", "counter", "dial", "gauge")
-# What an item of a reading sensor may be (READING_DEFAULTS["items"]): a digital display or a gauge.
-READING_ITEM_DISPLAYS = ("auto", "led", "lcd", "gauge")
 # What reads a "counter" display: "wheels" gives each wheel's position (readers.WheelReader, a wheel
 # half way between two digits is read as such); "ocr" reads the wheels as text with the number reader.
 COUNTER_READERS = ("wheels", "ocr")
@@ -152,10 +150,10 @@ READING_DEFAULTS = {
     # on it; None: GAUGE's auto) and the change that is sent ("min_change", in its unit; None: a share
     # of the scale, GAUGE["min_change_share"]).
     "gauge": {},
-    # Further things read in the same picture (docs/READINGS_PLAN.md): each an item with its own key,
-    # name, type ("display": READING_ITEM_DISPLAYS), place in the plane the region is read in
-    # ("box" {"x", "y", "w", "h"} for a display, the gauge's circle for a gauge), the settings of its
-    # type and its own entities. The sensor's own reading (everything above) stays its first item.
+    # Further things read in the same picture (docs/READINGS_PLAN.md §8): each an item with its own
+    # key, name, place in the plane the region is read in and all the reading settings above (any
+    # type: a display, a counter with its pointer dials, a turning dial, a gauge), its own entities,
+    # history and Review. The sensor's own reading (everything above) stays its first.
     "items": [],
     # Values and times left: the largest plausible change between two readings (0 = no limit).
     # Counters use change_limit instead (see COUNTER_LIMIT).
@@ -1503,22 +1501,16 @@ def merge_reading(stored: dict | None) -> dict:
     return {**READING_DEFAULTS, **(stored or {})}
 
 
-# An item of a reading sensor (READING_DEFAULTS["items"]): what it has besides the settings of its
-# type ("display": READING_ITEM_DISPLAYS). "key" names its entities and is never changed; "box" is a
-# display's place ({"x", "y", "w", "h"} in the plane the sensor's region is read in, units of the
-# region's height); a gauge's place is its circle in "gauge". "threshold": None takes the sensor's
-# for a display and GAUGE["threshold"] for a gauge.
+# An item of a reading sensor (READING_DEFAULTS["items"]): what it has besides the reading settings
+# (READING_DEFAULTS, its own). "key" names its entities and is never changed; "box" is its place
+# ({"x", "y", "w", "h"} in the plane the sensor's region is read in, units of the region's height
+# from its top-left corner; a gauge's and a turning dial's is the square round its circle): its region,
+# read straightened. "threshold": None takes the sensor's, and GAUGE["threshold"] for a gauge.
 READING_ITEM_DEFAULTS = {
     "key": "",
     "name": "",
-    "display": "auto",
     "box": None,
-    "gauge": {},
     "threshold": None,
-    "decimals": 0,
-    "unit": "",
-    "device_class": "",
-    "max_step": 0.0,
 }
 # The state key of the history rows of a reading sensor's own reading (an item's rows have its key).
 READING_KEY = "reading"
@@ -1527,18 +1519,13 @@ READING_ITEM_RESERVED = ("reading", "state", "confidence", "frame", "classify", 
 READING_ITEM_RESERVED += ("accepted", "rate", "running", "reader_image", "plate")
 
 
-def merge_item(item: dict, reading: dict) -> dict:
-    """An item's reading settings: its own on top of READING_ITEM_DEFAULTS, read as a value in the
-    plane of its sensor's region (``reading``: the sensor's, for whether it is straightened)."""
-    own = {**READING_ITEM_DEFAULTS, **item}
-    return {**READING_DEFAULTS, **own, "mode": "value", "straighten": bool(reading.get("straighten")), "items": []}
-
-
-def item_threshold(item: dict, sensor_threshold: float) -> float:
-    """The confidence an item's reading needs (READING_ITEM_DEFAULTS["threshold"])."""
-    if item.get("threshold") is not None:
-        return float(item["threshold"])
-    return GAUGE["threshold"] if item.get("display") == "gauge" else sensor_threshold
+def merge_item(item: dict) -> dict:
+    """An item's reading settings: its own on top of READING_ITEM_DEFAULTS and READING_DEFAULTS. Its
+    region is four corners (engine/items.py item_roi), always read straightened; a gauge's circle is
+    the one inside it."""
+    merged = {**READING_DEFAULTS, **READING_ITEM_DEFAULTS, **item, "straighten": True, "items": []}
+    gauge = {k: v for k, v in (merged.get("gauge") or {}).items() if k not in ("x", "y", "r")}
+    return {**merged, "gauge": gauge}
 
 
 def merge_triggers(stored: dict | None) -> dict:
@@ -1598,7 +1585,7 @@ EXPORT_STRIP_CREDENTIALS = True
 BACKUP_PARTS: dict[str, dict] = {
     "sensors": {
         "optional": False,
-        "tables": ("sensor", "state", "model_info", "reading_watch", "setting"),
+        "tables": ("sensor", "state", "model_info", "reading_watch", "item_watch", "setting"),
         "folders": ("heads_dir",),
         "restore": "replace",
     },
@@ -1616,7 +1603,7 @@ BACKUP_PARTS: dict[str, dict] = {
     },
     "history": {
         "optional": True,
-        "tables": ("prediction", "reading_stat"),
+        "tables": ("prediction", "reading_stat", "item_stat"),
         "folders": ("history_dir", "clips_dir"),
         "restore": "replace",
     },

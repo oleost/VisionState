@@ -623,14 +623,19 @@ storing a new row at every check while the needle trembles (1 % of the scale whe
 sends every change. The circle can hang outside the region: one region can be the whole panel.
 
 **Several readings in one picture** — an engine panel's gauges beside its hour meter, a sign with
-several prices. A reading sensor's own reading is the one its region shows; under **Gauge(s) &
-items** (in the wizard and the Region card in Settings) **+ Gauge** and **+ Display** add more, each
-placed on the same straightened picture (a display as a box round its digits) and
-read from the same picture at every check. Each has its own name, unit, device class and decimals,
-its own entity in Home Assistant (`sensor.<sensor>_<name>`, with its own *raw*, *problem*,
-*accepted* and *reader image* to turn on under the Home Assistant tab), its own rows in History
-and its own questions in Review; one that cannot be read does not hold the others back. The Live
-tab lists them under **Also read here**. The Quality tab is for the sensor's own reading.
+several prices, a water meter's counter and its sweep hand. A reading sensor's own reading is the one
+its region shows; under **Gauge(s) & items** (in the wizard and the Region card in Settings) **+
+Gauge**, **+ Display**, **+ Counter** and **+ Turning dial** add more, each placed on the same
+straightened picture (a box round a display's digits or a counter's wheels, a circle on a gauge's
+pivot or round a turning dial) and read from the same picture at every check. Tap one's name to set
+it up as the sensor itself: its type, unit, Home Assistant type, decimals, how sure a reading must
+be and a counter's limit; a counter read by the wheel reader gets its own **Dials**. Each has its own
+entity in Home Assistant (`sensor.<sensor>_<name>`; a counter also its rate, a turning dial whether
+it runs; *raw*, *problem*, *accepted* and *reader image* to turn on under the Home Assistant tab),
+its own rows in History and its own questions in Review; one that cannot be read does not hold the
+others back. The Live tab lists them under **Also read here**; the Quality tab shows the sensor or
+one of them (the buttons at its top), each with its own export of readings, and **Checks and
+output** suggests a threshold for each.
 
 **A display or meter seen turned or at an angle** — a camera that cannot hang straight above it:
 with **Correct rotation and perspective** (with the region: under the picture in the wizard, in

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import imaging, readers
 from ..engine import Runtime
+from ..engine.items import item_rois
 from ..redact import redact
 from ..settings import (
     DETECTION,
@@ -232,10 +233,7 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
         # A mechanical counter read with another number of digits than it has wheels.
         "wrong_digit_count": readers.wrong_digit_count(text.text, settings),
         # Its pointer dials as read: where each needle was found (None: none seen) and how sure.
-        "dials": [
-            {"needle": row.get("needle"), "certainty": row.get("certainty", 0.0)}
-            for row in (text.details or {}).get("wheels", {}).get("per_wheel", [])[int(settings["digits"]) :]
-        ],
+        "dials": _dials_read(text, settings),
     }
 
 
@@ -249,35 +247,57 @@ def _gauge_read(text: readers.Text) -> dict:
 
 
 async def _read_items(rt: Runtime, image: Image.Image, roi: dict | None, settings: dict) -> list[dict]:
-    """Each item of the settings as its checks read it (engine/items.py): its text, value, how sure,
-    and a gauge's needle. An item that cannot be read says why."""
+    """Each item of the settings as its checks read it (engine/items.py): its region in the picture, its
+    text, value, how sure, a gauge's needle, a turning dial's, and a counter's pointer dials with the
+    face round it to place them on. An item that cannot be read says why."""
     if not settings.get("items"):
         return []
     straightened = bool(settings.get("straighten")) and imaging.region_corners(roi) is not None
-    flat = await asyncio.to_thread(imaging.reading_plane, image, roi, straightened)
+    rois = await asyncio.to_thread(item_rois, image, roi, straightened, settings["items"])
     out = []
     for item in settings["items"]:
-        merged = merge_item(item, settings)
-        if flat is None:
-            out.append({"key": item["key"], "text": "", "value": None, "score": 0.0, "error": "No region"})
+        merged, item_roi = merge_item(item), rois.get(item["key"])
+        empty = {"key": item["key"], "roi": item_roi, "text": "", "value": None, "score": 0.0}
+        if item_roi is None:
+            out.append({**empty, "error": "No region"})
             continue
         try:
-            text, used = await rt.read_item(image, flat, merged)
+            text, used = await rt.read_number(image, item_roi, merged)
         except Exception as err:  # noqa: BLE001 - reader missing: said for this item, the others read
-            out.append({"key": item["key"], "text": "", "value": None, "score": 0.0, "error": redact(str(err))})
+            out.append({**empty, "error": redact(str(err))})
             continue
         jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
+        details = text.details or {}
+        dial, counter = merged["display"] == "dial", merged["display"] == "counter"
         out.append(
             {
-                "key": item["key"],
+                **empty,
                 "text": text.text,
-                "value": readers.format_value(readers.parse(text.text, merged), merged),
+                "value": None if dial else readers.format_value(readers.parse(text.text, merged), merged),
                 "score": round(text.score, 4),
                 "read_image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(),
                 **(_gauge_read(text) if merged["display"] == "gauge" else {}),
+                **({"needle": details.get("needle")} if dial else {}),
+                **(
+                    {
+                        **await asyncio.to_thread(meter_face, image, item_roi, merged),
+                        "wrong_digit_count": readers.wrong_digit_count(text.text, merged),
+                        "dials": _dials_read(text, merged),
+                    }
+                    if counter
+                    else {}
+                ),
             }
         )
     return out
+
+
+def _dials_read(text: readers.Text, settings: dict) -> list[dict]:
+    """A counter's pointer dials as read: where each needle was found (None: none seen) and how sure."""
+    return [
+        {"needle": row.get("needle"), "certainty": row.get("certainty", 0.0)}
+        for row in (text.details or {}).get("wheels", {}).get("per_wheel", [])[int(settings["digits"]) :]
+    ]
 
 
 def meter_face(image: Image.Image, roi: dict | None, settings: dict) -> dict:

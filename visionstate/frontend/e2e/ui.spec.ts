@@ -973,12 +973,25 @@ test('an engine panel: gauges placed in Settings, their scale and needle tapped,
     await expectNoHorizontalOverflow(page);
     await expectNoClipping(page, '.btn, .card');
     await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'settings-items.png'), fullPage: true });
+    // A counter as an item: its card holds the reading editor, and the wheel reader gives it dials of its own.
+    await press(card.getByTestId('item-add-counter'), info);
+    await expect(card.getByTestId('item-card')).toHaveCount(2);
+    const counterCard = card.getByTestId('item-card').nth(1);
+    await expect(counterCard.getByText('Number of digits')).toBeVisible();
+    await expect(counterCard.getByText('Limit how fast the counter may go up')).toBeVisible();
+    await press(counterCard.getByTestId('item-edit-dials'), info);
+    await expect(counterCard.getByText('The small dials beside its wheels', { exact: false })).toBeVisible();
+    await expect(counterCard.locator('img').first()).toBeVisible({ timeout: 30_000 });
+    await expectNoHorizontalOverflow(page);
+    await expectNoClipping(page, '.btn, .card');
 
     // Both gauges where they are, with their scale: each its own value, shown on the Live tab.
     const scale = { marks: [{ angle: 225, value: 0 }, { angle: 135, value: 10 }] };
+    // An item's place is its box: a gauge's the square round its circle.
+    const square = (g: { x: number; y: number; r: number }) => ({ x: g.x - g.r, y: g.y - g.r, w: 2 * g.r, h: 2 * g.r });
     const items = [
-      { key: 'oil', name: 'Oil pressure', display: 'gauge', decimals: 1, unit: 'bar', device_class: 'pressure', max_step: 0, gauge: { ...gauges[0], ...scale } },
-      { key: 'temp', name: 'Temperature', display: 'gauge', decimals: 1, unit: '°C', device_class: 'temperature', max_step: 0, gauge: { ...gauges[1], ...scale } },
+      { key: 'oil', name: 'Oil pressure', mode: 'value', display: 'gauge', decimals: 1, unit: 'bar', device_class: 'pressure', box: square(gauges[0]), gauge: scale },
+      { key: 'temp', name: 'Temperature', mode: 'value', display: 'gauge', decimals: 1, unit: '°C', device_class: 'temperature', box: square(gauges[1]), gauge: scale },
     ];
     const saved = await request.patch(`api/v1/sensors/${sensor.id}`, { data: { reading: { ...sensor.reading, items } } });
     expect(saved.ok(), await saved.text()).toBeTruthy();
@@ -996,6 +1009,14 @@ test('an engine panel: gauges placed in Settings, their scale and needle tapped,
     const oil = page.locator('table.entities tr', { has: page.getByText('Oil pressure', { exact: true }) });
     await expect(oil.getByRole('checkbox')).toHaveCount(5);
     await expect(oil.getByRole('checkbox', { name: 'Oil pressure', exact: true })).toBeChecked();
+    await expectNoHorizontalOverflow(page);
+    // The Quality tab shows the sensor's own readings or one item's.
+    await page.goto(`#/sensors/${sensor.id}/quality`);
+    const parts = page.getByTestId('quality-part');
+    await expect(parts).toHaveCount(3, { timeout: 30_000 });
+    await press(parts.nth(1), info);
+    await expect(parts.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText(/readings accepted|no readings/).first()).toBeVisible({ timeout: 30_000 });
     await expectNoHorizontalOverflow(page);
     errors.expectNone();
   } finally {

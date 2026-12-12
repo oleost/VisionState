@@ -89,7 +89,10 @@
   // does not put the old one back; the faces card, which keeps its own copy, is drawn again.
   let facesVersion = $state(0);
   function adviceApplied(key: string, value: number) {
+    const setItem = <T extends { key: string; threshold?: number | null }>(items: T[]) =>
+      items.map((i) => (i.key === key.slice('item:'.length) ? { ...i, threshold: value } : i));
     if (key === 'threshold') threshold = value;
+    else if (key.startsWith('item:')) reading.items = setItem(reading.items);
     else if (key.startsWith('sound:')) {
       sound.thresholds = { ...sound.thresholds, [key.slice('sound:'.length)]: value };
       thresholdsBefore[key.slice('sound:'.length)] = value;
@@ -100,6 +103,7 @@
     if (was) {
       const sub = key.split(':')[1];
       if (key === 'threshold') was.threshold = value;
+      else if (key.startsWith('item:')) was.reading = { ...was.reading, items: setItem(was.reading.items) };
       else if (key.startsWith('sound:')) was.sound = { ...was.sound, thresholds: { ...was.sound.thresholds, [sub]: value } };
       else if (key === 'teach:match_similarity') was.objects = { ...was.objects, teach: { ...was.objects.teach, match_similarity: value } };
       saved = JSON.stringify(was);
@@ -325,7 +329,7 @@
                 : ''}. The picture is straightened the way the region is read.
             </p>
             {#if dialError}<p class="notice danger small">{dialError}</p>{/if}
-            <ItemsEditor preview={dialPreview} bind:reading />
+            <ItemsEditor preview={dialPreview} bind:reading {sourceType} {source} {threshold} intervalS={interval_s} />
           </div>
         {:else if editingDials}
           <div class="col" data-testid="dials-card">

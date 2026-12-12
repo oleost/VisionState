@@ -125,7 +125,7 @@
       {#if canDial && editing === 'dials' && result}
         <DialsEditor preview={result} bind:dials={reading.dials} decimals={reading.decimals} />
       {:else if editing === 'items' && result}
-        <ItemsEditor preview={result} bind:reading />
+        <ItemsEditor preview={result} bind:reading {sourceType} {source} />
       {:else}
       <div class="col" style="gap:6px">
         <!-- The first step's frame until the test has one: the first test loads the reader, and may fail. -->

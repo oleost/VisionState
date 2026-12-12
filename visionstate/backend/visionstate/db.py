@@ -23,6 +23,7 @@ from sqlalchemy import (
     create_engine,
     event,
     inspect,
+    select,
     text,
 )
 from sqlalchemy.engine import Connection
@@ -31,7 +32,7 @@ from sqlalchemy.pool import QueuePool
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 # Schema upgrades for existing databases, keyed on the version they upgrade to.
 # Each step is a list of (table, column, SQL type) columns to add.
@@ -60,6 +61,7 @@ MIGRATIONS: dict[int, list[tuple[str, str, str]]] = {
     14: [("reading_stat", "peak", "FLOAT"), ("reading_stat", "total", "FLOAT")],
     15: [("sensor", "frame_size", "JSON")],
     18: [("sensor", "sound", "JSON")],
+    # 19: the items of a reading sensor (new tables: item_stat, item_watch).
 }
 
 
@@ -321,6 +323,72 @@ class ReadingWatch(Base):
     accepted_at: Mapped[float | None] = mapped_column(Float, nullable=True)
     budget_s: Mapped[float] = mapped_column(Float, default=0.0)
     held: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ItemStat(Base):
+    """ReadingStat of an item of a reading sensor (docs/READINGS_PLAN.md §8), by its key."""
+
+    __tablename__ = "item_stat"
+
+    sensor_id: Mapped[int] = mapped_column(ForeignKey("sensor.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    reads: Mapped[int] = mapped_column(Integer, default=0)
+    accepted: Mapped[int] = mapped_column(Integer, default=0)
+    rejected: Mapped[dict] = mapped_column(JSON, default=dict)
+    peak: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class ItemWatch(Base):
+    """ReadingWatch of an item of a reading sensor, by its key."""
+
+    __tablename__ = "item_watch"
+
+    sensor_id: Mapped[int] = mapped_column(ForeignKey("sensor.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    seen_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    accepted_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    budget_s: Mapped[float] = mapped_column(Float, default=0.0)
+    held: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+READING_OWN = "reading"  # settings.READING_KEY: the sensor's own reading, in ReadingStat and ReadingWatch
+
+
+def stat_row(s: Session, sensor_id: int, key: str, day: str) -> ReadingStat | ItemStat:
+    """The day's ReadingStat of a reading sensor's own reading, or the ItemStat of its item ``key``;
+    made when there is none yet."""
+    if key == READING_OWN:
+        row = s.get(ReadingStat, (sensor_id, day))
+        if row is None:
+            row = ReadingStat(sensor_id=sensor_id, day=day, reads=0, accepted=0, rejected={})
+            s.add(row)
+        return row
+    item = s.get(ItemStat, (sensor_id, key, day))
+    if item is None:
+        item = ItemStat(sensor_id=sensor_id, key=key, day=day, reads=0, accepted=0, rejected={})
+        s.add(item)
+    return item
+
+
+def stat_rows(s: Session, sensor_id: int, key: str, first_day: str) -> list[ReadingStat] | list[ItemStat]:
+    """The days from ``first_day`` of a sensor's own reading or of its item ``key``."""
+    if key == READING_OWN:
+        own = select(ReadingStat).where(ReadingStat.sensor_id == sensor_id, ReadingStat.day >= first_day)
+        return list(s.scalars(own.order_by(ReadingStat.day)))
+    item = select(ItemStat).where(ItemStat.sensor_id == sensor_id, ItemStat.key == key, ItemStat.day >= first_day)
+    return list(s.scalars(item.order_by(ItemStat.day)))
+
+
+def watch_row(s: Session, sensor_id: int, key: str, make: bool = False) -> ReadingWatch | ItemWatch | None:
+    """The stored Watch of a sensor's own reading or of its item ``key`` (``make``: made when missing)."""
+    row = s.get(ReadingWatch, sensor_id) if key == READING_OWN else s.get(ItemWatch, (sensor_id, key))
+    if row is None and make:
+        row = ReadingWatch(sensor_id=sensor_id) if key == READING_OWN else ItemWatch(sensor_id=sensor_id, key=key)
+        s.add(row)
+    return row
 
 
 class ModelInfo(Base):

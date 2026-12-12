@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Reading sensors: how often readings are rejected and why, per day, and what the user verified.
+  // Reading sensors: how often readings are rejected and why, per day, and what the user verified — of its own
+  // reading, or of one of its items (each has its own Quality, picked at the top).
   import { api } from '../../lib/api';
   import { app, refreshStatus, toast, toastError } from '../../lib/app.svelte';
   import ConfirmButton from '../../lib/components/ConfirmButton.svelte';
@@ -8,13 +9,17 @@
   import ReadingVerdict from '../../lib/components/ReadingVerdict.svelte';
   import RoiEditor from '../../lib/components/RoiEditor.svelte';
   import { dateTime, pct } from '../../lib/format';
-  import { rate, readingDetail as detail, readingRoi, readingUnit, rejectReason } from '../../lib/reading';
+  import { partSettings, rate, READING_KEY, readingDetail as detail, readingRoi, readingUnit, rejectReason } from '../../lib/reading';
   import { href, paths } from '../../lib/router.svelte';
   import type { ReadingQuality, Sensor } from '../../lib/types';
 
   let { sensor }: { sensor: Sensor } = $props();
 
   let quality = $state<ReadingQuality | null>(null);
+  // Whose Quality: the sensor's own reading, or an item's key.
+  let part = $state(READING_KEY);
+  const items = $derived(sensor.reading?.items ?? []);
+  const settings = $derived(partSettings(sensor.reading, part));
   let open = $state<number | null>(null);
   let hover = $state<number | null>(null);
   // Newer rejected readings than the list shows. The list itself only changes when asked, so a
@@ -23,7 +28,7 @@
 
   async function load(list = true) {
     try {
-      const fresh = await api.readingQuality(sensor.id);
+      const fresh = await api.readingQuality(sensor.id, part);
       if (list || !quality) {
         quality = fresh;
         newer = [];
@@ -46,7 +51,15 @@
     loaded = true;
   });
 
-  const unit = $derived(sensor.reading ? readingUnit(sensor.reading) : '');
+  const unit = $derived(settings ? readingUnit(settings) : '');
+
+  function pick(key: string) {
+    if (key === part) return;
+    part = key;
+    quality = null;
+    open = null;
+    load();
+  }
   const PERIOD_LABEL: Record<number, string> = { 1: 'Today', 7: 'Last 7 days', 30: 'Last 30 days' };
   const longest = $derived(quality?.periods[quality.periods.length - 1] ?? null);
   const reasons = $derived(
@@ -83,6 +96,15 @@
     new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 </script>
 
+{#if items.length}
+  <div class="row wrap parts" role="group" aria-label="Whose readings">
+    {#each [{ key: READING_KEY, name: sensor.name }, ...items.map((i) => ({ key: i.key, name: i.name || i.key }))] as p (p.key)}
+      <button class="btn sm" class:primary={part === p.key} aria-pressed={part === p.key} onclick={() => pick(p.key)} data-testid="quality-part">
+        {p.name}
+      </button>
+    {/each}
+  </div>
+{/if}
 {#if quality === null}
   <p class="muted">Loading…</p>
 {:else}
@@ -223,14 +245,14 @@
             <span class="xsmall muted grow">
               {fresh ? `${fresh} new since the last export.` : 'Nothing new since the last export.'}
             </span>
-            <a class="btn sm" href={api.readingExportUrl(sensor.id, meter)} download>All readings</a>
+            <a class="btn sm" href={api.readingExportUrl(sensor.id, meter, false, part)} download>All readings</a>
             {#if fresh}
-              <a class="btn sm primary" href={api.readingExportUrl(sensor.id, meter, true)} download>
+              <a class="btn sm primary" href={api.readingExportUrl(sensor.id, meter, true, part)} download>
                 <Icon name="download" size={14} /> Export new readings
               </a>
             {/if}
           {:else}
-            <a class="btn sm" href={api.readingExportUrl(sensor.id, meter)} download>
+            <a class="btn sm" href={api.readingExportUrl(sensor.id, meter, false, part)} download>
               <Icon name="download" size={14} /> Export readings
             </a>
           {/if}
@@ -264,7 +286,7 @@
                 <strong class="mono">“{d.text || '—'}”</strong>
                 {#if d.value}<span class="mono small muted">→ {d.value}{unit ? ` ${unit}` : ''}</span>{/if}
                 {#if d.reason}
-                  <span class="chip warn">{rejectReason(d.reason, sensor.reading?.display)}</span>
+                  <span class="chip warn">{rejectReason(d.reason, settings?.display)}</span>
                 {:else if p.review_reason === 'spot_check'}
                   <span class="chip">Spot check</span>
                 {:else}
@@ -278,7 +300,7 @@
           <span class="spacer"></span>
           <ReadingVerdict
             item={p}
-            reading={sensor.reading}
+            reading={settings}
             {unit}
             onanswer={(verdict) => {
               Object.assign(p, verdict, { reviewed: true });
@@ -296,6 +318,10 @@
 {/if}
 
 <style>
+  .parts {
+    gap: 8px;
+    margin-bottom: var(--space-4);
+  }
   .tile {
     gap: 4px;
   }

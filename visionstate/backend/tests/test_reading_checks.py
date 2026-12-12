@@ -15,6 +15,7 @@ from visionstate import readers
 from visionstate.api.common import ReadingIn
 from visionstate.change_limit import Watch
 from visionstate.db import Prediction, ReadingWatch
+from visionstate.engine.items import own_part
 from visionstate.engine.reading import forget_published
 from visionstate.main import create_app
 from visionstate.settings import merge_reading
@@ -81,13 +82,13 @@ def test_another_mode_starts_over_in_memory_and_in_the_database(runtime):  # noq
             stored = s.get(ReadingWatch, sensor_id)
             assert stored is not None
             stored.value, stored.accepted_at = "12.3", 2e9
-        await rt._start_mode(cfg)  # the first check in the new mode
+        await rt._start_mode(cfg, own_part(cfg, live))  # the first check in the new mode
         assert live.debouncer.published is None and not live.rate_samples
         assert live.reading_mode == "counter" and not live.reading_restored
         assert rt._restore_reading(sensor_id, Watch()) is None
         live.debouncer.published = "500"
         live.reading_restored = True
-        await rt._start_mode(cfg)  # the same mode: kept
+        await rt._start_mode(cfg, own_part(cfg, live))  # the same mode: kept
         assert live.debouncer.published == "500" and live.reading_restored
 
     asyncio.run(run())
@@ -212,7 +213,10 @@ def test_a_turning_dial_does_not_send_its_needle_as_an_attribute(runtime):  # no
 
     async def run():
         for needle in ("4.7", "5.3"):
-            await rt._publish_reading(cfg, Image.new("RGB", (8, 8)), b"", readers.Text(needle, 0.9), None, None, 1.0)
+            own = own_part(cfg, rt.live_state(cfg.id))
+            await rt._publish_reading(
+                cfg, own, Image.new("RGB", (8, 8)), b"", readers.Text(needle, 0.9), None, None, 1.0
+            )
 
     asyncio.run(run())
     attributes = [json.dumps(payload) for topic, payload in sent if topic.endswith("/attributes")]
@@ -231,7 +235,7 @@ def test_a_mode_changed_and_back_before_a_check_starts_over_too(runtime):  # noq
     rt.reading_mode_changed(sensor_id)
     rt.reading_mode_changed(sensor_id)
     assert live.anchors > anchors  # a check under way is dropped
-    asyncio.run(rt._start_mode(cfg))
+    asyncio.run(rt._start_mode(cfg, own_part(cfg, rt.live_state(cfg.id))))
     assert live.debouncer.published is None and not live.reading_restored and live.reading_mode == "value"
 
 
@@ -245,7 +249,7 @@ def test_a_check_in_the_old_mode_stores_nothing_of_its_value(runtime):  # noqa: 
     with rt.db.session() as s:
         s.get(Sensor, sensor_id).reading = {"mode": "value"}
         forget_published(s, sensor_id)
-    rt._count_reading(sensor_id, None, None, Watch(seen_at=3e9, accepted_at=3e9), "500", "counter")
+    rt._count_reading(sensor_id, "reading", None, None, Watch(seen_at=3e9, accepted_at=3e9), "500", "counter")
     rt._record_reading(sensor_id, Image.new("RGB", (8, 8)), "500", 0.9, {}, True, None, "counter")
     assert rt._restore_reading(sensor_id, Watch()) is None
     rt._record_reading(sensor_id, Image.new("RGB", (8, 8)), "12", 0.9, {}, True, None, "value")

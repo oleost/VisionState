@@ -12,13 +12,13 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .. import bundle, faces, readers
-from ..db import ModelInfo, Prediction, ReadingStat, Sample, Sensor, State
+from ..db import ItemStat, ItemWatch, ModelInfo, Prediction, Sample, Sensor, State, stat_rows
 from ..engine import Runtime, SensorConfig
-from ..engine.reading import forget_published
+from ..engine.reading import forget_published, reading_settings
 from ..mqtt import MqttNotConfirmed, SensorDescriptor, entity_options
 from ..redact import redact
 from ..settings import (
@@ -38,6 +38,7 @@ from ..settings import (
     SENSOR_PUBLISH_DEFAULT,
     SOUND_SENSOR_DEFAULTS,
     STATE_PALETTE,
+    merge_item,
     merge_objects,
     merge_reading,
     merge_teach,
@@ -297,7 +298,7 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
     if body.states is not None:
         validate_states(body.states)
 
-    mode_changed: list[bool] = []
+    mode_changed: list[str] = []
 
     def change() -> bool:
         with rt.db.session() as s:
@@ -342,11 +343,18 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
             if body.reading is not None:
                 if why := body.reading.scales():
                     raise HTTPException(400, why[0].upper() + why[1:])
-                old_mode = merge_reading(sensor.reading)["mode"]
+                old = merge_reading(sensor.reading)
+                old_modes = {READING_KEY: old["mode"], **{i["key"]: merge_item(i)["mode"] for i in old["items"]}}
                 sensor.reading = body.reading.model_dump()
-                if merge_reading(sensor.reading)["mode"] != old_mode:
-                    forget_published(s, sensor.id)  # a flow or a value is no number to judge a counter by
-                    mode_changed.append(True)
+                new = merge_reading(sensor.reading)
+                modes = {READING_KEY: new["mode"], **{i["key"]: merge_item(i)["mode"] for i in new["items"]}}
+                for key, mode in modes.items():
+                    if key in old_modes and old_modes[key] != mode:
+                        forget_published(s, sensor.id, key)  # a flow or a value is no number to judge a counter by
+                        mode_changed.append(key)
+                for key in set(old_modes) - set(modes):  # an item removed: a new one with its key starts over
+                    s.execute(delete(ItemStat).where(ItemStat.sensor_id == sensor.id, ItemStat.key == key))
+                    s.execute(delete(ItemWatch).where(ItemWatch.sensor_id == sensor.id, ItemWatch.key == key))
             if body.sound is not None:
                 # Merged, so own sounds (made by teaching) and fields an older UI does not send stay.
                 sound = {**(sensor.sound or {}), **body.sound.stored(exclude_unset=True)}
@@ -368,8 +376,8 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
 
     await _remove_from_home_assistant(rt, sensor_id, body)
     retrain = await asyncio.to_thread(change)
-    if mode_changed:
-        rt.reading_mode_changed(sensor_id)
+    for key in mode_changed:
+        rt.reading_mode_changed(sensor_id, key)
     await rt.sensor_updated(sensor_id, retrain=retrain)
     return await asyncio.to_thread(get_one, sensor_id, request)
 
@@ -588,17 +596,17 @@ def current_suspects(session: Session, sensor: Sensor, info: ModelInfo | None) -
 
 
 @router.get("/{sensor_id}/reading-quality")
-def reading_quality(sensor_id: int, request: Request) -> dict:
-    """How often a reading sensor's readings were rejected, why, and what the user verified."""
+def reading_quality(sensor_id: int, request: Request, item: str = READING_KEY) -> dict:
+    """How often a reading sensor's readings were rejected, why, and what the user verified.
+    ``item``: of one of its items (its key) instead of its own reading."""
     rt = runtime(request)
     today = datetime.now().date()
     longest = max(READING["quality_periods_days"])
     first_day = (today - timedelta(days=longest - 1)).isoformat()
     with rt.db.session() as s:
-        get_sensor(s, sensor_id, KIND_READING)
-        stats = s.scalars(
-            select(ReadingStat).where(ReadingStat.sensor_id == sensor_id, ReadingStat.day >= first_day)
-        ).all()
+        if reading_settings(get_sensor(s, sensor_id, KIND_READING), item) is None:
+            raise HTTPException(404, "No such item on this sensor")
+        stats = stat_rows(s, sensor_id, item, first_day)
         by_day = {row.day: row for row in stats}
         daily = []
         for offset in range(longest - 1, -1, -1):
@@ -629,8 +637,8 @@ def reading_quality(sensor_id: int, request: Request) -> dict:
                     "by_reason": reasons,
                 }
             )
-        # The sensor's own reading: its items' rows (their key as state key) are not in its Quality.
-        mine = (Prediction.sensor_id == sensor_id) & (Prediction.state_key == READING_KEY)
+        # The sensor's own reading, or one item's (their key as state key): each has its own Quality.
+        mine = (Prediction.sensor_id == sensor_id) & (Prediction.state_key == item)
         rejected = Prediction.published_key.is_(None)
 
         def count(*where) -> int:
@@ -658,19 +666,25 @@ def reading_quality(sensor_id: int, request: Request) -> dict:
             "periods": periods,
             "daily": daily,
             "verified": verified,
-            "export": bundle.readings_to_share(rt.db, sensor_id),
+            "export": bundle.readings_to_share(rt.db, sensor_id, item),
             "items": [prediction_view(p) for p in items],
         }
 
 
 @router.get("/{sensor_id}/reading-export")
 async def reading_export(
-    sensor_id: int, request: Request, background: BackgroundTasks, meter: str = "", new: bool = False
+    sensor_id: int,
+    request: Request,
+    background: BackgroundTasks,
+    meter: str = "",
+    new: bool = False,
+    item: str = READING_KEY,
 ) -> FileResponse:
     """A ZIP of the readings to share (checked ones, then the ones nobody checked), under
     GitHub's file size: only the region of each, what was read, the answer.
     ``meter``: what the user says the meter is; ``new``: only the readings not exported before (or
-    answered since). Once the file was sent, its readings are noted as exported."""
+    answered since); ``item``: the readings of one of its items. Once the file was sent, its readings
+    are noted as exported."""
     rt = runtime(request)
     await asyncio.to_thread(check_sensor, rt, sensor_id, KIND_READING)
     reader = await asyncio.to_thread(rt.db.get_text, "reader", readers.DEFAULT_READER)
@@ -679,8 +693,11 @@ async def reading_export(
     tmp = Path(name)
     try:
         filename, shared = await asyncio.to_thread(
-            bundle.export_readings, rt.db, rt.storage, sensor_id, tmp, reader, meter, new
+            bundle.export_readings, rt.db, rt.storage, sensor_id, tmp, reader, meter, new, item
         )
+    except KeyError as err:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(404, "No such item on this sensor") from err
     except LookupError as err:
         tmp.unlink(missing_ok=True)
         raise HTTPException(404, str(err)) from err

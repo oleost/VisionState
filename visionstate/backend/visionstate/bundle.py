@@ -228,12 +228,13 @@ def _mark(text: str | None) -> list | None:
     return json.loads(text) if text else None
 
 
-def _readings_to_share(s: Session, sensor_id: int, only_new: bool) -> tuple[list[int], int]:
+def _readings_to_share(s: Session, sensor_id: int, only_new: bool, key: str = READING_KEY) -> tuple[list[int], int]:
     """The ids of a sensor's readings to export, in the order they go in, and how many were exported
     before. Decided on a few columns, so a sensor with tens of thousands of readings needs no more
     memory than one with a hundred: the checked readings, then the rejected ones nobody checked,
     each newest first, then the accepted ones nobody checked, spread over their time. ``only_new``:
-    only those not exported yet, or answered since they were (their answer is new)."""
+    only those not exported yet, or answered since they were (their answer is new). ``key``: the
+    sensor's own readings, or those of its item with that key."""
     query = (
         select(
             Prediction.id,
@@ -242,7 +243,7 @@ def _readings_to_share(s: Session, sensor_id: int, only_new: bool) -> tuple[list
             Prediction.published_key.is_(None),
             func.json_extract(Prediction.probs, "$.shared"),
         )
-        .where(Prediction.sensor_id == sensor_id, Prediction.state_key == READING_KEY, Prediction.frame.is_not(None))
+        .where(Prediction.sensor_id == sensor_id, Prediction.state_key == key, Prediction.frame.is_not(None))
         .order_by(Prediction.created_at.desc(), Prediction.id.desc())
     )
     checked: list[int] = []
@@ -259,11 +260,11 @@ def _readings_to_share(s: Session, sensor_id: int, only_new: bool) -> tuple[list
     return [*checked, *rejected, *(accepted[i] for i in _spread(len(accepted)))], before
 
 
-def readings_to_share(db: Database, sensor_id: int) -> dict:
-    """How many of a reading sensor's readings an export of the new ones would hold ("new", before
-    it is full), and how many went into an export before ("shared")."""
+def readings_to_share(db: Database, sensor_id: int, key: str = READING_KEY) -> dict:
+    """How many of a reading sensor's readings (or its item's) an export of the new ones would hold
+    ("new", before it is full), and how many went into an export before ("shared")."""
     with db.session() as s:
-        new, shared = _readings_to_share(s, sensor_id, only_new=True)
+        new, shared = _readings_to_share(s, sensor_id, True, key)
     return {"new": len(new), "shared": shared}
 
 
@@ -295,7 +296,14 @@ def _rows(db: Database, ids: list[int]):
 
 
 def export_readings(
-    db: Database, storage: Storage, sensor_id: int, target: Path, reader: str, meter: str = "", only_new: bool = False
+    db: Database,
+    storage: Storage,
+    sensor_id: int,
+    target: Path,
+    reader: str,
+    meter: str = "",
+    only_new: bool = False,
+    key: str = READING_KEY,
 ) -> tuple[str, list[tuple[int, list]]]:
     """Writes a reading sensor's readings to share to ``target`` (one ZIP).
 
@@ -304,19 +312,21 @@ def export_readings(
     when not all fit; every image is the region crop of the stored frame. The ZIP stays under
     ``READING["export_max_mb"]``; the readings that did not fit are counted. ``meter``: what the
     user says the meter is. ``only_new``: only the readings not exported yet or answered since.
+    ``key``: the sensor's own readings, or those of its item with that key (read in its own region).
     Returns the suggested download filename and, for ``mark_shared`` once it was sent, each exported
     reading with its answer; raises LookupError when there is nothing to export.
     """
     from . import dials, imaging, readers
-    from .settings import READING, merge_reading
+    from .engine.reading import reading_settings
+    from .settings import READING
 
     with db.session() as s:
         sensor = s.get(Sensor, sensor_id)
-        if sensor is None:
+        settings = reading_settings(sensor, key)
+        if sensor is None or settings is None:
             raise KeyError(sensor_id)
-        settings = merge_reading(sensor.reading)
         wheels = readers.uses_wheels(settings)
-        ids, _ = _readings_to_share(s, sensor_id, only_new)
+        ids, _ = _readings_to_share(s, sensor_id, only_new, key)
         current = sensor.roi
         slug = sensor.slug
         made = sensor.created_at
@@ -427,7 +437,7 @@ def export_readings(
         archive.writestr("readings.json", json.dumps(manifest, indent=2, ensure_ascii=False))
         archive.writestr("README.txt", READINGS_README)
         archive.writestr("LICENSE.txt", READINGS_LICENSE)
-    return f"visionstate-readings-{slug}.zip", shared
+    return f"visionstate-readings-{slug}{'' if key == READING_KEY else '-' + key}.zip", shared
 
 
 def read_manifest(path: Path) -> dict:

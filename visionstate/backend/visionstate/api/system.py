@@ -37,6 +37,7 @@ from ..settings import (
     FACE_TUNABLE,
     FACE_UNKNOWN_KEY,
     FACES,
+    GAUGE,
     HISTORY,
     HISTORY_EVENTS,
     KIND_OBJECTS,
@@ -184,6 +185,7 @@ def ui_config() -> dict:
         "reading_counter_cell_share": READING["counter_cell_share"],
         "reading_dials": {k: READING[k] for k in ("max_dials", "dial_radius", "dial_reach")},
         "reading_max_items": READING["max_items"],
+        "gauge_threshold": GAUGE["threshold"],  # a gauge item's, unless it has its own
         "reading_export_meter_max_chars": READING["export_meter_max_chars"],
         "sound_sensor_defaults": SOUND_SENSOR_DEFAULTS,
         "sound_defaults": SOUND_DEFAULTS,
