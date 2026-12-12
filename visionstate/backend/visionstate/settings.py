@@ -153,6 +153,43 @@ READING_LIMITS = {
     "per_turn": (1e-6, 1e6),
     "flow_window_s": (10.0, 3600.0),
 }
+# The long-needle path of the needle reader (dials.read_long_needle, docs/GAUGE_PLAN.md §2): a gauge's
+# needle is the longest run of ink from its pivot. The dial is cut at ``size`` pixels, its circle (the
+# pivot in the middle, the needle's length as radius) 1 / READING["dial_margin"] of it. Along each of
+# ``angles`` rays, ``samples`` points from ``inner`` to ``outer`` of the radius are looked at; a run may
+# start up to ``start_max`` out (behind a hub cap) and bridge ``gap`` points without ink. A point is
+# ink at ``ink`` and more: darker or lighter than the face by more than ``spread`` times the face's
+# spread (at least ``spread_min`` grey levels), redder than it by ``red_contrast`` (full at
+# ``red_contrast`` + ``red_scale``), or, with a needle colour, nearer to that colour than to the face
+# (by a share of how far apart the two are, at least ``colour_floor``).
+# The pivot is looked for within ``hub_reach`` of the radius of the middle, first every ``hub_step``
+# at ``coarse_angles`` angles, then round the best one. *auto* takes a red needle when its run reaches
+# ``red_length`` of the samples. No needle under ``min_length``; how sure: how much the best run
+# exceeds the best one at least ``apart_deg`` away. The angle is then the main axis of the ink within
+# ``axis_band`` of the radius of that ray, when it is within ``axis_max_deg`` of it.
+GAUGE = {
+    "size": 192,
+    "angles": 720,
+    "coarse_angles": 360,
+    "samples": 60,
+    "inner": 0.1,
+    "start_max": 0.45,
+    "outer": 0.85,
+    "gap": 3,
+    "ink": 0.4,
+    "spread": 3.0,
+    "spread_min": 8.0,
+    "red_contrast": 20.0,
+    "red_scale": 30.0,
+    "colour_floor": 20.0,
+    "hub_reach": 0.15,
+    "hub_step": 0.05,
+    "red_length": 0.6,
+    "min_length": 0.3,
+    "apart_deg": 15.0,
+    "axis_band": 0.06,
+    "axis_max_deg": 6.0,
+}
 # Counting a turning dial's turns (turns.py). Between two readings it may turn at most max_turn of a
 # turn: as a new position counts only once the next reading agrees with it, two moves in a row must
 # stay under one turn. A move smaller than deadband is none; a reading up to jitter behind the

@@ -60,6 +60,15 @@ two test dials with black needles and counterweights, "½ FOOT" (by eye at 9.5, 
 [Gas meter indicator.jpg](https://commons.wikimedia.org/wiki/File:Gas_meter_indicator.jpg) from
 Wikimedia Commons (public domain), scaled down to 640 × 480.
 
+Gauges (`tests/test_gauges.py`), each cut square round its needle's pivot and scaled down to half,
+the needle's angle by eye (degrees clockwise from the top):
+
+| File | What it shows | Source |
+|---|---|---|
+| `gauge_hygrometer_ussr.jpg` | a black needle and counterweight on an uneven 0–100 % scale, at 32° | [Hygrometer USSR 1987.jpg](https://commons.wikimedia.org/wiki/File:Hygrometer_USSR_1987.jpg) (public domain, own work of Schekinov Alexey Victorovich) |
+| `gauge_hygrometer_barigo.jpg` | a thin needle with a tail, at 7° | [Absorptionshygrometer (Firma Barigo).jpg](https://commons.wikimedia.org/wiki/File:Absorptionshygrometer_(Firma_Barigo).jpg) (CC0, own work of Rhetos) |
+| `gauge_pump_mpa.jpg` | 0–1.6 MPa, a wide counterweight, the needle on its stop at 0 (227°) | [2026-09-30 Велобайк-Бережковская, манометр 01.jpg](https://commons.wikimedia.org/wiki/File:2026-09-30_Велобайк-Бережковская,_манометр_01.jpg) (CC0, own work) |
+
 `lcd.png` is drawn by `tests/displays.py` (our own, no licence questions) and used by the CI smoke
 test for the number reader; the reading tests draw their displays on the fly.
 

@@ -19,7 +19,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from . import imaging
-from .settings import READING
+from .settings import GAUGE, READING
 
 BINS = 100  # positions 0.0-9.9, as the wheel decoder takes them
 NEEDLE_COLOUR = (126, 226, 184)  # the needle drawn on what the reader saw (the app's accent)
@@ -317,6 +317,185 @@ def _pale(dial: Image.Image, ccw: bool, picture: Image.Image) -> Needle:
     end = (centre[0] + math.sin(turn) * reach, centre[1] - math.cos(turn) * reach)
     ImageDraw.Draw(picture).line([centre, end], fill=NEEDLE_COLOUR, width=max(2, size // 40))
     return Needle(round(position, 2), round(certainty, 3), probs / probs.sum(), picture)
+
+
+@dataclass(frozen=True)
+class _Ray:
+    """The best needle a gauge's ink gives: its angle (degrees clockwise from the top), how far its
+    run reaches (``length``, ``end``: shares of the samples), the best run at least
+    ``GAUGE["apart_deg"]`` away (``second``, as a score) and its own score, and the pivot it turns on
+    (pixels from the middle)."""
+
+    angle: float
+    length: float
+    end: float
+    score: float
+    second: float
+    hub: tuple[float, float]
+
+
+def _face(rgb: np.ndarray) -> np.ndarray:
+    """The pixels of a dial's face: inside 0.8 of the circle's radius."""
+    size = rgb.shape[0]
+    radius = size / 2 / READING["dial_margin"]
+    ys, xs = np.mgrid[0:size, 0:size]
+    return np.hypot(xs + 0.5 - size / 2, ys + 0.5 - size / 2) < 0.8 * radius
+
+
+def _gauge_inks(rgb: np.ndarray, colour: tuple[int, int, int] | None) -> list[np.ndarray]:
+    """What may be a gauge's needle, each pixel 0-1, in the order it is tried: with a ``colour``
+    (tapped on the needle), how much nearer to it a pixel is than to the face; without, a red needle
+    first, then anything unlike the face (darker, lighter or redder)."""
+    face = _face(rgb)
+    if colour is not None:
+        f0 = np.median(rgb[face], axis=0)
+        target = np.asarray(colour, dtype=np.float64)
+        near, off = np.linalg.norm(rgb - target, axis=2), np.linalg.norm(rgb - f0, axis=2)
+        apart = max(GAUGE["colour_floor"], float(np.linalg.norm(target - f0)))
+        # Ink within a quarter of the way from the needle's colour to the face's, none from half way:
+        # a black needle is not taken for a red drag pointer that is nearer to it than to a white face.
+        return [np.clip((apart / 2 - near) / (apart / 4), 0, 1) * (near < off)]
+    grey = rgb @ np.array([0.299, 0.587, 0.114])
+    red = rgb[..., 0] - np.maximum(rgb[..., 1], rgb[..., 2])
+    g0 = float(np.median(grey[face]))
+    spread = max(GAUGE["spread_min"], float(np.median(np.abs(grey[face] - g0))) * GAUGE["spread"])
+    unlike = np.clip(np.abs(grey - g0) / spread - 1, 0, 1)
+    redness = np.clip((red - float(np.median(red[face])) - GAUGE["red_contrast"]) / GAUGE["red_scale"], 0, 1)
+    return [redness, np.maximum(unlike, redness)]
+
+
+def _runs(ink: np.ndarray, hubs: np.ndarray, steps: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """For each pivot in ``hubs`` (pixels from the middle) and each of ``steps`` angles: the score,
+    length and end (shares of the samples) of the run of ink from the pivot outwards."""
+    size = ink.shape[0]
+    radius = size / 2 / READING["dial_margin"]
+    n = GAUGE["samples"]
+    theta = np.arange(steps) * 2 * math.pi / steps
+    rs = np.linspace(GAUGE["inner"], GAUGE["outer"], n) * radius
+    x = size / 2 + hubs[:, 0, None, None] + np.sin(theta)[None, :, None] * rs[None, None, :]
+    y = size / 2 + hubs[:, 1, None, None] - np.cos(theta)[None, :, None] * rs[None, None, :]
+    xi = np.clip(np.floor(x).astype(int), 0, size - 1)
+    yi = np.clip(np.floor(y).astype(int), 0, size - 1)
+    samples = ink[yi, xi]
+    # A needle is a few pixels wide: each angle takes the most ink of it and its neighbours.
+    samples = np.maximum(samples, np.maximum(np.roll(samples, 1, axis=1), np.roll(samples, -1, axis=1)))
+    on = samples >= GAUGE["ink"]
+    start_last = int(n * (GAUGE["start_max"] - GAUGE["inner"]) / (GAUGE["outer"] - GAUGE["inner"]))
+    shape = on.shape[:2]
+    started = np.zeros(shape, bool)
+    alive = np.ones(shape, bool)
+    miss = np.zeros(shape, int)
+    begin = np.zeros(shape, int)
+    end = np.zeros(shape, int)
+    for i in range(n):
+        here = on[:, :, i]
+        new = ~started & here & (i <= start_last)
+        begin = np.where(new, i, begin)
+        started |= new
+        miss = np.where(here, 0, miss + 1)
+        alive &= ~started | (miss <= GAUGE["gap"])
+        end = np.where(started & alive & here, i + 1, end)
+    length = np.where(started, end - begin, 0) / n
+    reach = end / n
+    return length + 0.2 * reach, length, reach
+
+
+def _hub_grid(centre: tuple[float, float], reach: float, step: float) -> np.ndarray:
+    ticks = np.arange(-reach, reach + step / 2, step)
+    return np.array([(centre[0] + dx, centre[1] + dy) for dy in ticks for dx in ticks])
+
+
+def _nearest_first(score: np.ndarray, hubs: np.ndarray, radius: float) -> np.ndarray:
+    """``score`` with ties (runs are counted in samples) going to the pivot nearest the middle, where
+    the user put it."""
+    return score - 1e-3 * np.hypot(hubs[:, 0], hubs[:, 1])[:, None] / radius
+
+
+def _best_ray(ink: np.ndarray) -> _Ray:
+    """The longest run of ink from a pivot near the middle: the pivot is looked for on a coarse grid
+    at ``GAUGE["coarse_angles"]`` angles, then on a fine one round the best at ``GAUGE["angles"]``."""
+    radius = ink.shape[0] / 2 / READING["dial_margin"]
+    step = GAUGE["hub_step"] * radius
+    coarse = _hub_grid((0.0, 0.0), GAUGE["hub_reach"] * radius, step)
+    score, _, _ = _runs(ink, coarse, GAUGE["coarse_angles"])
+    h = int(np.unravel_index(int(_nearest_first(score, coarse, radius).argmax()), score.shape)[0])
+    fine = _hub_grid((float(coarse[h][0]), float(coarse[h][1])), step / 2, step / 4)
+    steps = GAUGE["angles"]
+    score, length, reach = _runs(ink, fine, steps)
+    h, k = (int(i) for i in np.unravel_index(int(_nearest_first(score, fine, radius).argmax()), score.shape))
+    row = score[h]
+    best = float(row[k])
+    # The angle: the middle of the angles round the best that score as well (a needle is several wide).
+    offsets = (np.arange(steps) - k + steps // 2) % steps - steps // 2
+    near = (np.abs(offsets) <= steps // 120) & (row >= best - 1e-9)
+    angle = (k + float(offsets[near].mean())) * 360 / steps % 360
+    apart = np.abs(offsets) * 360 / steps > GAUGE["apart_deg"]
+    second = float(row[apart].max()) if apart.any() else 0.0
+    hub = (float(fine[h][0]), float(fine[h][1]))
+    run = (float(reach[h, k] - length[h, k]), float(reach[h, k]))
+    angle = _needle_axis(ink, hub, angle, run)
+    return _Ray(angle, float(length[h, k]), float(reach[h, k]), best, second, hub)
+
+
+def _needle_axis(ink: np.ndarray, hub: tuple[float, float], angle: float, run: tuple[float, float]) -> float:
+    """The needle's own direction: the main axis of the ink along the run that was found (within
+    ``GAUGE["axis_band"]`` of the radius of its ray), so the angle does not depend on where between
+    the needle's sides the pivot was found. ``run``: where it starts and ends, shares of the samples."""
+    size = ink.shape[0]
+    radius = size / 2 / READING["dial_margin"]
+    ys, xs = np.mgrid[0:size, 0:size]
+    dx, dy = xs + 0.5 - size / 2 - hub[0], ys + 0.5 - size / 2 - hub[1]
+    turn = math.radians(angle)
+    ux, uy = math.sin(turn), -math.cos(turn)
+    along, across = dx * ux + dy * uy, dx * -uy + dy * ux
+    span = GAUGE["outer"] - GAUGE["inner"]
+    lo, hi = ((GAUGE["inner"] + share * span) * radius for share in run)
+    band = (along >= lo) & (along <= hi) & (np.abs(across) <= GAUGE["axis_band"] * radius)
+    w = ink * band
+    total = float(w.sum())
+    if total <= 0 or hi - lo < 4:
+        return angle
+    mx, my = float((w * xs).sum()) / total, float((w * ys).sum()) / total
+    cxx = float((w * (xs - mx) ** 2).sum()) / total
+    cyy = float((w * (ys - my) ** 2).sum()) / total
+    cxy = float((w * (xs - mx) * (ys - my)).sum()) / total
+    axis = 0.5 * math.atan2(2 * cxy, cxx - cyy)  # the main axis, either way along it
+    vx, vy = math.cos(axis), math.sin(axis)
+    if vx * ux + vy * uy < 0:
+        vx, vy = -vx, -vy
+    found = math.degrees(math.atan2(vx, -vy)) % 360
+    # Only a correction: an axis far from the ray (ink beside the needle in the band) is not trusted.
+    return found if abs((found - angle + 180) % 360 - 180) <= GAUGE["axis_max_deg"] else angle
+
+
+def read_long_needle(dial: Image.Image, colour: tuple[int, int, int] | None = None, ccw: bool = False) -> Needle:
+    """Read a gauge's needle: ``dial`` is its picture (square, the needle's pivot in the middle and its
+    length 1 / ``READING["dial_margin"]`` of half the size), ``colour`` the needle's colour where the
+    user tapped it (None: a red needle if there is a long one, otherwise anything unlike the face),
+    ``ccw`` a scale that runs anticlockwise. The needle is the longest run of ink from the pivot: print
+    is not joined to it, the ticks lie on the outer ring and a counterweight is short
+    (docs/GAUGE_PLAN.md §2). The position is the needle's angle in tenths of a turn (0.0-9.99)."""
+    rgb = np.asarray(dial.convert("RGB"), dtype=np.float64)
+    picture = dial.convert("RGB").copy()
+    inks = _gauge_inks(rgb, colour)
+    ray = _best_ray(inks[0])
+    if len(inks) > 1 and ray.length < GAUGE["red_length"]:
+        ray = _best_ray(inks[1])
+    if ray.length <= 0 or ray.length < GAUGE["min_length"]:
+        return Needle(None, 0.0, np.full(BINS, 1.0 / BINS), picture)
+    angle = (360 - ray.angle) % 360 if ccw else ray.angle
+    position = angle / 36
+    certainty = max(0.0, min(1.0, 1 - ray.second / ray.score))
+    low, high = READING["dial_sigma_bins"]
+    probs = _peak(position, low + (1 - certainty) * (high - low)) + 1e-4
+    size = picture.width
+    radius = size / 2 / READING["dial_margin"]
+    hub = (size / 2 + ray.hub[0], size / 2 + ray.hub[1])
+    reach = (GAUGE["inner"] + ray.end * (GAUGE["outer"] - GAUGE["inner"])) * radius
+    turn = math.radians(ray.angle)
+    tip = (hub[0] + math.sin(turn) * reach, hub[1] - math.cos(turn) * reach)
+    ImageDraw.Draw(picture).line([hub, tip], fill=NEEDLE_COLOUR, width=max(2, size // 60))
+    return Needle(round(position, 3), round(certainty, 3), probs / probs.sum(), picture)
 
 
 def dial_box(dial: dict, unit: float) -> tuple[float, float, float, float]:

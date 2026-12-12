@@ -100,6 +100,30 @@ needle.
   A camera that is fixed in place, a region that is straightened and the Review answers
   of §6 should do better. No result here comes from a picture the reader was tuned on, except the
   four Commons photos.
+
+**As built** (`dials.read_long_needle`, 2026-12-12; the benchmark is scripts/bench3.py and
+scripts/bench_variant.py in /VisionStateLocal/gauges/). Two changes from the script above made
+the most difference: when several pivots give an equally long run, the one nearest the middle wins
+(runs are counted in samples, so ties are common, and the middle is where the user put the circle);
+and the angle is the main axis of the needle's own ink along the run, not the ray from the pivot found,
+so a pivot found beside the needle's line no longer tilts it.
+
+| 418 keypoint photos | within 3° | within 6° | within 15° | no needle | turned round |
+|---|---|---|---|---|---|
+| auto, circle on the pivot | 57 % | 63 % | 67 % | 9 % | 9 % |
+| tapped colour, circle on the pivot | 69 % | 75 % | 80 % | 4 % | 5 % |
+| tapped colour, circle moved by up to 0.05 of the needle's length | 69 % | 76 % | 80 % | 4 % | — |
+| tapped colour, moved by up to 0.1 | 63 % | 73 % | 79 % | 3 % | — |
+
+- **How sure it is** tells good reads from bad (tapped): of the reads with a certainty of 0.3 or more
+  (77 % of them) 84 % are within 6°; from 0.5 (55 %) 88 %; from 0.7 (31 %) 93 %. A gauge's default
+  threshold belongs near 0.3–0.5, lower than a display's.
+- The ten engine panel gauges: all 60 cuts within about 2° (the two that were off by 7° by eye were
+  the eye's error: the needle as found lies on the needle). The three Commons photos in the tests:
+  within 2–4°. About 80 ms a dial on a desktop CPU (auto tries red first, then anything).
+- Drawn gauges in the tests: within 1.5° round the whole scale on a white face with a black needle and
+  counterweight and on a black face with a red needle under a hub cap, within 2° with the circle 0.1
+  off the pivot, and a tapped black needle read past a red drag pointer.
 - **The reader we have is not replaced:** on the 72 real dials of `tests/assets/meter_readings`
   the long path differs from it on 30 (no pale-pointer path, wide pointers, dim red needles), and on
   the US gas meter's test dials (`gas_test_dials.jpg`) the reader we have is the better one.
@@ -212,7 +236,7 @@ change that is sent, the change that starts a burst, and the most items a sensor
 
 | Step | What | Status |
 |---|---|---|
-| 1 | The long-needle path in `dials.py` (auto and a tapped colour); a local benchmark on Open Analog Gauge Keypoints; drawn gauges and engine panels in `tests/displays.py`; CC0 and public-domain photos in the tests; the real dials read as before | planned |
+| 1 | The long-needle path in `dials.py` (auto and a tapped colour); a local benchmark on Open Analog Gauge Keypoints; drawn gauges in `tests/displays.py`; CC0 and public-domain photos in the tests; the reader we have untouched | **built** (`tests/test_gauges.py`) |
 | 2 | Items ([`READINGS_PLAN.md`](READINGS_PLAN.md) steps 1–2) | planned |
 | 3 | The gauge item: the scale (marks, off the scale, the change that is sent, bursts), `pressure`, `humidity` and `voltage`, gauges, marks and the tapped colour in `DialsEditor`; the fake camera's gauges and engine panel (`scripts/fake_camera.py`); e2e on desktop, Pixel and iPhone | planned |
 | 4 | Tried on real gauges (the maintainer's, a user's), by day and at night | planned |

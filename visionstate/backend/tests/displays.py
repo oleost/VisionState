@@ -2,7 +2,8 @@
 
 ``render("74590", "lcd")`` draws dark digits on a light LCD; ``"led"`` draws lit segments on a
 dark panel. Unlit segments stay faintly visible, like on real displays.
-``render_counter(89939.5)`` draws a mechanical counter with rolling digit wheels.
+``render_counter(89939.5)`` draws a mechanical counter with rolling digit wheels; ``render_gauge(300)``
+a round gauge with its needle at 300°.
 """
 
 import math
@@ -404,3 +405,97 @@ def render_test_dial(
     hub = radius * 0.13
     draw.ellipse((c - hub, c - hub, c + hub, c + hub), fill=black)
     return image
+
+
+# Gauges (dials.read_long_needle): face, print and needle colour per style; the scale runs 270° from
+# GAUGE_SWEEP[0] (lower left) clockwise; the needle's length is GAUGE_NEEDLE of the face's radius.
+GAUGE_STYLES = {
+    "white": ((240, 238, 232), (25, 25, 28), (20, 20, 24)),  # home and industry: a black needle
+    "engine": ((18, 18, 20), (236, 236, 236), (215, 35, 30)),  # an engine panel: a red needle, a hub cap
+}
+GAUGE_SWEEP = (225.0, 495.0)
+GAUGE_NEEDLE = 0.78
+GAUGE_DRAG = (200, 30, 30)
+
+
+def render_gauge(
+    angle: float, style: str = "white", size: int = 360, drag: float | None = None, ccw: bool = False
+) -> Image.Image:
+    """A round gauge, its pivot in the middle of the picture: a scale of 270° with ticks and the
+    numbers 0-10, and its needle at ``angle`` (degrees clockwise from the top; anticlockwise with
+    ``ccw``, and the scale with it). "white": black print and a black needle with a counterweight on
+    a white face; "engine": white print and a red needle whose root hides under a large dark hub cap,
+    on a black face. ``drag``: a red drag pointer at that angle, thinner than the needle and as
+    long."""
+    face, ink, needle = GAUGE_STYLES[style]
+    image = Image.new("RGB", (size, size), (120, 124, 128))
+    draw = ImageDraw.Draw(image)
+    c, radius = size / 2, size * 0.46
+    sign = -1 if ccw else 1
+    draw.ellipse((c - radius, c - radius, c + radius, c + radius), fill=face, outline=(60, 60, 64), width=4)
+    font = ImageFont.load_default(max(12, size // 16))
+    start, end = GAUGE_SWEEP
+    for k in range(51):
+        a = math.radians(sign * (start + (end - start) * k / 50))
+        inner = radius * (0.82 if k % 5 == 0 else 0.88)
+        draw.line(
+            [
+                (c + math.sin(a) * inner, c - math.cos(a) * inner),
+                (c + math.sin(a) * radius * 0.95, c - math.cos(a) * radius * 0.95),
+            ],
+            fill=ink,
+            width=3 if k % 5 == 0 else 1,
+        )
+        if k % 5 == 0:
+            draw.text(
+                (c + math.sin(a) * radius * 0.66, c - math.cos(a) * radius * 0.66),
+                str(k // 5),
+                fill=ink,
+                font=font,
+                anchor="mm",
+            )
+    draw.text((c, c + radius * 0.45), "bar", fill=ink, font=font, anchor="mm")
+
+    def pointer(at: float, colour: tuple[int, int, int], width: float, tail: float) -> None:
+        a = math.radians(sign * at)
+        ux, uy = math.sin(a), -math.cos(a)
+        px, py = -uy, ux
+
+        def point(along: float, across: float) -> tuple[float, float]:
+            return c + (ux * along + px * across) * radius, c + (uy * along + py * across) * radius
+
+        tip = GAUGE_NEEDLE
+        draw.polygon(
+            [
+                point(tip, 0),
+                point(0.1, width),
+                point(-tail, width * 1.6),
+                point(-tail, -width * 1.6),
+                point(0.1, -width),
+            ],
+            fill=colour,
+        )
+
+    if drag is not None:
+        pointer(drag, GAUGE_DRAG, 0.012, 0.05)
+    if style == "engine":
+        pointer(angle, needle, 0.022, 0.1)
+        cap = radius * 0.3
+        draw.ellipse((c - cap, c - cap, c + cap, c + cap), fill=(42, 42, 46))
+    else:
+        pointer(angle, needle, 0.02, 0.25)
+        hub = radius * 0.06
+        draw.ellipse((c - hub, c - hub, c + hub, c + hub), fill=needle)
+    return image
+
+
+def gauge_cut(image: Image.Image, off: tuple[float, float] = (0.0, 0.0)) -> Image.Image:
+    """A drawn gauge cut as a gauge item is (dials.read_long_needle): a square round the circle on the
+    pivot whose radius is a little longer than the needle, ``off`` moving the circle by shares of
+    that radius."""
+    from visionstate.settings import GAUGE, READING
+
+    c, radius = image.width / 2, image.width * 0.46 * GAUGE_NEEDLE * 1.05
+    x, y = c + off[0] * radius, c + off[1] * radius
+    m = radius * READING["dial_margin"]
+    return image.crop((round(x - m), round(y - m), round(x + m), round(y + m))).resize((GAUGE["size"],) * 2)
