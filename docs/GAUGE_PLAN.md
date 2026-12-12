@@ -23,8 +23,7 @@ the water in a well) might be solved by a float gauge if the well has one.
 - The needle's colour as a setting, "probably": find out which colours are usual (§2).
 - What other programs do (§2); and many more pictures than the first dozen (§2).
 
-**Proposed here** (not asked for; each for the maintainer to decide): how several gauges live in
-one sensor (§3), the long-needle path in the needle reader, the needle's colour taken from a tap on
+**Proposed here** (not asked for; each for the maintainer to decide): the long-needle path in the needle reader, the needle's colour taken from a tap on
 the needle, the outputs, and the order of §7.
 
 ## 2. What we learned
@@ -154,9 +153,9 @@ licence allows it, with its source listed.
 **Decided by the maintainer:**
 
 1. **Several gauges in one picture, from the start**, and several *types* in one picture (an engine
-   panel's gauges with its hour meter's display): a reading sensor reads a list of **items**, a gauge
-   is an item type. How items work for every type, and what happens to sensors released before:
-   [`READINGS_PLAN.md`](READINGS_PLAN.md). (One sensor per gauge is not taken.)
+   panel's gauges with its hour meter's display). First built as items of one reading sensor; changed
+   the same day: **a sensor per gauge**, the sensors on one camera sharing their pictures and light
+   ([`READINGS_PLAN.md`](READINGS_PLAN.md)).
 2. **The scale is set by pointing at its marks.** On the straightened picture (shown large, with
    each needle as found), the user taps the first and the last mark of a gauge's scale and types
    their values (0 and 4 bar; E and F as 0 and 100 %). More marks are optional and make an uneven
@@ -173,10 +172,11 @@ licence allows it, with its source listed.
 
 **Chosen by Claude, as the maintainer asked ("judge what is best"), 2026-12-12:**
 
-- **A gauge is an item type** of [`READINGS_PLAN.md`](READINGS_PLAN.md): *+ Gauge* beside *+ Display*,
-  *+ Counter* and *+ Turning dial*. Its place is a circle in the sensor's plane centred on the
-  needle's **pivot**, its radius the needle's length (as a counter's pointer dials, `dials.dial_box`),
-  placed and sized in the shared `DialsEditor`, where its marks are tapped too.
+- **A gauge is a type of reading sensor** (display `gauge`), beside a digital display, a mechanical
+  counter and a turning dial. Its place is a circle in the plane of the sensor's region centred on the
+  needle's **pivot**, its radius the needle's length (as a counter's pointer dials, `dials.dial_box`);
+  without one, the circle inside the region. It is placed and sized in `GaugeEditor`, where its marks
+  and the needle's colour are tapped too.
 - **A gauge's settings:** the marks of its scale, unit, device class and decimals, the needle's
   colour, and the change that is sent. Its value entity has the gauge's unit and device class
   (`pressure`, `temperature`, `humidity`, `voltage`, or none for rpm and fuel in %).
@@ -200,10 +200,11 @@ licence allows it, with its source listed.
 
 ## 4. Settings
 
-A gauge item's settings ([`READINGS_PLAN.md`](READINGS_PLAN.md) §3, carried by export, import and
-backup): its circle, marks, unit, device class, decimals, needle colour and the change that is sent. Tunables in a new block of `settings.py`: the cut size (192), the ray's
+A gauge's settings (`settings.READING_DEFAULTS["gauge"]`, carried by export, import and backup): its
+circle, marks, unit, device class, decimals, needle colour and the change that is sent. Tunables in a new block of `settings.py`: the cut size (192), the ray's
 reach, how far the hub is searched, how far below the first mark still counts as it, the default
-change that is sent, the change that starts a burst, and the most items a sensor may have.
+change that is sent, and the threshold a new gauge sensor starts with (a gauge's certainty runs lower than a display's
+confidence).
 
 ## 5. Improvements to what exists, found on the way
 
@@ -213,8 +214,8 @@ change that is sent, the change that starts a burst, and the most items a sensor
   stay without a device class (Home Assistant would refuse the entity), or the UI offers to report
   an MPa scale in bar or kPa.
 - **A sweep hand for turning dials** through the long-needle path (§3), once there is a picture to try.
-- **Several readings in one picture** for every type, not only gauges:
-  [`READINGS_PLAN.md`](READINGS_PLAN.md).
+- **Several readings in one picture** for every type, not only gauges: a sensor each, sharing the
+  camera's pictures and light ([`READINGS_PLAN.md`](READINGS_PLAN.md)).
 - The reader we have stays the one for the small dials of water and gas meters (§2).
 
 ## 6. Later (not planned)
@@ -237,8 +238,8 @@ change that is sent, the change that starts a burst, and the most items a sensor
 | Step | What | Status |
 |---|---|---|
 | 1 | The long-needle path in `dials.py` (auto and a tapped colour); a local benchmark on Open Analog Gauge Keypoints; drawn gauges in `tests/displays.py`; CC0 and public-domain photos in the tests; the reader we have untouched | **built** (`tests/test_gauges.py`) |
-| 2 | Items ([`READINGS_PLAN.md`](READINGS_PLAN.md) §8) | **built** |
-| 3 | The gauge item: the scale (marks, off the scale, the change that is sent), `pressure`, `humidity` and `voltage`, gauges, marks and the tapped colour placed on the straightened picture (`ItemsEditor`, not `DialsEditor`: boxes too); the fake camera's gauge and engine panel (`scripts/fake_camera.py`); e2e on desktop, Pixel and iPhone | **built** |
+| 2 | Items ([`READINGS_PLAN.md`](READINGS_PLAN.md)) | built, then **dropped**: a sensor per gauge |
+| 3 | The gauge as a reading sensor: the scale (marks, off the scale, the change that is sent), `pressure`, `humidity` and `voltage`, its circle, marks and the tapped colour placed on the straightened picture (`GaugeEditor`); the fake camera's gauge and engine panel (`scripts/fake_camera.py`); e2e on desktop, Pixel and iPhone | **built** |
 | 3b | Bursts on a pressure surge, a drag pointer's highest value | later |
 | 4 | Tried on real gauges (the maintainer's, a user's), by day and at night | planned |
 

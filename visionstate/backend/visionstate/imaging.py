@@ -477,12 +477,6 @@ class Plane:
         )
         return image.transform(size, Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BICUBIC)
 
-    def to_image(self, u: float, v: float) -> tuple[float, float]:
-        """A point of the plane (pixels) in the image (pixels)."""
-        a, b, c, d, e, f, g, h = self.coeffs
-        w = g * u + h * v + 1
-        return (a * u + b * v + c) / w, (d * u + e * v + f) / w
-
     def from_image(self, x: float, y: float) -> tuple[float, float]:
         """A point of the image (pixels) in the plane (pixels)."""
         a, b, c, d, e, f, g, h = self.coeffs

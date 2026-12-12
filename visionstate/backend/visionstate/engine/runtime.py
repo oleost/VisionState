@@ -253,6 +253,7 @@ class Runtime(BenchmarkMixin, HistoryMixin, RemindersMixin):
         self._taught_generation.pop(sensor_id, None)
         self.live.pop(sensor_id, None)  # after its loop ended: a check's last step lets go of its light
         self._camera_of.pop(sensor_id, None)
+        self._light_delay_of.pop(sensor_id, None)
         self.sound_heads.pop(sensor_id, None)
         self.sound_room.pop(sensor_id, None)
         room_path(self.settings.heads_dir, sensor_id).unlink(missing_ok=True)

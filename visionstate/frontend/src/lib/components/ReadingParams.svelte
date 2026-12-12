@@ -1,6 +1,5 @@
 <script lang="ts">
-  // When a reading sensor (or one of its items: no debounce of its own) accepts a value. Limits come from the
-  // backend config.
+  // When a reading sensor accepts a value. Limits come from the backend config.
   import { app } from '../app.svelte';
   import type { ChangeLimit, CounterLimit, ReadingMode } from '../types';
 
@@ -21,8 +20,7 @@
     limit = null,
   }: {
     threshold: number;
-    /** The sensor's (an item has none of its own: not shown). */
-    debounce?: number;
+    debounce: number;
     maxStep: number;
     changeLimit: ChangeLimit;
     maxRate: number;
@@ -90,7 +88,7 @@
         /> % sure</span
       >
     </label>
-    {#if !flow && debounce !== undefined}
+    {#if !flow}
     <label class="line">
       <span>Publish a new value after this many equal readings in a row</span>
       <span class="row"

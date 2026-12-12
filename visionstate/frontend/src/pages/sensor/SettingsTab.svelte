@@ -8,7 +8,7 @@
   import ConfirmButton from '../../lib/components/ConfirmButton.svelte';
   import CounterDialsSwitch from '../../lib/components/CounterDialsSwitch.svelte';
   import DialsEditor from '../../lib/components/DialsEditor.svelte';
-  import ItemsEditor from '../../lib/components/ItemsEditor.svelte';
+  import GaugeEditor from '../../lib/components/GaugeEditor.svelte';
   import RegionButtons from '../../lib/components/RegionButtons.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import LightEditor from '../../lib/components/LightEditor.svelte';
@@ -76,7 +76,7 @@
     !!sensor.objects && (taughtCount > 0 || sensor.objects.custom.some((l) => !l.face && !l.car)),
   );
   const readingSensor = isReadingSensor(initial);
-  const { value: _v, last: _l, has_image: _h, limit: _lim, camera_changed: _cc, item_states: _is, ...initialReading } = initial.reading ?? ({} as NonNullable<typeof initial.reading>);
+  const { value: _v, last: _l, has_image: _h, limit: _lim, camera_changed: _cc, ...initialReading } = initial.reading ?? ({} as NonNullable<typeof initial.reading>);
   let reading = $state({ ...app.config!.reading_defaults, ...initialReading });
   const soundSensor = isSoundSensor(initial);
   const { custom: _sc, live: _sl, levels: _sv, line: _sn, analysed: _sa, stream: _ss, ...initialSound } =
@@ -89,10 +89,7 @@
   // does not put the old one back; the faces card, which keeps its own copy, is drawn again.
   let facesVersion = $state(0);
   function adviceApplied(key: string, value: number) {
-    const setItem = <T extends { key: string; threshold?: number | null }>(items: T[]) =>
-      items.map((i) => (i.key === key.slice('item:'.length) ? { ...i, threshold: value } : i));
     if (key === 'threshold') threshold = value;
-    else if (key.startsWith('item:')) reading.items = setItem(reading.items);
     else if (key.startsWith('sound:')) {
       sound.thresholds = { ...sound.thresholds, [key.slice('sound:'.length)]: value };
       thresholdsBefore[key.slice('sound:'.length)] = value;
@@ -103,7 +100,6 @@
     if (was) {
       const sub = key.split(':')[1];
       if (key === 'threshold') was.threshold = value;
-      else if (key.startsWith('item:')) was.reading = { ...was.reading, items: setItem(was.reading.items) };
       else if (key.startsWith('sound:')) was.sound = { ...was.sound, thresholds: { ...was.sound.thresholds, [sub]: value } };
       else if (key === 'teach:match_similarity') was.objects = { ...was.objects, teach: { ...was.objects.teach, match_similarity: value } };
       saved = JSON.stringify(was);
@@ -125,11 +121,12 @@
   // A counter read by a wheel reader: its pointer dials, placed on a fresh frame's meter face (read with
   // the settings being edited, so it shows what they would read).
   const canDial = $derived(readingSensor && reading.display === 'counter' && reading.counter_reader === 'wheels');
-  let editing = $state<'counter' | 'dials' | 'items'>('counter');
+  let editing = $state<'counter' | 'dials' | 'gauge'>('counter');
   const editingDials = $derived(canDial && editing === 'dials');
-  // Its own gauge and further items (gauges, displays) are placed on the same face.
-  const editingItems = $derived(readingSensor && editing === 'items');
-  const placing = $derived(editingDials || editingItems);
+  // A gauge sensor's gauge is placed on the same face.
+  const isGauge = $derived(readingSensor && reading.display === 'gauge');
+  const editingGauge = $derived(isGauge && editing === 'gauge');
+  const placing = $derived(editingDials || editingGauge);
   let dialPreview = $state<ReadPreview | null>(null);
   let dialBusy = $state(false);
   let dialError = $state('');
@@ -144,18 +141,18 @@
       dialBusy = false;
     }
   }
-  // Each time the picture turns to the dials or items: the region may have changed since.
+  // Each time the picture turns to the dials or the gauge: the region may have changed since.
   $effect(() => {
     if (placing) untrack(readDials);
   });
-  // Items moved or set up otherwise: read again shortly, so each shows what it would read.
-  let itemsTimer: ReturnType<typeof setTimeout> | undefined;
+  // The gauge moved or set up otherwise: read again shortly, so it shows what it would read.
+  let gaugeTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    const snapshot = JSON.stringify([reading.items, reading.gauge]);
-    if (!editingItems) return;
-    clearTimeout(itemsTimer);
-    itemsTimer = setTimeout(() => snapshot && untrack(readDials), 700);
-    return () => clearTimeout(itemsTimer);
+    const snapshot = JSON.stringify(reading.gauge);
+    if (!editingGauge) return;
+    clearTimeout(gaugeTimer);
+    gaugeTimer = setTimeout(() => snapshot && untrack(readDials), 700);
+    return () => clearTimeout(gaugeTimer);
   });
   const labels = $derived(SETTINGS_SECTION_LABELS[sensor.kind]);
   const sections = $derived(SETTINGS_SECTIONS.filter((id) => labels[id]));
@@ -317,19 +314,12 @@
             {/if}
           </span>
         </div>
-        {#if readingSensor}
-          <CounterDialsSwitch bind:editing dials={reading.dials.length} {canDial} items={reading.items.length}
-            gauge={reading.display === 'gauge'} counter={reading.display === 'counter'} />
-        {/if}
-        {#if editingItems}
-          <div class="col" data-testid="items-card">
-            <p class="small muted">
-              More gauges and displays in the same picture, each with its own entity in Home Assistant{reading.display === 'gauge'
-                ? ", and this sensor's own gauge"
-                : ''}. The picture is straightened the way the region is read.
-            </p>
+        {#if canDial || isGauge}<CounterDialsSwitch bind:editing dials={reading.dials.length} gauge={isGauge} />{/if}
+        {#if editingGauge}
+          <div class="col" data-testid="gauge-card">
+            <p class="small muted">The picture is straightened the way the region is read.</p>
             {#if dialError}<p class="notice danger small">{dialError}</p>{/if}
-            <ItemsEditor preview={dialPreview} bind:reading {sourceType} {source} {threshold} intervalS={interval_s} />
+            <GaugeEditor preview={dialPreview} bind:gauge={reading.gauge} />
           </div>
         {:else if editingDials}
           <div class="col" data-testid="dials-card">

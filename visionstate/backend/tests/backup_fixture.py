@@ -42,8 +42,6 @@ def populate(settings) -> dict:  # noqa: ANN001
     from visionstate.db import (
         Database,
         Face,
-        ItemStat,
-        ItemWatch,
         ModelInfo,
         Person,
         Prediction,
@@ -81,21 +79,7 @@ def populate(settings) -> dict:  # noqa: ANN001
                 name="Water meter",
                 kind="reading",
                 source="http://cam.local/meter.jpg?user=me&password=pw",
-                reading={
-                    "mode": "counter",
-                    "display": "counter",
-                    "digits": 7,
-                    "decimals": 3,
-                    "items": [
-                        {
-                            "key": "flow",
-                            "name": "Flow",
-                            "mode": "flow",
-                            "display": "dial",
-                            "box": {"x": 0.5, "y": 1.2, "w": 1.0, "h": 1.0},
-                        }
-                    ],
-                },
+                reading={"mode": "counter", "display": "counter", "digits": 7, "decimals": 3},
                 **common,
             )
             alarm = Sensor(
@@ -174,10 +158,6 @@ def populate(settings) -> dict:  # noqa: ANN001
                 )
             s.add(ReadingStat(sensor_id=meter.id, day="2026-10-01", reads=10, accepted=9, rejected={"too_high": 1}))
             s.add(ReadingWatch(sensor_id=meter.id, value="89939.512", seen_at=1.0, accepted_at=1.0))
-            s.add(
-                ItemStat(sensor_id=meter.id, key="flow", day="2026-10-01", reads=10, accepted=8, rejected={"jumped": 2})
-            )
-            s.add(ItemWatch(sensor_id=meter.id, key="flow", value="0", seen_at=1.0, accepted_at=1.0))
             s.add(ModelInfo(sensor_id=door.id, backbone="test", n_samples=4))
             ids = {"door": door.id, "drive": drive.id, "meter": meter.id, "alarm": alarm.id}
         db.set_setting("storage", {"history_days": 9})

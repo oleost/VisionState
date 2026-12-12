@@ -10,17 +10,14 @@
   import { COUNTER_READER_INFO, GAUGE_NEW, GAUGE_UNITS, READING_DISPLAY_INFO, READING_MODE_INFO, READING_TYPE_INFO, READING_TYPE_MODES, UNIT_DEVICE_CLASS } from '../ui';
   import WheelCropPreview from './WheelCropPreview.svelte';
 
-  // seen: the text the reader last saw (a test read), to suggest the number of decimals. item: an item of a
-  // reading sensor (docs/READINGS_PLAN.md §8): placed by its box, and never a time left.
+  // seen: the text the reader last saw (a test read), to suggest the number of decimals.
   let {
-    value = $bindable(), seen = null, sourceType, source, roi, item = false,
-  }: { value: Omit<ReadingSettings, 'items'>; seen?: string | null; sourceType: string; source: string; roi: Roi | null; item?: boolean } = $props();
+    value = $bindable(), seen = null, sourceType, source, roi,
+  }: { value: ReadingSettings; seen?: string | null; sourceType: string; source: string; roi: Roi | null } = $props();
 
   const type = $derived(readingType(value));
   const types = Object.keys(READING_TYPE_INFO) as ReadingType[];
-  const modes = $derived(
-    (app.config?.reading_modes ?? []).filter((m) => READING_TYPE_MODES[type].includes(m) && !(item && m === 'time_left')),
-  );
+  const modes = $derived((app.config?.reading_modes ?? []).filter((m) => READING_TYPE_MODES[type].includes(m)));
   // The display details of a digital display; a mechanical counter and a turning dial are chosen as the type above.
   const displays = $derived((app.config?.reading_displays ?? []).filter((d) => d !== 'counter' && d !== 'dial' && d !== 'gauge'));
   const perTurnLimits = $derived(app.config?.reading_limits.per_turn ?? [1e-6, 1e6]);
@@ -202,9 +199,7 @@
   </div>
   {/if}
 
-  {#if type === 'dial' && item}
-    <p class="small muted">Put its square round the whole dial. It counts how far the needle turned at every check.</p>
-  {:else if type === 'dial'}
+  {#if type === 'dial'}
     <p class="small muted">
       Draw the region round the whole dial. It reads where the needle points at every check and counts how far it
       turned, so it checks every few seconds while the dial turns.
@@ -257,11 +252,9 @@
 
   {#if type === 'dial'}
     <!-- nothing more: the needle is read without a reader to choose -->
-  {:else if type === 'gauge' && item}
-    <p class="small muted">Put its circle on the needle's pivot, as wide as the needle is long, and tap the marks of its scale below.</p>
   {:else if type === 'gauge'}
     <p class="small muted">
-      Draw the region round the gauge, then place it on the picture under <em>Gauge &amp; items</em>: put the circle on the
+      Draw the region round the gauge, then place it on the picture under <em>Gauge</em>: put the circle on the
       needle's pivot, as wide as the needle is long, and tap the first and the last mark of its scale.
     </p>
   {:else if type === 'display'}
@@ -317,12 +310,10 @@
         </div>
       </details>
     {/if}
-    {#if !item}
-      <p class="small muted">
-        A counter that reads lower than before is rejected; under <em>Sensor output</em> you can also limit how much it
-        may change at once.
-      </p>
-    {/if}
+    <p class="small muted">
+      A counter that reads lower than before is rejected; under <em>Sensor output</em> you can also limit how much it
+      may change at once.
+    </p>
   {/if}
 </div>
 

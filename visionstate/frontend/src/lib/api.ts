@@ -231,7 +231,6 @@ export const api = {
     }),
   /** The image the reader saw in the last check; `at` busts the browser cache per check. */
   readingImageUrl: (id: number, at: number) => `${BASE}sensors/${id}/reading/image?${qs({ t: at })}`,
-  itemImageUrl: (id: number, key: string, at: number) => `${BASE}sensors/${id}/reading/items/${encodeURIComponent(key)}/image?${qs({ t: at })}`,
   /** The exact frame a check analysed (while cached); stable URL, so the browser can cache it. */
   analysedFrameUrl: (id: number, frameId: string) => `${BASE}sensors/${id}/frame?${qs({ frame_id: frameId })}`,
   capture: (id: number, stateKey: string, frameId: string | null) =>
@@ -321,16 +320,14 @@ export const api = {
   /** A reading: did the reader read the right number? `value` = the right one, when it misread. */
   verifyReading: (predictionId: number, action: 'read_ok' | 'misread' | 'skip', value?: string) =>
     request(`review/${predictionId}`, send('POST', { action, value: value || null })),
-  /** item: of one of its items (its key) instead of the sensor's own reading. */
-  readingQuality: (id: number, item = 'reading') => request<ReadingQuality>(`sensors/${id}/reading-quality?${qs({ item })}`),
+  readingQuality: (id: number) => request<ReadingQuality>(`sensors/${id}/reading-quality`),
   /** ZIP of the readings to share (checked, then accepted ones nobody checked; only the region of
    * each), small enough for GitHub; `meter` = what the user says the meter is. */
   /** onlyNew: only the readings not exported before, or answered since. */
-  readingExportUrl: (id: number, meter = '', onlyNew = false, item = 'reading') => {
+  readingExportUrl: (id: number, meter = '', onlyNew = false) => {
     const query = new URLSearchParams();
     if (meter.trim()) query.set('meter', meter.trim());
     if (onlyNew) query.set('new', 'true');
-    if (item !== 'reading') query.set('item', item);
     return `${BASE}sensors/${id}/reading-export${query.toString() ? `?${query}` : ''}`;
   },
 

@@ -16,7 +16,7 @@ from ..db import Prediction
 from ..mqtt import topics
 from ..redact import redact
 from ..settings import ESPHOME, PLATES, RUNTIME, UNKNOWN_STATE, VEHICLE_CLASSES, camera_settings
-from ..shared_frames import SharedFrame
+from ..shared_frames import SharedFrame, frozen
 from ..sources import Scan, SourceError
 from .base import RuntimeBase
 from .logic import burst_until, in_burst, next_check_at, percent, review_reason, trigger_for_ha
@@ -94,19 +94,34 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         timeout = max(0.05, due_at - time.time()) if cfg.enabled else cfg.interval_s
         return None if math.isinf(timeout) else timeout  # no regular check: sleep until woken
 
+    @staticmethod
+    def _light_of(cfg: SensorConfig) -> tuple | None:
+        """The sensor's light as far as sharing a picture taken in it goes: the same light, switched on
+        when it is (always or when dark) and as bright (an ESP32 camera's flash). None: no light."""
+        t = cfg.triggers
+        return (t["light_entity"], t["light_when"], t["flash_level"]) if t["light_entity"] else None
+
     def _note_camera(self, cfg: SensorConfig, live: LiveState) -> None:
-        """Whether this sensor shares its camera with another, at every pass. A sensor with a light
-        does not: its frames are taken in the light, a frame without it would be no baseline. Nor
-        does one that keeps its stream open (keeps_stream: faces or plates): its own grabs look
-        between the checks, a shared frame would leave its looks out. One alone on its camera takes
-        its frames and keeps its moments as if nothing was shared."""
-        key = (cfg.source_type, cfg.source)
-        if cfg.enabled and not cfg.triggers["light_entity"] and not self.keeps_stream(cfg):
+        """Whether this sensor shares its pictures with another, at every pass: with those on its camera
+        without a light, or with those on its camera with the same light (``_light_of``: one picture
+        taken in it, ``_grab_in_its_light``). One that keeps its stream open (keeps_stream: faces or
+        plates) does not: its own grabs look between the checks, a shared frame would leave its looks
+        out. One alone takes its frames and keeps its moments as if nothing was shared."""
+        key = (cfg.source_type, cfg.source, self._light_of(cfg))
+        if cfg.enabled and not self.keeps_stream(cfg):
             self._camera_of[cfg.id] = key
+            self._light_delay_of[cfg.id] = cfg.triggers["light_delay_s"]
         else:
             self._camera_of.pop(cfg.id, None)
+            self._light_delay_of.pop(cfg.id, None)
         users = sum(camera == key for camera in self._camera_of.values())
         live.shares_camera = cfg.id in self._camera_of and users > 1
+
+    def _shared_light_delay(self, cfg: SensorConfig) -> float:
+        """How long the light is given before the picture: the longest of the sensors sharing it."""
+        key = self._camera_of.get(cfg.id)
+        delays = [self._light_delay_of.get(i, 0.0) for i, k in self._camera_of.items() if k == key]
+        return max([cfg.triggers["light_delay_s"], *delays])
 
     async def _paused_for_benchmark(self, cfg: SensorConfig) -> None:
         """A sensor during the speed test: no checks; a sound sensor lets go of its stream."""
@@ -139,26 +154,28 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         self._own_flashes[(entity, host)] = (own, time.time())
         return own
 
-    async def _grab_flashed(self, cfg: SensorConfig, only_dark: bool) -> tuple[str, bytes, bool]:
-        """A frame from the camera with its own flash; ``only_dark``: the camera switches it on only
-        when the picture it keeps ready is dark (it looks all the time). Whether it was lit."""
+    async def _grab_flashed(self, cfg: SensorConfig, only_dark: bool, delay: float) -> tuple[bytes, bool]:
+        """A frame from the camera with its own flash, on ``delay`` seconds before it; ``only_dark``: the
+        camera switches it on only when the picture it keeps ready is dark (it looks all the time).
+        Whether it was lit."""
         timing.captured()
         with timing.step("grab"):
-            flash_ms = round(min(cfg.triggers["light_delay_s"], ESPHOME["flash_max_s"]) * 1000)  # the camera's limit
+            flash_ms = round(min(delay, ESPHOME["flash_max_s"]) * 1000)  # the camera's limit
             dark = RUNTIME["light_dark_below"] if only_dark else None
             data = await self.grabber.grab(
                 cfg.source_type, cfg.source, flash_ms, dark, self.camera_for(cfg), cfg.triggers["flash_level"]
             )
         lit = self.camera_uses.flashed.get(cfg.source, True) if only_dark else True
-        return self.live_state(cfg.id).remember(data), data, lit
+        return data, lit
 
-    async def _grab_lit(self, cfg: SensorConfig) -> tuple[str, bytes] | None:
-        """A frame taken in the sensor's light: by its camera's own flash, or with the light switched
-        on through Home Assistant. None when that light could not be switched on."""
+    async def _grab_lit(self, cfg: SensorConfig, delay: float) -> bytes | None:
+        """A frame taken in the sensor's light, ``delay`` seconds after it came on: by its camera's own
+        flash, or with the light switched on through Home Assistant. None when that light could not be
+        switched on."""
         if await self._own_flash(cfg):
-            frame_id, data, _ = await self._grab_flashed(cfg, only_dark=False)
-            return frame_id, data
-        wait = await self._light_before(cfg)
+            data, _ = await self._grab_flashed(cfg, only_dark=False, delay=delay)
+            return data
+        wait = await self._light_before(cfg, delay)
         try:
             if wait is None:
                 return None
@@ -166,7 +183,45 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         finally:
             self._light_after(cfg)
 
-    async def _light_before(self, cfg: SensorConfig) -> float | None:
+    async def _capture_in_light(self, cfg: SensorConfig, delay: float) -> tuple[SharedFrame, bool] | None:
+        """The picture a check of a sensor with a light takes, and whether it was lit: in the light; with
+        light only when dark, without it while the picture is light enough (decoded here to tell). None
+        when the light could not be switched on."""
+        taken_at = time.time()
+        if cfg.triggers["light_when"] == "dark" and await self._own_flash(cfg):
+            # The camera's own flash only when it is dark: the camera decides from what it sees.
+            data, lit = await self._grab_flashed(cfg, only_dark=True, delay=delay)
+            return SharedFrame(data, imaging.decode, taken_at), lit
+        if cfg.triggers["light_when"] == "dark":
+            # Another light only when it is dark: a frame without it first.
+            data = await self._fetch(cfg)
+            with timing.step("decode"):
+                image = await asyncio.to_thread(imaging.decode, data)
+            if imaging.brightness(image) >= RUNTIME["light_dark_below"]:
+                return SharedFrame(data, lambda _: image, taken_at), False
+            taken_at = time.time()
+            lit_data = await self._grab_lit(cfg, delay)
+            if lit_data is None:  # the light could not be switched on: the frame without it
+                return SharedFrame(data, lambda _: image, taken_at), False
+            return SharedFrame(lit_data, imaging.decode, taken_at), True
+        lit_data = await self._grab_lit(cfg, delay)
+        return None if lit_data is None else (SharedFrame(lit_data, imaging.decode, taken_at), True)
+
+    async def _grab_in_its_light(self, cfg: SensorConfig) -> tuple[SharedFrame, bool] | None:
+        """``_capture_in_light``, together with the other sensors on the camera with the same light asking
+        now: the light switched on once, given the longest delay of them, one picture decoded once."""
+        live = self.live_state(cfg.id)
+        if not live.shares_camera:
+            return await self._capture_in_light(cfg, cfg.triggers["light_delay_s"])
+        delay = self._shared_light_delay(cfg)
+        key = ("light", cfg.source_type, cfg.source, self._light_of(cfg), frozen(self.camera_for(cfg)))
+        got = await self.shared_frames.together(key, lambda: self._capture_in_light(cfg, delay))
+        check = timing.current()
+        if got is not None and check is not None:
+            check.captured_at = got[0].taken_at
+        return got
+
+    async def _light_before(self, cfg: SensorConfig, delay: float) -> float | None:
         """Hold the sensor's light on for a check (see lights.py).
 
         Returns the seconds until it is bright, or None without a light (or when it could not be
@@ -186,9 +241,9 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
             live.light_error, live.light_error_entity = light.error, entity
             return None
         live.light_error = ""
-        return self.lights.wait_s(entity, cfg.triggers["light_delay_s"]) or 0.0
+        return self.lights.wait_s(entity, delay) or 0.0
 
-    async def _grab_in_light(self, cfg: SensorConfig, wait: float) -> tuple[str, bytes]:
+    async def _grab_in_light(self, cfg: SensorConfig, wait: float) -> bytes:
         """A frame taken in the light, ``wait`` seconds after it came on.
 
         Many cameras hand out a picture they took before (an ESP32 camera keeps one ready, taken
@@ -200,7 +255,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         if cfg.source_type == "rtsp":
             if wait:
                 await asyncio.sleep(wait)
-            return await self.grab(cfg)
+            return await self._fetch(cfg)
         deadline = time.time() + wait
         while True:
             await self.grabber.grab(cfg.source_type, cfg.source, camera=self.camera_for(cfg))  # thrown away
@@ -210,7 +265,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
             await asyncio.sleep(min(RUNTIME["light_warmup_interval_s"], remaining))
             if deadline - time.time() <= 0:
                 break
-        return await self.grab(cfg)
+        return await self._fetch(cfg)
 
     def _light_after(self, cfg: SensorConfig) -> None:
         """Let go of the light — after the burst, so it does not flash for every check of it."""
@@ -317,6 +372,12 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         return camera_settings(cfg.triggers, cfg.kind)
 
     async def grab(self, cfg: SensorConfig) -> tuple[str, bytes]:
+        """A frame for this sensor, kept as its latest (with its id)."""
+        data = await self._fetch(cfg)
+        return self.live_state(cfg.id).remember(data), data
+
+    async def _fetch(self, cfg: SensorConfig) -> bytes:
+        """A frame from the sensor's camera (with a stream it keeps open: what it saw between checks too)."""
         timing.captured()
         live = self.live_state(cfg.id)
         now = time.time()
@@ -332,7 +393,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
             looks = self.grabber.looks(cfg.source) if scan is not None else []
         live.face_looks = [look for look in looks if isinstance(look.found, faces.Face)]
         live.plate_looks = [look for look in looks if isinstance(look.found, plates.Found)]
-        return live.remember(data), data
+        return data
 
     @staticmethod
     def keeps_stream(cfg: SensorConfig) -> bool:
@@ -464,25 +525,13 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         lit = False  # the frame was taken with the sensor's light on
         shared = None
         try:
-            if data is None and cfg.triggers["light_when"] == "dark" and await self._own_flash(cfg):
-                # The camera's own flash only when it is dark: the camera decides from what it sees.
-                frame_id, data, lit = await self._grab_flashed(cfg, only_dark=True)
-            elif data is None and cfg.triggers["light_entity"] and cfg.triggers["light_when"] == "dark":
-                # Another light only when it is dark: a frame without it first, decoded here (the
-                # check uses it as it is when it is light enough).
-                frame_id, data = await self.grab(cfg)
-                with timing.step("decode"):
-                    image = await asyncio.to_thread(imaging.decode, data)
-                if imaging.brightness(image) < RUNTIME["light_dark_below"]:
-                    got = await self._grab_lit(cfg)
-                    if got is not None:
-                        (frame_id, data), image, lit = got, None, True
-            elif data is None and cfg.triggers["light_entity"]:
-                got = await self._grab_lit(cfg)
+            if data is None and cfg.triggers["light_entity"]:
+                got = await self._grab_in_its_light(cfg)
                 if got is None:  # the light could not be switched on: the check goes on without it
                     frame_id, data, shared = await self._grab_for_check(cfg)
                 else:
-                    (frame_id, data), lit = got, True
+                    shared, lit = got
+                    frame_id, data = live.remember(shared.data), shared.data
             elif data is None:
                 frame_id, data, shared = await self._grab_for_check(cfg)
             if image is None:
@@ -511,7 +560,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
             return True
         live.frame_id = frame_id
         if cfg.is_reading:
-            await self._run_reading(cfg, image, lit)  # its own reading and its items
+            await self._run_reading(cfg, image, lit)
             return True
         await self._run_states(cfg, image)
         return True

@@ -1,137 +1,54 @@
 # Several readings in one picture: plan
 
-A reading sensor reads **several things from one picture**: the gauges of an engine panel and its hour
-meter's display, a water meter's counter and its sweep hand, a price sign with four prices, an
-electricity meter's two registers. Each thing read is an **item** with its own type, place, settings,
-entities, history and Review. Today a reading sensor reads one thing. It applies to the `reading`
-sensor kind. Planned on 2026-12-12 and built (§8): items of every type.
+Several things read in one picture — an engine panel's gauges and its hour meter's display, a sign
+with several prices, a meter's two registers — are **several reading sensors on the same camera**,
+one per thing read, each with its own region. Sensors on one camera checked at the same moment do
+together what can be done together. Sharing is per camera, so it applies to every sensor kind that
+takes pictures (`single_state`, `objects`, `reading`).
 
-## 1. What was asked, and what is proposed
+## 1. What was asked
 
-**Asked for** (the maintainer, 2026-12-12, while planning gauges, [`GAUGE_PLAN.md`](GAUGE_PLAN.md)):
-"we must tidy up the reading sensors a little: now we have a digital display, a mechanical counter
-and a turning dial, we are about to add more types, **and there can be several types in one
-picture**". Before that, the same day: several gauges in one picture, built for from the start.
+- **The maintainer, 2026-12-12, while planning gauges** ([`GAUGE_PLAN.md`](GAUGE_PLAN.md)): there can
+  be several types of reading in one picture, and several gauges in one picture.
+- **Built the same day, then dropped:** one reading sensor read a list of *items* (gauges and displays
+  placed in the plane of its region), each with its own entities, history and Review. The maintainer
+  (2026-12-12): no grouping — all of it removed; **several sensors instead**, and the most important:
+  when readings are triggered at the same time, do together what can be done together.
 
-**Proposed here** (not asked for; for the maintainer to decide): the item model of §3, keeping every
-released sensor's entities as they are (§4), and the order of §6.
+## 2. Why several sensors
 
-## 2. What we learned
+Items needed a second copy of everything a sensor already has per sensor: entities and topics,
+debounce, history rows, Review questions, the Quality tab, advice, the readings export, and a key
+checked against the sensor's own entities. A sensor per thing read has all of it as it is, and a
+gauge, display, counter or turning dial each keeps the settings of its own type. What several sensors
+cost more is the camera and the light; that is what they share (§3).
 
-**The reading sensor today** (`settings.READING_DEFAULTS`, `ReadingIn` in `api/common.py`): one flat
-set of settings for every type, told apart by `display` and `mode` (`counter` display: wheels and
-pointer dials; `dial` display with `flow` mode: a turning dial; the others: a digital display). The
-region is the thing read; straightened, it is a plane (`imaging.reading_plane`) in which a counter's
-pointer dials are placed as circles (`DialIn`), even outside the region. Per sensor the engine keeps
-one value: its debounce, the counter's limit (`change_limit.Watch`), how far its last wheel runs
-ahead, a turning dial's turns (`engine/state.py`). History rows of readings have the state key
-"reading", written in one place (`engine/reading.py`). Home Assistant gets one value entity and its
-diagnostics on the sensor's own topics (`mqtt.topics`: state, raw, problem, accepted, rate, running,
-reader_image).
+## 3. What sensors on one camera share
 
-**Keyed entities already exist** for object sensors (a class or own label: `mqtt.object_topics`) and
-sound sensors (a sound: `mqtt.sound_topics`): an entity per key, keys checked against each other
-(`mqtt.key_clashes`), and history rows with the key as their state key. Items can do the same.
+- **Their moments** (issue #63): their regular checks and change-detection probes fall on moments the
+  camera's sensors have in common (`engine.logic.aligned`), so they ask together.
+- **One picture, decoded once** (`shared_frames.py`): requests within
+  `RUNTIME["shared_frame_window_s"]` get one picture, taken after all of them asked. Each sensor then
+  checks its own region with its own model.
+- **One picture in their light**: sensors on one camera with the same light (the same entity,
+  switched on always or only when dark, an ESP32 camera's flash as bright) switch it on once, give it
+  the longest light delay of them, and share the picture taken in it, decoded once
+  (`ChecksMixin._grab_in_its_light`). Before, each sensor with a light switched it on and warmed the
+  camera up on its own. When the light cannot be switched on, they share one picture without it.
+- **Not shared:** a sensor that keeps its stream open for faces or plates (its own grabs look between
+  the checks); sensors whose ESP32 camera of ours is set up differently (`settings.camera_settings`:
+  another picture); the reading of each region (each sensor its own; a model is loaded once anyway).
+  The light is held for the sensor that took the picture, so after a burst of that sensor's checks;
+  a light that could not be switched on is told on that sensor.
 
-**Other programs** (2026-12-12): AI-on-the-edge-device reads several independent number sequences
-from one meter's picture (high and low tariff), each a list of digit and pointer regions. ESPHome's
-proposed `analog_gauge_reader` reads a list of dials from one frame, each with its own entities.
-Commercial gauge readers read up to about a dozen gauges per camera.
-
-## 3. The item model (proposed)
-
-- **The sensor's region is the plane** everything is read in: a board, a panel, a meter's face,
-  straightened as today. **Items are placed in that plane**: a rectangle for a display or a counter, a
-  circle round the pivot for a gauge or a turning dial. They may lie outside the region, as pointer
-  dials may today (within `settings.READING["dial_reach"]`).
-- **An item has:** a key (from its name when it is added, never changed afterwards, checked like
-  object classes' keys), a name, a **type** (display, counter, turning dial, gauge), its place,
-  and the settings of its type: what is in `settings.READING_DEFAULTS` today, split by type (a
-  counter's digits, wheel reader, pointer dials and limit; a display's look and mode; a turning dial's
-  amount per turn; a gauge's marks and needle colour), plus unit, device class and decimals.
-- **The engine reads every item from the same picture** in one check, each with its own value,
-  debounce, limit and *problem*, kept by key. An item that fails does not hold the others back.
-- **Home Assistant:** each item has a value entity and its diagnostics (and a counter its rate, a
-  turning dial its *running*) on topics of the sensor's slug and the item's key. The sensor's own
-  entities (enabled, the frame) stay the sensor's.
-- **History, Review and Quality per item:** a row per item whose value was sent or rejected, the
-  item's key as its state key; a Review question shows that item large; the Quality tab and the
-  threshold advice per item (a filter).
-- **The UI:** the wizard asks for the camera and the region, then *What is read here?*, where items are
-  added one by one (*+ Display*, *+ Counter*, *+ Turning dial*, *+ Gauge*) and placed on the
-  straightened picture in the shared editor that places pointer dials today (`DialsEditor`), each
-  with its own settings card. A sensor with one item looks and works as today.
-- **Export, import, backup:** the list of items; an export of readings says which item each one is.
-
-## 4. Sensors released before (proposed)
-
-- A new database version turns every reading sensor's settings into a list of **one item that fills
-  the region**, with the settings it has today. It reads exactly as before.
-- **That first item keeps the sensor's own topics and unique IDs** (state, raw, problem, rate,
-  running …): Home Assistant sees no change, and history, automations and dashboards keep working.
-  Items added afterwards get keyed ones. The first item can be renamed, never re-keyed; removing it
-  is not offered while others remain (a later item never takes over its entities).
-- Its history rows with the state key "reading" are the first item's.
-- Every older backup still restores (`tests/assets/backups/`), and a new one is kept for the new
-  version (`python -m tests.backup_fixture`). Exports of sensors and readings from older versions
-  still import.
-
-## 5. Settings
-
-The list of items in the reading settings, each with the settings of its type; the most items a
-sensor may have in `settings.py`. Everything a user sets today keeps its name inside the item.
-
-## 6. Order and status
+## 4. Order and status
 
 | Step | What | Status |
 |---|---|---|
-| 1 | Items in the backend, as built in §8: settings, the engine per item, MQTT per item, history and Review per item; export, import and backup carry them with the settings | **built** (`tests/test_gauges.py`) |
-| 2 | The UI: items placed on the straightened picture (*Gauges & items*), Live and Review per item; e2e | **built** |
-| 3 | Gauges as an item type ([`GAUGE_PLAN.md`](GAUGE_PLAN.md)); an engine panel in the fake camera (`/panel.jpg`) and the e2e | **built** |
-| 4 | Counters and turning dials as items; Quality, threshold advice and the readings export per item | **built** (`tests/test_gauges.py`) |
+| 1 | Items in one reading sensor | built, then **dropped** (2026-12-12, above) |
+| 2 | A gauge as a reading sensor of its own (display `gauge`, [`GAUGE_PLAN.md`](GAUGE_PLAN.md)); an engine panel in the fake camera (`/panel.jpg`) read by three sensors in the tests (`tests/test_gauges.py`) and the e2e | **built** |
+| 3 | One picture in a shared light (§3; `tests/test_shared_frames.py`) | **built** |
 
-## 7. Risks and open questions
-
-- It touches every reading sensor in use. The migration and the first item's entities must be
-  exactly right; the tests of today on one item, the backups of every version and a sensor of each
-  type on the dev app before a beta.
-- A sensor's camera-changed check, light and triggers stay per sensor: one picture for all its items.
-  What counts as "the region changed" with items outside it is to be decided (the union of them).
-- An item placed in a plane straightened for another part of the panel is read at that plane's
-  angle; a panel is flat, a counter with a gauge on a pipe beside it is not (two sensors).
-
-## 8. As built (Claude, 2026-12-12)
-
-The maintainer asked Claude to judge and build it. Built differently from §3–§4, to touch no released
-sensor:
-
-- **No migration.** A reading sensor's own flat settings stay what they are, and are its first
-  reading, on its own topics and unique IDs, its history rows the state key "reading"
-  (`settings.READING_KEY`). Database version 19 only adds two tables for its items (`db.ItemStat`,
-  `db.ItemWatch`: what `db.ReadingStat` and `db.ReadingWatch` are for the sensor's own); every older
-  backup restores as before.
-- **`reading["items"]` is a list of further items** (at most `settings.READING["max_items"]`), each
-  with a key (never changed), a name, a box and **all the reading settings** of its own: any type (a
-  display, a counter with pointer dials, a turning dial, a gauge) and mode but *time left*
-  (`api.common.ItemIn`, `settings.merge_item`). Its **box is its region**: placed in the plane of the
-  sensor's region (units of the region's height, from its top-left corner; within
-  `settings.READING["dial_reach"]` of it), mapped back to four corners in the picture at every check
-  (`engine.items.item_roi`) and read straightened. A gauge's and a turning dial's box is the square
-  round its circle; a counter item's pointer dials are placed in its own plane.
-- **A gauge can also be the sensor's own reading** (display `gauge`), so one gauge needs no items.
-- **One engine for all** (`engine/reading.py`): a check reads the sensor's own reading, then each item
-  (`engine.items.Part`), with the same code — debounce, a counter's limit and what it learns, its rate
-  and wheel lead, a turning dial's flow, rejections, Review, restore after a restart, a mode change
-  that starts it over — each kept by key; one that fails is logged once and does not hold the others
-  back. Nothing is read while the camera's picture has changed size. Bursts stay per sensor.
-- **Home Assistant:** an item has a value entity `<key>`, a counter item its rate `<key>_rate`, a
-  turning dial `<key>_running`, and diagnostics (raw, problem, accepted, reader image, off by default)
-  on `visionstate/<slug>/items/<key>/…`, chosen on the Home Assistant tab like an object sensor's
-  classes; a removed item's entities, days and limit are removed. Keys are checked against the
-  sensor's own entities (`settings.READING_ITEM_RESERVED`).
-- **History, Review, Quality, advice, export** per item (its key as the state key): a rejected item's
-  reading is asked about with the item's name, an answer anchors that item's value; the Quality tab
-  picks the sensor or an item (`?item=` on the API), with its export of readings; the threshold
-  advice has one threshold per item (`item:<key>`).
-- **Not built:** reading a gauge more often during a pressure surge ([`GAUGE_PLAN.md`](GAUGE_PLAN.md)
-  step 3b), by the maintainer's choice.
+**Proposed (not asked for; for the maintainer to decide):** *Another sensor on this camera* on a
+sensor's page: the wizard started with its camera, light and triggers filled in, so a panel's second
+gauge takes a minute.

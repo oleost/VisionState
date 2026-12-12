@@ -47,7 +47,9 @@ class RuntimeBase:
             imaging.decode,
             RUNTIME["shared_frame_window_s"],
         )
-        self._camera_of: dict[int, tuple[str, str]] = {}  # sensors that may share a picture -> their camera
+        # Sensors that may share a picture -> their camera and light (ChecksMixin._note_camera), and their light's delay
+        self._camera_of: dict[int, tuple[str, str, tuple | None]] = {}
+        self._light_delay_of: dict[int, float] = {}
         # (light, camera host) -> (whether the light is that camera's own flash, when looked up)
         self._own_flashes: dict[tuple[str, str], tuple[bool, float]] = {}
         # The speed test (engine/benchmark.py): the last one, and while it runs no sensor checks.

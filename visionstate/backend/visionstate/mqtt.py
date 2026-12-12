@@ -29,7 +29,6 @@ from .settings import (
     UNKNOWN_STATE,
     VERSION,
     Settings,
-    merge_item,
     merge_reading,
     value_decimals,
 )
@@ -102,47 +101,6 @@ def object_topics(slug: str, key: str) -> dict[str, str]:
         "snapshot": f"{base}/snapshot",
         "identified": f"{base}/identified",  # a car of the household: by its plate, its look or both
     }
-
-
-# An item of a reading sensor (docs/READINGS_PLAN.md §8): its value is the entity "<key>", its
-# diagnostics "<key>_<diagnostic>" (off by default, as the sensor's own), and as the sensor's own a
-# counter's rate "<key>_rate" and a turning dial's running "<key>_running" (ITEM_EXTRAS).
-ITEM_DIAGNOSTICS = {
-    "raw": "Raw reading",
-    "problem": "Problem",
-    "accepted": "Accepted (24 h)",
-    "reader_image": "Reader image",
-}
-ITEM_EXTRAS = {"rate": ("counter", "Rate"), "running": ("flow", "Running")}  # entity: (the mode, its name)
-
-
-def item_topics(slug: str, key: str) -> dict[str, str]:
-    """Topics of one item of a reading sensor (READING_DEFAULTS["items"])."""
-    base = f"{APP_SLUG}/{slug}/items/{key}"
-    return {
-        "state": f"{base}/state",
-        "attributes": f"{base}/attributes",
-        "raw": f"{base}/raw",
-        "problem": f"{base}/problem",
-        "accepted": f"{base}/accepted",
-        "reader_image": f"{base}/reader_image",
-        "rate": f"{base}/rate",
-        "running": f"{base}/running",
-    }
-
-
-def reading_item_ids(key: str) -> set[str]:
-    """The ids of the entities one item of a reading sensor has."""
-    return {key, *(f"{key}_{d}" for d in (*ITEM_DIAGNOSTICS, *ITEM_EXTRAS))}
-
-
-def item_key_clashes(key: str, taken: set[str]) -> bool:
-    """Whether a new item's key would share an entity id with its sensor's own entities or with the
-    items ``taken`` (an item "Oil" beside one "Oil raw")."""
-    from .settings import READING_ITEM_RESERVED
-
-    used = set(READING_ITEM_RESERVED).union(*(reading_item_ids(k) for k in taken))
-    return key in READING_ITEM_RESERVED or bool(reading_item_ids(key) & used)
 
 
 def sound_topics(slug: str, key: str) -> dict[str, str]:
@@ -290,31 +248,6 @@ def entity_options(sensor: SensorDescriptor) -> list[dict]:
             {"id": key, "name": name, "default": key not in HA_ENTITIES_NOT_BY_DEFAULT}
             for key, name in diagnostics.items()
         ]
-        for item in merge_reading(sensor.reading)["items"]:
-            key, name = item["key"], item.get("name") or item["key"]
-            options.append({"id": key, "object": name, "column": "value", "name": name, "default": True})
-            mode = merge_item(item)["mode"]
-            options += [
-                {
-                    "id": f"{key}_{e}",
-                    "object": name,
-                    "column": e,
-                    "name": f"{name} {label.lower()}",
-                    "default": e != "rate",
-                }
-                for e, (extra_mode, label) in ITEM_EXTRAS.items()
-                if mode == extra_mode
-            ]
-            options += [
-                {
-                    "id": f"{key}_{d}",
-                    "object": name,
-                    "column": d,
-                    "name": f"{name} {label[0].lower()}{label[1:]}",
-                    "default": d not in HA_ENTITIES_NOT_BY_DEFAULT,
-                }
-                for d, label in ITEM_DIAGNOSTICS.items()
-            ]
     return options
 
 
@@ -561,71 +494,6 @@ def _reading_entities(d: _Discovery) -> list[tuple[str, dict]]:
             **d.with_camera,
         }
         entities.append(d.config("binary_sensor", "running", running))
-    return entities + _item_entities(d, reading)
-
-
-def _item_entities(d: _Discovery, reading: dict) -> list[tuple[str, dict]]:
-    """The items of a reading sensor: each its value (named after it) and its diagnostics."""
-    entities = []
-    hidden = {"entity_category": "diagnostic"}
-    for item in reading.get("items") or []:
-        key, name = item["key"], item.get("name") or item["key"]
-        settings, it = merge_item(item), item_topics(d.sensor.slug, key)
-        icon = {"gauge": "mdi:gauge", "counter": "mdi:counter", "dial": "mdi:rotate-right"}.get(
-            settings["display"], "mdi:numeric"
-        )
-        value = {
-            "name": name,
-            **d.suggest("sensor", key),
-            **reading_entity(settings, it),
-            "icon": icon,
-            **d.with_camera,
-        }
-        raw = {"name": f"{name} raw reading", **d.suggest("sensor", f"{key}_raw"), "state_topic": it["raw"]}
-        problem = {
-            "name": f"{name} problem",
-            **d.suggest("sensor", f"{key}_problem"),
-            "state_topic": it["problem"],
-            "device_class": "enum",
-            "options": list(READING_PROBLEMS),
-            "icon": "mdi:alert-circle-outline",
-        }
-        accepted = {
-            "name": f"{name} accepted (24 h)",
-            **d.suggest("sensor", f"{key}_accepted"),
-            "state_topic": it["accepted"],
-            "unit_of_measurement": "%",
-            "state_class": "measurement",
-            "icon": "mdi:check-circle-outline",
-        }
-        reader_image = {
-            "name": f"{name} reader image",
-            **d.suggest("image", f"{key}_reader_image"),
-            "image_topic": it["reader_image"],
-            "content_type": "image/jpeg",
-        }
-        entities += [
-            d.config("sensor", key, value),
-            d.config("sensor", f"{key}_raw", {**raw, "icon": "mdi:text-recognition", **hidden, **d.with_camera}),
-            d.config("sensor", f"{key}_problem", {**problem, **hidden, **d.with_camera}),
-            d.config("sensor", f"{key}_accepted", {**accepted, **hidden, **d.with_camera}),
-            d.config("image", f"{key}_reader_image", {**reader_image, **hidden, **d.with_camera}),
-        ]
-        if settings["mode"] == "counter":
-            rate = {**rate_entity(settings, it), "name": f"{name} rate", **d.suggest("sensor", f"{key}_rate")}
-            entities.append(d.config("sensor", f"{key}_rate", {**rate, **d.with_camera}))
-        if settings["mode"] == "flow":
-            running = {
-                "name": f"{name} running",
-                **d.suggest("binary_sensor", f"{key}_running"),
-                "state_topic": it["running"],
-                "payload_on": "ON",
-                "payload_off": "OFF",
-                "device_class": "running",
-                "icon": "mdi:rotate-right",
-                **d.with_camera,
-            }
-            entities.append(d.config("binary_sensor", f"{key}_running", running))
     return entities
 
 
@@ -767,14 +635,7 @@ def main_entities(sensor: SensorDescriptor) -> list[tuple[str, str]]:
         ]
     if sensor.kind != KIND_OBJECTS:
         expected = f"sensor.{uid}" if sensor.entity_prefix else f"sensor.{ha_slug(sensor.name)}"
-        # A reading sensor's further items (a gauge beside its display): each its value too.
-        items = []
-        for item in (sensor.reading or {}).get("items") or []:
-            key, name = item["key"], item.get("name") or item["key"]
-            if key not in off:
-                named = f"sensor.{uid}_{key}" if sensor.entity_prefix else f"sensor.{ha_slug(f'{sensor.name} {name}')}"
-                items.append((f"{uid}_{key}", named))
-        return [(f"{uid}_state", expected), *items]
+        return [(f"{uid}_state", expected)]
     entities = []
     for key, name, _icon in sensor.objects:
         if sensor.entity_prefix:
@@ -1101,20 +962,6 @@ class MqttBridge:
             if mode != kept_by:
                 await self.publish(f"{self.settings.discovery_prefix}/{component}/{uid}/{key}/config", "", retain=True)
                 await self.publish(topics(slug)[key], "", retain=True)
-
-    async def remove_item(self, slug: str, key: str) -> None:
-        """Forget one item of a reading sensor (removed): its entities and retained values."""
-        uid = f"{APP_SLUG}_{slug}"
-        prefix = self.settings.discovery_prefix
-        for component, object_id in (
-            ("sensor", key),
-            *(("image" if d == "reader_image" else "sensor", f"{key}_{d}") for d in ITEM_DIAGNOSTICS),
-            ("sensor", f"{key}_rate"),
-            ("binary_sensor", f"{key}_running"),
-        ):
-            await self.publish(f"{prefix}/{component}/{uid}/{object_id}/config", "", retain=True)
-        for topic in item_topics(slug, key).values():
-            await self.publish(topic, "", retain=True)
 
     async def remove_sound(self, slug: str, key: str) -> None:
         """Forget one sound of a sound sensor (no longer listened for): its entity and retained value."""

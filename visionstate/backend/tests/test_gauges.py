@@ -1,22 +1,17 @@
 """Gauges: the needle reader's long-needle path (dials.read_long_needle, docs/GAUGE_PLAN.md)."""
 
 import io
-import json
-import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import select
 
 from visionstate import dials
-from visionstate.db import ItemStat, ItemWatch
 from visionstate.main import create_app
-from visionstate.mqtt import SensorDescriptor, discovery_messages, entity_options, item_key_clashes, main_entities
-from visionstate.settings import GAUGE, KIND_READING, READING
+from visionstate.settings import GAUGE, READING
 
 from .conftest import ASSETS, MODEL_DIR, requires_reader
-from .displays import GAUGE_DRAG, GAUGE_STYLES, gauge_cut, render_gauge, render_meter, render_panel
+from .displays import GAUGE_DRAG, GAUGE_STYLES, gauge_cut, render_gauge, render_panel
 from .test_integration import wait_for
 
 
@@ -161,135 +156,72 @@ def test_a_gauge_reading_off_its_scale_is_rejected_as_such():
     assert readers.parse("-0.5", {**settings, "decimals": 1}) == -0.5  # a value below zero keeps its sign
 
 
-# --- Gauges and items in a reading sensor (docs/READINGS_PLAN.md) ------------------------------------
+# --- Gauges as reading sensors, and an engine panel as several sensors on one camera ----------------------
 
 
 class PanelCamera:
-    """A camera looking at a drawn engine panel (displays.render_panel)."""
+    """A camera looking at a drawn engine panel (displays.render_panel); counts the pictures it was asked for."""
 
     def __init__(self, left: float, right: float):
+        self.grabs = 0
         self.set(left, right)
 
     def set(self, left: float, right: float) -> None:
-        image, self.roi, self.circles = render_panel(left, right)
+        self.image, self.roi, self.circles = render_panel(left, right)
         buf = io.BytesIO()
-        image.save(buf, format="JPEG", quality=92)
+        self.image.save(buf, format="JPEG", quality=92)
         self.jpeg = buf.getvalue()
 
+    def gauge_roi(self, n: int) -> dict:
+        """A region drawn round the panel's gauge ``n`` (its circles are in units of the display region's height)."""
+        circle, image, roi = self.circles[n], self.image, self.roi
+        unit = image.height * roi["h"]
+        x0, y0 = roi["x"] * image.width, roi["y"] * image.height
+        cx, cy, r = x0 + circle["x"] * unit, y0 + circle["y"] * unit, circle["r"] * unit
+        return {
+            "x": (cx - r) / image.width,
+            "y": (cy - r) / image.height,
+            "w": 2 * r / image.width,
+            "h": 2 * r / image.height,
+        }
+
     async def grab(self, source_type, source, camera=None):
+        self.grabs += 1
         return self.jpeg
 
     async def close(self):
         pass
 
 
-def _square(circle: dict) -> dict:
-    """The box of an item round a gauge's circle (its region: the circle inside it is read)."""
-    return {"x": circle["x"] - circle["r"], "y": circle["y"] - circle["r"], "w": 2 * circle["r"], "h": 2 * circle["r"]}
-
-
-def _items(circles: list[dict]) -> list[dict]:
-    return [
-        {"key": "oil", "name": "Oil", "mode": "value", "display": "gauge", "decimals": 1, "unit": "bar", "device_class": "pressure",
-         "box": _square(circles[0]), "gauge": {**SCALE, "min_change": 0}},
-        {"key": "temp", "name": "Temp", "mode": "value", "display": "gauge", "decimals": 1, "unit": "°C", "device_class": "temperature",
-         "box": _square(circles[1]), "gauge": SCALE},
-    ]  # fmt: skip
-
-
-def test_items_are_validated(settings):
+def test_a_gauge_sensor_is_validated(settings):
     camera = PanelCamera(0.0, 90.0)
     with TestClient(create_app(settings)) as client:
         client.app.state.runtime.grabber = camera
-        body = {"name": "Panel", "kind": "reading", "source_type": "http", "source": "http://fake", "roi": camera.roi}
-        reading = {"mode": "value", "display": "lcd", "decimals": 1}
-        items = _items(camera.circles)
+        body = {
+            "name": "Pump",
+            "kind": "reading",
+            "source_type": "http",
+            "source": "http://fake",
+            "roi": camera.gauge_roi(0),
+        }
 
-        def post(**changes):
-            return client.post("/api/v1/sensors", json={**body, "reading": {**reading, **changes}})
+        def post(**reading):
+            return client.post("/api/v1/sensors", json={**body, "reading": {"mode": "value", **reading}})
 
-        assert post(items=[{k: v for k, v in items[0].items() if k != "box"}]).status_code == 422  # not placed
-        assert post(items=[{**items[0], "mode": "time_left", "display": "lcd"}]).status_code == 422  # no time left
-        assert post(items=[{**items[0], "display": "dial"}]).status_code == 422  # a turning dial gives a flow
-        assert post(items=[items[0], {**items[1], "key": "oil"}]).status_code == 422  # one key twice
-        assert post(items=[{**items[0], "key": "raw"}]).status_code == 422  # the sensor's own entity
-        assert post(items=[items[0], {**items[1], "key": "oil_raw"}]).status_code == 422  # another item's
-        no_scale = {**items[0], "gauge": {**items[0]["gauge"], "marks": [SCALE["marks"][0]]}}
-        resp = post(items=[no_scale])
-        assert resp.status_code == 400 and "Oil" in resp.json()["detail"]
-        assert post(display="gauge").status_code == 400  # a gauge of its own without marks
-        assert post(display="gauge", mode="counter", gauge=SCALE).status_code == 422
-        assert post(items=items * 7).status_code == 422  # more than READING["max_items"]
-
-
-def test_item_entities_in_home_assistant():
-    reading = {"mode": "value", "display": "lcd", "items": _items([{"x": -2, "y": 0.5, "r": 1}] * 2)}
-    reading["items"].append({"key": "water", "name": "Water", "mode": "counter", "display": "counter", "unit": "m³",
-                             "box": {"x": 2, "y": 0, "w": 3, "h": 1}})  # fmt: skip
-    reading["items"].append({"key": "gas", "name": "Gas", "mode": "flow", "display": "dial", "unit": "m³",
-                             "box": {"x": 6, "y": 0, "w": 1, "h": 1}})  # fmt: skip
-    sensor = SensorDescriptor(slug="panel", name="Panel", state_keys=[], kind=KIND_READING, reading=reading)
-    configs = dict(discovery_messages("homeassistant", sensor))
-    oil = configs["homeassistant/sensor/visionstate_panel/oil/config"]
-    assert oil["unique_id"] == "visionstate_panel_oil" and oil["name"] == "Oil"
-    assert oil["state_topic"] == "visionstate/panel/items/oil/state"
-    assert oil["unit_of_measurement"] == "bar" and oil["device_class"] == "pressure" and oil["icon"] == "mdi:gauge"
-    assert configs["homeassistant/sensor/visionstate_panel/temp/config"]["device_class"] == "temperature"
-    # A counter item has its rate, a turning dial its flow and whether it runs, as a sensor's own reading.
-    water = configs["homeassistant/sensor/visionstate_panel/water/config"]
-    assert water["state_class"] == "total_increasing" and water["icon"] == "mdi:counter"
-    assert "homeassistant/sensor/visionstate_panel/water_rate/config" not in configs  # off by default, as the own
-    running = configs["homeassistant/binary_sensor/visionstate_panel/gas_running/config"]
-    assert running["state_topic"] == "visionstate/panel/items/gas/running" and running["name"] == "Gas running"
-    # Its diagnostics are off by default, as the sensor's own.
-    assert "homeassistant/sensor/visionstate_panel/oil_problem/config" not in configs
-    options = {o["id"]: o for o in entity_options(sensor)}
-    assert options["oil"]["default"] and not options["oil_problem"]["default"] and options["oil_raw"]["object"] == "Oil"
-    chosen = SensorDescriptor(**{**sensor.__dict__, "chosen": {"oil_problem": True}})
-    problem = dict(discovery_messages("homeassistant", chosen))[
-        "homeassistant/sensor/visionstate_panel/oil_problem/config"
-    ]
-    assert problem["state_topic"] == "visionstate/panel/items/oil/problem" and "off_scale" in problem["options"]
-    # On the Live tab: the sensor's value, then each item's (turned off: not there).
-    assert main_entities(sensor) == [
-        ("visionstate_panel_state", "sensor.panel"),
-        ("visionstate_panel_oil", "sensor.panel_oil"),
-        ("visionstate_panel_temp", "sensor.panel_temp"),
-        ("visionstate_panel_water", "sensor.panel_water"),
-        ("visionstate_panel_gas", "sensor.panel_gas"),
-    ]
-    without = SensorDescriptor(**{**sensor.__dict__, "chosen": {"temp": False, "water": False, "gas": False}})
-    assert [uid for uid, _ in main_entities(without)] == ["visionstate_panel_state", "visionstate_panel_oil"]
-    rate = SensorDescriptor(**{**sensor.__dict__, "chosen": {"water_rate": True}})
-    assert (
-        dict(discovery_messages("homeassistant", rate))["homeassistant/sensor/visionstate_panel/water_rate/config"][
-            "state_topic"
-        ]
-        == "visionstate/panel/items/water/rate"
-    )
-    assert options["gas_running"]["default"] and not options["water_rate"]["default"] and "oil_rate" not in options
-    assert (
-        item_key_clashes("state", set())
-        and item_key_clashes("oil_raw", {"oil"})
-        and not item_key_clashes("fuel", {"oil"})
-    )
+        assert post(display="gauge").status_code == 400  # no marks: no scale
+        one_mark = {"marks": SCALE["marks"][:1]}
+        assert post(display="gauge", gauge=one_mark).status_code == 400
+        assert post(display="gauge", mode="counter", gauge=SCALE).status_code == 422  # a gauge gives a value
+        made = post(display="gauge", gauge=SCALE)
+        assert made.status_code == 201 and made.json()["threshold"] == GAUGE["threshold"]  # its own default
+        assert post(display="lcd").json()["threshold"] != GAUGE["threshold"]
 
 
 def test_a_gauge_of_its_own(settings):
     """A reading sensor that is one gauge: the region drawn round it, its value where the needle points
     on the scale; a needle that moved less than its min_change sends nothing new."""
     camera = PanelCamera(0.0, 90.0)
-    image, _, circles = render_panel(0.0, 90.0)
-    circle = circles[0]  # the white gauge, the region round it
-    unit = image.height * camera.roi["h"]
-    x0, y0 = camera.roi["x"] * image.width, camera.roi["y"] * image.height
-    cx, cy, r = x0 + circle["x"] * unit, y0 + circle["y"] * unit, circle["r"] * unit
-    roi = {
-        "x": (cx - r) / image.width,
-        "y": (cy - r) / image.height,
-        "w": 2 * r / image.width,
-        "h": 2 * r / image.height,
-    }
+    roi = camera.gauge_roi(0)  # the white gauge
     with TestClient(create_app(settings)) as client:
         client.app.state.runtime.grabber = camera
         reading = {"mode": "value", "display": "gauge", "decimals": 2, "unit": "bar", "gauge": SCALE}
@@ -315,222 +247,41 @@ def test_a_gauge_of_its_own(settings):
 
 
 @requires_reader
-def test_a_panel_with_items(settings):
-    """An engine panel: its hour meter read as the sensor's own reading, its two gauges as items with
-    their own value, entities, history, Review and removal."""
+def test_an_engine_panel_as_three_sensors_on_one_camera(settings):
+    """An engine panel is a sensor per thing read: its hour meter and its two gauges, each with its own
+    region. Checked at the same moments, they share one picture from the camera (shared_frames.py)."""
     camera = PanelCamera(0.0, 90.0)
     with TestClient(create_app(settings)) as client:
         rt = client.app.state.runtime
         rt.grabber = camera
-        sent: dict[str, object] = {}
+        common = {"kind": "reading", "source_type": "http", "source": "http://fake", "interval_s": 2, "debounce": 1}
+        gauge = {"mode": "value", "display": "gauge", "decimals": 1, "unit": "bar", "gauge": SCALE}
+        sensors = {
+            "Hours": {"roi": camera.roi, "reading": {"mode": "value", "display": "lcd", "decimals": 1, "unit": "h"}},
+            "Oil": {"roi": camera.gauge_roi(0), "reading": gauge},
+            "Coolant": {"roi": camera.gauge_roi(1), "reading": gauge},
+        }
+        ids = {}
+        for name, own in sensors.items():
+            resp = client.post("/api/v1/sensors", json={**common, "name": name, **own})
+            assert resp.status_code == 201, resp.text
+            ids[name] = resp.json()["id"]
+        value = lambda name: client.get(f"/api/v1/sensors/{ids[name]}").json()["reading"]["value"]  # noqa: E731
+        assert wait_for(lambda: all(value(n) for n in ids), timeout=30), {n: value(n) for n in ids}
+        assert value("Hours") == "1234.5"
+        assert float(value("Oil")) == pytest.approx(5.0, abs=0.1) and float(value("Coolant")) == pytest.approx(
+            8.3, abs=0.1
+        )
+        # From now on: every check of the three, and the pictures the camera was asked for.
+        checks = 0
+        run_once = rt.run_once
 
-        async def publish(topic, payload, retain=False):
-            sent[topic] = payload
+        async def counted(*args, **kwargs):
+            nonlocal checks
+            checks += 1
+            return await run_once(*args, **kwargs)
 
-        rt.mqtt.publish = publish
-        reading = {"mode": "value", "display": "lcd", "decimals": 1, "unit": "h", "items": _items(camera.circles)}
-        preview = {"source_type": "http", "source": "http://fake", "roi": camera.roi, "reading": reading}
-        read = client.post("/api/v1/preview/read", json=preview).json()
-        assert read["value"] == "1234.5"
-        assert [i["key"] for i in read["items"]] == ["oil", "temp"]
-        assert [float(i["value"]) for i in read["items"]] == pytest.approx([5.0, 8.33], abs=0.1)
-        body = {"name": "Panel", "kind": "reading", "source_type": "http", "source": "http://fake", "roi": camera.roi}
-        chosen = {"oil_problem": True}
-        resp = client.post("/api/v1/sensors", json={**body, "reading": reading, "interval_s": 1, "ha_entities": chosen})
-        assert resp.status_code == 201, resp.text
-        sid = resp.json()["id"]
-        view = lambda: client.get(f"/api/v1/sensors/{sid}").json()["reading"]  # noqa: E731
-        assert wait_for(lambda: view()["item_states"].get("temp", {}).get("value"), timeout=30), view()
-        assert float(view()["item_states"]["temp"]["value"]) == pytest.approx(8.33, abs=0.1)
-        oil_value = view()["item_states"]["oil"]["value"]
-        assert view()["value"] == "1234.5" and float(oil_value) == pytest.approx(5.0, abs=0.1)
-        assert wait_for(lambda: sent.get("visionstate/panel/items/oil/state") == oil_value, timeout=10)
-        assert sent["visionstate/panel/state"] == "1234.5" and sent["visionstate/panel/items/oil/problem"] == "ok"
-        # What the reader saw of each item, for the Live tab; none for an item that is not there.
-        image = client.get(f"/api/v1/sensors/{sid}/reading/items/oil/image")
-        assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"
-        assert client.get(f"/api/v1/sensors/{sid}/reading/items/nothing/image").status_code == 404
-        history = client.get(f"/api/v1/history?sensor={sid}").json()["items"]
-        oil = next(row for row in history if row["state_key"] == "oil")
-        # Read in its own region (its box in the picture), straightened: what the history's pictures cut.
-        assert oil["probs"]["item_name"] == "Oil" and oil["probs"]["straighten"]
-        assert oil["probs"]["roi"]["w"] < camera.roi["w"] / 2  # its box: a square in the panel's region
-        region = Image.open(io.BytesIO(client.get(f"/api/v1/history/{oil['id']}/image?size=region").content))
-        assert region.size == (GAUGE["size"] * 2,) * 2
-
-        # The oil gauge's needle in the gap between the ends of its scale: rejected, to Review, the value stays.
-        camera.set(180.0, 90.0)
-        assert wait_for(lambda: sent.get("visionstate/panel/items/oil/problem") == "off_scale", timeout=20)
-        assert view()["item_states"]["oil"]["value"] == oil_value and view()["value"] == "1234.5"
-        queue = client.get("/api/v1/review").json()["items"]
-        asked = next(row for row in queue if row["state_key"] == "oil")
-        assert asked["probs"]["reason"] == "off scale"
-        # Confirmed as 4.2 in Review: the item's value, not the sensor's.
-        answer = client.post(f"/api/v1/review/{asked['id']}", json={"action": "misread", "value": "4.2"})
-        assert answer.status_code == 200, answer.text
-        assert wait_for(lambda: sent.get("visionstate/panel/items/oil/state") == "4.2", timeout=10)
-        assert view()["value"] == "1234.5"
-
-        # An item removed: its entities go from Home Assistant.
-        kept = {**reading, "items": reading["items"][:1]}
-        assert client.patch(f"/api/v1/sensors/{sid}", json={"reading": kept}).status_code == 200
-        assert wait_for(lambda: sent.get("homeassistant/sensor/visionstate_panel/temp/config") == "", timeout=10)
-        assert sent.get("visionstate/panel/items/temp/state") == ""
-        assert sent.get("homeassistant/sensor/visionstate_panel/oil/config") not in (None, "")
-
-
-@requires_reader
-def test_a_counter_as_an_item(settings):
-    """A counter with pointer dials read as an item (its box: the counter's window, its dials placed in its
-    own plane) goes the way of a sensor's own counter: its value with the dials' decimals, its own limit
-    (a whole m³ more in a second is rejected for it alone), rate, Quality, advice and export."""
-
-    class Camera:
-        jpeg = b""
-
-        def show(self, value: float) -> None:
-            buf = io.BytesIO()
-            render_meter(value)[0].save(buf, format="JPEG", quality=92)
-            self.jpeg = buf.getvalue()
-
-        async def grab(self, source_type, source, camera=None):
-            return self.jpeg
-
-        async def close(self):
-            pass
-
-    image, roi, placed = render_meter(187.79)
-    width = roi["w"] * image.width / (roi["h"] * image.height)  # the window in units of its height
-    counter = {"mode": "counter", "display": "counter", "digits": 5, "decimals": 0, "dials": placed}
-    counter |= {"change_limit": "fixed", "max_rate": 1000, "unit": "m³", "device_class": "water"}
-    # The sensor's own reading is the counter; its item the same window, read in its own region.
-    item = {**counter, "key": "copy", "name": "Copy", "box": {"x": 0, "y": 0, "w": round(width, 4), "h": 1}}
-    camera = Camera()
-    camera.show(187.79)
-    with TestClient(create_app(settings)) as client:
-        rt = client.app.state.runtime
-        rt.grabber = camera
-        sent: dict[str, object] = {}
-
-        async def publish(topic, payload, retain=False):
-            sent[topic] = payload
-
-        rt.mqtt.publish = publish
-        reading = {**counter, "items": [item]}
-        preview = {"source_type": "http", "source": "http://fake", "roi": roi, "reading": reading}
-        read = client.post("/api/v1/preview/read", json=preview).json()
-        assert read["items"][0]["value"] == read["value"] == "187.7900", read["items"][0]
-        assert read["items"][0]["face"] and len(read["items"][0]["dials"]) == 4  # where its dials are placed
-        body = {"name": "Water", "kind": "reading", "source_type": "http", "source": "http://fake", "roi": roi}
-        resp = client.post("/api/v1/sensors", json=body | {"interval_s": 1, "debounce": 1, "reading": reading})
-        assert resp.status_code == 201, resp.text
-        sid = resp.json()["id"]
-        view = lambda: client.get(f"/api/v1/sensors/{sid}").json()["reading"]  # noqa: E731
-        copy = lambda: view()["item_states"].get("copy", {})  # noqa: E731
-        assert wait_for(lambda: copy().get("value") == "187.7900", timeout=20), copy()
-        camera.show(187.81)
-        assert wait_for(lambda: copy().get("value") == "187.8100", timeout=20), copy()
-        assert len(rt.live_state(sid).items["copy"].rate_samples) >= 2  # its rate: sent once 30 s apart
-        # A whole m³ more at once: over the item's own limit, rejected and held; Review moves it on.
-        camera.show(188.81)
-        assert wait_for(lambda: (copy().get("last") or {}).get("reason") == "changed too much", timeout=20), copy()
-        assert copy()["value"] == "187.8100"
-        live = rt.live_state(sid).items["copy"]
-        assert live.watch.held
-        quality = client.get(f"/api/v1/sensors/{sid}/reading-quality?item=copy").json()
-        assert quality["periods"][0]["reads"] > 0 and quality["periods"][0]["by_reason"].get("changed too much")
-        asked = next(r for r in quality["items"] if r["probs"].get("reason") == "changed too much")
-        assert client.post(f"/api/v1/review/{asked['id']}", json={"action": "read_ok"}).status_code == 200
-        assert wait_for(lambda: copy().get("value") == "188.8100", timeout=20), copy()
-        assert client.get(f"/api/v1/sensors/{sid}/reading-quality?item=nothing").status_code == 404
-        advice = {a["key"] for a in client.get(f"/api/v1/sensors/{sid}/advice").json()["items"]}
-        assert advice == {"threshold", "item:copy"}
-        applied = client.post(f"/api/v1/sensors/{sid}/advice/item:copy", json={"threshold": 0.5})
-        assert applied.status_code == 200 and view()["items"][0]["threshold"] == 0.5
-        export = client.get(f"/api/v1/sensors/{sid}/reading-export?item=copy")
-        assert export.status_code == 200 and "water-copy" in export.headers["content-disposition"]
-        with zipfile.ZipFile(io.BytesIO(export.content)) as archive:
-            readings = json.loads(archive.read("readings.json"))
-        assert readings["settings"]["dials"] == placed and readings["readings"][0]["straightened"]
-
-        # Made a value: it starts over (nothing to judge the new readings by), the sensor's own goes on.
-        own = view()["value"]
-        changed = {**reading, "items": [{**item, "mode": "value", "display": "lcd", "dials": [], "threshold": 0.5}]}
-        assert client.patch(f"/api/v1/sensors/{sid}", json={"reading": changed}).status_code == 200
-        assert wait_for(lambda: rt.live_state(sid).items["copy"].reading_mode == "value", timeout=20)
-        assert view()["value"] == own
-        # Removed: its days and limit go, so a new item with its key starts over.
-        assert client.patch(f"/api/v1/sensors/{sid}", json={"reading": counter}).status_code == 200
-        with rt.db.session() as s:
-            assert not s.scalars(select(ItemStat).where(ItemStat.sensor_id == sid)).all()
-            assert not s.scalars(select(ItemWatch).where(ItemWatch.sensor_id == sid)).all()
-
-
-@requires_reader
-def test_a_dial_both_a_digit_of_its_counter_and_a_flow_of_its_own(settings):
-    """The ×0.1 dial of a water meter is a digit of its counter (``dials``: one value with the wheels)
-    and may also be a turning dial item (its own entity: a flow, never added to the counter's value),
-    read from the same picture."""
-
-    class Camera:
-        jpeg = b""
-
-        def show(self, value: float) -> None:
-            buf = io.BytesIO()
-            render_meter(value)[0].save(buf, format="JPEG", quality=92)
-            self.jpeg = buf.getvalue()
-
-        async def grab(self, source_type, source, camera=None):
-            return self.jpeg
-
-        async def close(self):
-            pass
-
-    _, roi, placed = render_meter(187.79)
-    first = placed[0]  # the ×0.1 dial: a tenth of a m³ a number, a whole m³ a turn
-    sweep = {"key": "flow", "name": "Flow", "mode": "flow", "display": "dial", "unit": "m³", "per_turn": 1}
-    sweep["box"] = {
-        "x": first["x"] - first["r"],
-        "y": first["y"] - first["r"],
-        "w": 2 * first["r"],
-        "h": 2 * first["r"],
-    }
-    reading = {"mode": "counter", "display": "counter", "digits": 5, "decimals": 0, "dials": placed, "items": [sweep]}
-    reading |= {"change_limit": "fixed", "max_rate": 1000}
-    camera = Camera()
-    camera.show(187.79)
-    with TestClient(create_app(settings)) as client:
-        rt = client.app.state.runtime
-        rt.grabber = camera
-        sent: dict[str, object] = {}
-
-        async def publish(topic, payload, retain=False):
-            sent[topic] = payload
-
-        rt.mqtt.publish = publish
-        read = client.post(
-            "/api/v1/preview/read",
-            json={"source_type": "http", "source": "http://fake", "roi": roi, "reading": reading},
-        ).json()
-        assert read["value"] == "187.7900" and read["items"][0]["needle"] == pytest.approx(7.9, abs=0.2)
-        body = {"name": "Water", "kind": "reading", "source_type": "http", "source": "http://fake", "roi": roi}
-        resp = client.post("/api/v1/sensors", json=body | {"interval_s": 1, "debounce": 1, "reading": reading})
-        assert resp.status_code == 201, resp.text
-        sid = resp.json()["id"]
-        view = lambda: client.get(f"/api/v1/sensors/{sid}").json()["reading"]  # noqa: E731
-        flow = lambda: float(view()["item_states"].get("flow", {}).get("value") or 0)  # noqa: E731
-        at = lambda: (view()["item_states"].get("flow", {}).get("last") or {}).get("at")  # noqa: E731
-        # The meter runs: 0.02 m³ a check, the ×0.1 dial a fifth of a number on.
-        value = 187.79
-        for _ in range(40):
-            seen = at()
-            value = round(value + 0.02, 2)
-            camera.show(value)
-            wait_for(lambda seen=seen: at() != seen, timeout=10)
-            if flow() > 0:
-                break
-        assert flow() > 0, view()["item_states"]
-        assert sent["visionstate/water/items/flow/running"] == "ON"
-        # The counter goes on with its own value, the dial as its first decimal; the flow is not in it.
-        assert wait_for(lambda: abs(float(view()["value"] or 0) - value) < 0.03, timeout=20), (view()["value"], value)
-        assert float(view()["value"]) < 188
+        rt.run_once = counted
+        grabs = camera.grabs
+        assert wait_for(lambda: checks >= 12, timeout=30)
+        assert camera.grabs - grabs <= checks / 2, (camera.grabs - grabs, checks)  # mostly one picture for three

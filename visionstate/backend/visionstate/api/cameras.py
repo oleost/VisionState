@@ -12,8 +12,6 @@ from PIL import Image
 from pydantic import BaseModel, Field, field_validator
 
 from .. import imaging, readers
-from ..engine import Runtime
-from ..engine.items import item_rois
 from ..redact import redact
 from ..settings import (
     DETECTION,
@@ -22,7 +20,6 @@ from ..settings import (
     TRIGGER_DEFAULTS,
     TRIGGER_LIMITS,
     extra_digits,
-    merge_item,
     merge_objects,
     merge_reading,
 )
@@ -216,7 +213,6 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
     roi = body.roi.normalised() if body.roi else None
     face = await asyncio.to_thread(meter_face, image, roi, settings)
     gauge = settings["display"] == "gauge"
-    items = await _read_items(rt, image, roi, settings)
     return {
         **face,
         "image": "data:image/jpeg;base64," + base64.b64encode(data).decode(),
@@ -229,11 +225,13 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
         # A gauge: where its needle points (degrees clockwise from the top; None: none found), whether
         # that is off its scale, and how sure.
         **(_gauge_read(text) if gauge else {}),
-        "items": items,
         # A mechanical counter read with another number of digits than it has wheels.
         "wrong_digit_count": readers.wrong_digit_count(text.text, settings),
         # Its pointer dials as read: where each needle was found (None: none seen) and how sure.
-        "dials": _dials_read(text, settings),
+        "dials": [
+            {"needle": row.get("needle"), "certainty": row.get("certainty", 0.0)}
+            for row in (text.details or {}).get("wheels", {}).get("per_wheel", [])[int(settings["digits"]) :]
+        ],
     }
 
 
@@ -246,65 +244,13 @@ def _gauge_read(text: readers.Text) -> dict:
     }
 
 
-async def _read_items(rt: Runtime, image: Image.Image, roi: dict | None, settings: dict) -> list[dict]:
-    """Each item of the settings as its checks read it (engine/items.py): its region in the picture, its
-    text, value, how sure, a gauge's needle, a turning dial's, and a counter's pointer dials with the
-    face round it to place them on. An item that cannot be read says why."""
-    if not settings.get("items"):
-        return []
-    straightened = bool(settings.get("straighten")) and imaging.region_corners(roi) is not None
-    rois = await asyncio.to_thread(item_rois, image, roi, straightened, settings["items"])
-    out = []
-    for item in settings["items"]:
-        merged, item_roi = merge_item(item), rois.get(item["key"])
-        empty = {"key": item["key"], "roi": item_roi, "text": "", "value": None, "score": 0.0}
-        if item_roi is None:
-            out.append({**empty, "error": "No region"})
-            continue
-        try:
-            text, used = await rt.read_number(image, item_roi, merged)
-        except Exception as err:  # noqa: BLE001 - reader missing: said for this item, the others read
-            out.append({**empty, "error": redact(str(err))})
-            continue
-        jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
-        details = text.details or {}
-        dial, counter = merged["display"] == "dial", merged["display"] == "counter"
-        out.append(
-            {
-                **empty,
-                "text": text.text,
-                "value": None if dial else readers.format_value(readers.parse(text.text, merged), merged),
-                "score": round(text.score, 4),
-                "read_image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(),
-                **(_gauge_read(text) if merged["display"] == "gauge" else {}),
-                **({"needle": details.get("needle")} if dial else {}),
-                **(
-                    {
-                        **await asyncio.to_thread(meter_face, image, item_roi, merged),
-                        "wrong_digit_count": readers.wrong_digit_count(text.text, merged),
-                        "dials": _dials_read(text, merged),
-                    }
-                    if counter
-                    else {}
-                ),
-            }
-        )
-    return out
-
-
-def _dials_read(text: readers.Text, settings: dict) -> list[dict]:
-    """A counter's pointer dials as read: where each needle was found (None: none seen) and how sure."""
-    return [
-        {"needle": row.get("needle"), "certainty": row.get("certainty", 0.0)}
-        for row in (text.details or {}).get("wheels", {}).get("per_wheel", [])[int(settings["digits"]) :]
-    ]
-
-
 def meter_face(image: Image.Image, roi: dict | None, settings: dict) -> dict:
-    """The meter face (or panel) around a reading sensor's region, straightened as it is read
-    (imaging.meter_face), where pointer dials, gauges and items are placed — the picture and the part
-    of the plane it shows (``face_box``, in units of the region's height). Nothing without a region
-    that makes an area."""
+    """For a counter read by a wheel reader and a gauge: the meter face around its region, straightened as
+    it is read (imaging.meter_face), where pointer dials and the gauge are placed — the picture and the
+    part of the plane it shows (``face_box``, in units of the region's height). Nothing for others, nor
+    without a region that makes an area."""
+    if not readers.uses_wheels(settings) and settings["display"] != "gauge":
+        return {}
     straightened = bool(settings.get("straighten")) and imaging.region_corners(roi) is not None
     flat = imaging.reading_plane(image, roi, straightened)
     if flat is None:

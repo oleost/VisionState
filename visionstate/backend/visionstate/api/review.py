@@ -14,17 +14,14 @@ from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from .. import imaging, readers, sounds
-from ..db import Face, Prediction, Sample, SampleLabel, Sensor, watch_row
+from ..db import Face, Prediction, ReadingWatch, Sample, SampleLabel, Sensor
 from ..engine import Runtime, with_shared
-from ..engine.reading import reading_settings
 from ..settings import (
     FACE_UNKNOWN_KEY,
     KIND_OBJECTS,
     KIND_READING,
     KIND_SOUND,
-    READING_KEY,
     REVIEW_QUEUE,
-    merge_item,
     merge_objects,
     merge_reading,
     merge_sound,
@@ -142,7 +139,7 @@ def _newest_rejected(s: Session, row: Prediction) -> bool:
     confirms can take that value's place: engine.reading.anchor_reading)."""
     if row.published_key is not None:
         return False
-    watch = watch_row(s, row.sensor_id, row.state_key or READING_KEY)  # the sensor's own reading's, or its item's
+    watch = s.get(ReadingWatch, row.sensor_id)
     read_at = (row.created_at if row.created_at.tzinfo else row.created_at.replace(tzinfo=UTC)).timestamp()
     if watch is not None and (watch.accepted_at or 0.0) >= read_at:
         return False
@@ -151,7 +148,6 @@ def _newest_rejected(s: Session, row: Prediction) -> bool:
         .select_from(Prediction)
         .where(
             Prediction.sensor_id == row.sensor_id,
-            Prediction.state_key == row.state_key,  # the same reading: the sensor's own, or one item's
             Prediction.published_key.is_not(None),
             Prediction.created_at > row.created_at,
         )
@@ -176,10 +172,9 @@ async def review_answer(prediction_id: int, body: ReviewIn, request: Request) ->
     if kind == KIND_SOUND:
         return await _answer_sound(rt, prediction_id, body)
 
-    def answer_reading() -> tuple[int, str, datetime, str] | None:
-        """Checks that the answer fits the kind; stores a reading's. Returns the reading to anchor on, if
-        any, with the state key of what it read (the sensor's own reading, or an item's key)."""
-        anchor: tuple[int, str, datetime, str] | None = None
+    def answer_reading() -> tuple[int, str, datetime] | None:
+        """Checks that the answer fits the kind; stores a reading's. Returns the reading to anchor on, if any."""
+        anchor: tuple[int, str, datetime] | None = None
         with rt.db.session() as s:
             row = s.get(Prediction, prediction_id)
             if row is None:
@@ -191,10 +186,7 @@ async def review_answer(prediction_id: int, body: ReviewIn, request: Request) ->
                 if body.action != "skip":
                     row.read_ok = body.action == "read_ok"
                     row.correct_value = None
-                    # The sensor's own reading, or one of its items (None: an item removed since, no value to anchor).
-                    found = reading_settings(sensor, row.state_key or READING_KEY)
-                    gone = found is None
-                    settings = found if found is not None else merge_item({})
+                    settings = merge_reading(sensor.reading)
                     flow = settings["mode"] == "flow"  # a turning dial: no value to type, none to anchor
                     if body.action == "misread" and body.value and body.value.strip() and not flow:
                         number = readers.right_value(body.value, settings)  # digits only: placed like the reader
@@ -205,8 +197,8 @@ async def review_answer(prediction_id: int, body: ReviewIn, request: Request) ->
                     probs = row.probs or {}
                     kept = probs.get("reason") in ANCHOR_REASONS
                     right = row.correct_value if body.action == "misread" else probs.get("value") if kept else None
-                    if right is not None and not flow and not gone and _newest_rejected(s, row):
-                        anchor = (row.sensor_id, right, row.created_at, row.state_key or READING_KEY)
+                    if right is not None and not flow and _newest_rejected(s, row):
+                        anchor = (row.sensor_id, right, row.created_at)
                 row.reviewed = True
             elif body.action not in ("confirm", "label", "skip"):
                 raise HTTPException(400, "Answer confirm, label or skip")
@@ -215,8 +207,7 @@ async def review_answer(prediction_id: int, body: ReviewIn, request: Request) ->
     anchor = await asyncio.to_thread(answer_reading)
     if kind == KIND_READING:
         if anchor is not None:
-            sensor_id, value, at, key = anchor
-            await rt.anchor_reading(sensor_id, value, at, key)
+            await rt.anchor_reading(*anchor)
         await rt.publish_review_count()
         return {"ok": True}
 

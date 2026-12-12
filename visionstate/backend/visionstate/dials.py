@@ -627,9 +627,8 @@ def min_change(gauge: dict) -> float:
 
 
 def place_picture(image: Image.Image, roi: dict | None, straightened: bool, details: dict) -> Image.Image | None:
-    """What a gauge's reading looked like, from its details: its circle (``details["gauge"]``, placed in
-    the plane or the one inside the region) cut from the plane of the region, the needle found drawn
-    on it. None for another reading: its region is the picture."""
+    """What a gauge looked like, from the details of its reading (``details["gauge"]``): its circle cut
+    from the plane of the region, the needle found drawn on it. None for a reading of a whole region."""
     gauge = details.get("gauge")
     if gauge is None:
         return None

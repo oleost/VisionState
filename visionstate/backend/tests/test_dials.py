@@ -714,9 +714,9 @@ def test_a_meter_with_pointer_dials(settings):
         assert client.post("/api/v1/preview/read", json={**preview, "reading": many}).status_code == 422
         far = {**reading, "dials": [{"x": 0, "y": READING["dial_reach"] + 2, "r": 0.5}]}
         assert client.post("/api/v1/preview/read", json={**preview, "reading": far}).status_code == 422
-        # Every display has its meter face: further items are placed on it (docs/READINGS_PLAN.md).
+        # Other displays have no meter face (a gauge has one: its circle is placed on it).
         lcd = client.post("/api/v1/preview/read", json={**preview, "reading": {"display": "lcd"}}).json()
-        assert lcd["face"].startswith("data:image/jpeg") and lcd["items"] == []
+        assert "face" not in lcd
 
         # A sensor: its value, History and the readings export carry the dials.
         body = {"name": "Water", "kind": "reading", "source_type": "http", "source": "http://fake", "roi": camera.roi}

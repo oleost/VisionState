@@ -709,14 +709,13 @@ test('new gauge sensor through the wizard: its scale set on the picture, its val
   // A gauge gives a value: no modes to choose; it starts with a 0-100 scale over 270° to be set.
   await expect(page.getByText('What is the number?')).toHaveCount(0);
   await expect(page.getByText(/Read “[\d.]+” → /)).toBeVisible({ timeout: 60_000 });
-  await press(page.getByTestId('edit-items'), info);
-  const card = page.getByTestId('item-card');
-  await expect(card).toHaveCount(1);
-  await press(card.getByRole('button', { name: /This gauge/ }), info);
+  await press(page.getByTestId('edit-gauge'), info);
+  const card = page.locator('.read-images');
+  await expect(card.getByTestId('gauge-editor')).toBeVisible();
   await card.getByTestId('mark-value').nth(1).fill('10');
   await page.getByLabel('Digits after the decimal point').fill('1');
   await page.getByLabel('Unit').first().fill('bar');
-  await expect(card.getByTestId('item-read')).toContainText(/Reads [45]\.\d/, { timeout: 30_000 });
+  await expect(card.getByTestId('gauge-read')).toContainText(/Reads [45]\.\d/, { timeout: 30_000 });
   await expectNoHorizontalOverflow(page);
   await expectNoClipping(page, '.btn, .kind, .mode, .card');
   await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'wizard-gauge.png'), fullPage: true });
@@ -920,33 +919,28 @@ test('a water meter with pointer dials: placed on its face in Settings, read as 
   }
 });
 
-test('an engine panel: gauges placed in Settings, their scale and needle tapped, each read on the Live tab', async ({ page, request }, info) => {
+test('an engine panel as three sensors: a gauge placed in Settings, its scale and needle tapped; each read on its own', async ({ page, request }, info) => {
   const errors = watchErrors(page);
-  // The hour meter is the sensor's own reading; the two gauges beside it are its items (docs/READINGS_PLAN.md).
+  // One sensor per thing read on the panel: its hour meter and its two gauges, all on the same camera.
   const { region, gauges } = await (await request.get(PANEL_REGION)).json();
-  const made = await request.post('api/v1/sensors', {
-    data: {
-      name: 'Engine panel',
-      kind: 'reading',
-      source_type: 'http',
-      source: PANEL_URL(0, 90),
-      roi: region,
-      reading: { mode: 'value', display: 'lcd', decimals: 1, unit: 'h' },
-      interval_s: 3600,
-    },
-  });
-  expect(made.ok(), await made.text()).toBeTruthy();
-  const sensor = await made.json();
+  const scale = { marks: [{ angle: 225, value: 0 }, { angle: 135, value: 10 }] };
+  const common = { kind: 'reading', source_type: 'http', source: PANEL_URL(0, 90), roi: region, interval_s: 3600 };
+  const make = async (name: string, reading: object) => {
+    const made = await request.post('api/v1/sensors', { data: { ...common, name, reading } });
+    expect(made.ok(), await made.text()).toBeTruthy();
+    return (await made.json()) as { id: number; reading: object };
+  };
+  const gauge = { mode: 'value', display: 'gauge', decimals: 1 };
+  const oil = await make('Oil pressure', { ...gauge, unit: 'bar', gauge: scale });
+  const sensors = [oil, await make('Temperature', { ...gauge, unit: '°C', gauge: { ...gauges[1], ...scale } }), await make('Hours', { mode: 'value', display: 'lcd', decimals: 1, unit: 'h' })];
   try {
-    await page.goto(`#/sensors/${sensor.id}/settings/detect`);
+    await page.goto(`#/sensors/${oil.id}/settings/detect`);
     await expect(page.locator('.frame .roi')).toBeVisible();
-    await press(page.getByTestId('edit-items'), info);
-    const card = page.getByTestId('items-card');
-    const editor = card.getByTestId('items-editor');
+    await press(page.getByTestId('edit-gauge'), info);
+    const card = page.getByTestId('gauge-card');
+    const editor = card.getByTestId('gauge-editor');
     await expect(editor.locator('img')).toBeVisible({ timeout: 60_000 });
-    // A gauge added beside the region: a circle with its card open; dragged it moves.
-    await press(card.getByTestId('item-add-gauge'), info);
-    await expect(card.getByTestId('item-card')).toHaveCount(1);
+    // The circle starts inside the region (the hour meter here); dragged it moves to the gauge beside it.
     const circle = editor.locator('circle').first();
     await circle.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     const before = (await circle.boundingBox())!;
@@ -969,59 +963,24 @@ test('an engine panel: gauges placed in Settings, their scale and needle tapped,
     const now = await center(circle);
     await drag(page, info, now, now);
     await expect(card.getByTestId('tap-colour')).toContainText('Needle colour');
-    await expect(card.getByTestId('item-read')).toContainText(/Reads|No needle found|outside the scale/, { timeout: 30_000 });
+    await expect(card.getByTestId('gauge-read')).toContainText(/Reads|No needle found|outside the scale/, { timeout: 30_000 });
     await expectNoHorizontalOverflow(page);
     await expectNoClipping(page, '.btn, .card');
-    await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'settings-items.png'), fullPage: true });
-    // A counter as an item: its card holds the reading editor, and the wheel reader gives it dials of its own.
-    await press(card.getByTestId('item-add-counter'), info);
-    await expect(card.getByTestId('item-card')).toHaveCount(2);
-    const counterCard = card.getByTestId('item-card').nth(1);
-    await expect(counterCard.getByText('Number of digits')).toBeVisible();
-    await expect(counterCard.getByText('Limit how fast the counter may go up')).toBeVisible();
-    await press(counterCard.getByTestId('item-edit-dials'), info);
-    await expect(counterCard.getByText('The small dials beside its wheels', { exact: false })).toBeVisible();
-    await expect(counterCard.locator('img').first()).toBeVisible({ timeout: 30_000 });
-    await expectNoHorizontalOverflow(page);
-    await expectNoClipping(page, '.btn, .card');
+    await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'settings-gauge.png'), fullPage: true });
 
-    // Both gauges where they are, with their scale: each its own value, shown on the Live tab.
-    const scale = { marks: [{ angle: 225, value: 0 }, { angle: 135, value: 10 }] };
-    // An item's place is its box: a gauge's the square round its circle.
-    const square = (g: { x: number; y: number; r: number }) => ({ x: g.x - g.r, y: g.y - g.r, w: 2 * g.r, h: 2 * g.r });
-    const items = [
-      { key: 'oil', name: 'Oil pressure', mode: 'value', display: 'gauge', decimals: 1, unit: 'bar', device_class: 'pressure', box: square(gauges[0]), gauge: scale },
-      { key: 'temp', name: 'Temperature', mode: 'value', display: 'gauge', decimals: 1, unit: '°C', device_class: 'temperature', box: square(gauges[1]), gauge: scale },
-    ];
-    const saved = await request.patch(`api/v1/sensors/${sensor.id}`, { data: { reading: { ...sensor.reading, items } } });
+    // The gauge where it is, with its scale: each sensor its own value, on its own Live tab.
+    const saved = await request.patch(`api/v1/sensors/${oil.id}`, { data: { reading: { ...oil.reading, gauge: { ...gauges[0], ...scale } } } });
     expect(saved.ok(), await saved.text()).toBeTruthy();
-    await request.post(`api/v1/sensors/${sensor.id}/classify`);
-    await page.goto(`#/sensors/${sensor.id}/live`);
-    const live = page.getByTestId('items-live');
-    await expect(live).toContainText(/Oil pressure\s*[45]\.\d bar/, { timeout: 60_000 });
-    await expect(live).toContainText(/Temperature\s*8\.\d °C/);
-    await expect(page.locator('.value-card .value')).toHaveText('1234.5 h');
-    await expect.poll(() => live.locator('img').first().evaluate((img: HTMLImageElement) => img.naturalWidth), { timeout: 30_000 }).toBeGreaterThan(0);
-    await expectNoHorizontalOverflow(page);
-    await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'live-items.png'), fullPage: true });
-    // In Home Assistant each is an entity of its own, with its diagnostics to choose from.
-    await page.goto(`#/sensors/${sensor.id}/settings/home-assistant`);
-    const oil = page.locator('table.entities tr', { has: page.getByText('Oil pressure', { exact: true }) });
-    await expect(oil.getByRole('checkbox')).toHaveCount(5);
-    await expect(oil.getByRole('checkbox', { name: 'Oil pressure', exact: true })).toBeChecked();
-    await expectNoHorizontalOverflow(page);
-    // The Quality tab shows the sensor's own readings or one item's.
-    await page.goto(`#/sensors/${sensor.id}/quality`);
-    const parts = page.getByTestId('quality-part');
-    await expect(parts).toHaveCount(3, { timeout: 30_000 });
-    await press(parts.nth(1), info);
-    await expect(parts.nth(1)).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText(/readings accepted|no readings/).first()).toBeVisible({ timeout: 30_000 });
+    for (const sensor of sensors) await request.post(`api/v1/sensors/${sensor.id}/classify`);
+    for (const [sensor, value] of [[sensors[0], /^[45]\.\d bar$/], [sensors[1], /^8\.\d °C$/], [sensors[2], /^1234\.5 h$/]] as const) {
+      await page.goto(`#/sensors/${sensor.id}/live`);
+      await expect(page.locator('.value-card .value')).toHaveText(value, { timeout: 60_000 });
+    }
     await expectNoHorizontalOverflow(page);
     errors.expectNone();
   } finally {
     await page.goto('about:blank');
-    await request.delete(`api/v1/sensors/${sensor.id}`);
+    for (const sensor of sensors) await request.delete(`api/v1/sensors/${sensor.id}`);
   }
 });
 

@@ -1,34 +1,28 @@
 <script lang="ts">
-  // What the picture of a reading sensor edits (the wizard and Settings): its region; a counter read by a
-  // wheel reader's pointer dials; and its own gauge and further items (gauges, displays) in the same picture.
-  type Editing = 'counter' | 'dials' | 'items';
-  let {
-    editing = $bindable(),
-    dials,
-    canDial,
-    items,
-    gauge = false,
-    counter = false,
-  }: { editing: Editing; dials: number; canDial: boolean; items: number; gauge?: boolean; counter?: boolean } = $props();
+  // What the picture of a reading sensor edits (the wizard and Settings): its region, and a counter read
+  // by a wheel reader's pointer dials or a gauge sensor's gauge (its circle and scale).
+  type Editing = 'counter' | 'dials' | 'gauge';
+  let { editing = $bindable(), dials, gauge = false }: { editing: Editing; dials: number; gauge?: boolean } = $props();
 </script>
 
 <div class="row wrap switch" role="group" aria-label="What the picture edits">
   <span class="small muted">Edit:</span>
   <button type="button" class="btn sm" class:primary={editing === 'counter'} aria-pressed={editing === 'counter'} onclick={() => (editing = 'counter')} data-testid="edit-region">
-    {counter ? 'Counter' : 'Region'}
+    {gauge ? 'Region' : 'Counter'}
   </button>
-  {#if canDial}
+  {#if gauge}
+    <button type="button" class="btn sm" class:primary={editing === 'gauge'} aria-pressed={editing === 'gauge'} onclick={() => (editing = 'gauge')} data-testid="edit-gauge">
+      Gauge
+    </button>
+  {:else}
     <button type="button" class="btn sm" class:primary={editing === 'dials'} aria-pressed={editing === 'dials'} onclick={() => (editing = 'dials')} data-testid="edit-dials">
       Dials{dials ? ` (${dials})` : ''}
     </button>
   {/if}
-  <button type="button" class="btn sm" class:primary={editing === 'items'} aria-pressed={editing === 'items'} onclick={() => (editing = 'items')} data-testid="edit-items">
-    {gauge ? 'Gauge' : 'Gauges'} &amp; items{items ? ` (${items})` : ''}
-  </button>
-  {#if editing === 'counter' && canDial && !dials}
+  {#if editing === 'counter' && gauge}
+    <span class="xsmall faint">Then place the gauge and set its scale under <em>Gauge</em>.</span>
+  {:else if editing === 'counter' && !dials}
     <span class="xsmall faint">Has the meter pointer dials (×0.1, ×0.01 …)? Add them under <em>Dials</em>.</span>
-  {:else if editing === 'counter' && gauge}
-    <span class="xsmall faint">Then place the gauge and set its scale under <em>Gauge &amp; items</em>.</span>
   {/if}
 </div>
 

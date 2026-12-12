@@ -12,7 +12,7 @@
   import RoiEditor from '../lib/components/RoiEditor.svelte';
   import { dateTime, pct } from '../lib/format';
   import { objectName } from '../lib/objects';
-  import { itemOf, readingDetail, readingRoi, readingUnit, rejectReason, repeatedNote, settingsOf } from '../lib/reading';
+  import { readingDetail, readingRoi, readingUnit, rejectReason, repeatedNote } from '../lib/reading';
   import { route, setQuery } from '../lib/router.svelte';
   import type { ObjectQuestion, ReviewItem } from '../lib/types';
   import { REVIEW_REASONS, TONE_COLOR } from '../lib/ui';
@@ -75,10 +75,7 @@
   /** An object sensor's question: may this box be one of its own labels? */
   const question = (item: ReviewItem) => (item.sensor.kind === 'objects' ? ((item.probs as unknown as { ask?: ObjectQuestion }).ask ?? null) : null);
   const labelName = (item: ReviewItem, key: string) => objectName(key, item.sensor.labels);
-  const unitOf = (item: ReviewItem) => {
-    const settings = settingsOf(item, item.sensor.reading);
-    return settings ? readingUnit(settings) : '';
-  };
+  const unitOf = (item: ReviewItem) => (item.sensor.reading ? readingUnit(item.sensor.reading) : '');
   /** Sidebar line: what was read, or the state the AI predicted. */
   const summary = (item: ReviewItem) => {
     const q = question(item);
@@ -308,16 +305,15 @@
         <ReadingSeen item={current} />
         <div class="col center">
           <p class="question">
-            {#if itemOf(current, current.sensor.reading)}<span class="muted">{itemOf(current, current.sensor.reading)?.name || current.state_key}:</span>{/if}
             Did it read <span class="mono">“{d.text || '—'}”</span>{d.value ? ` (${d.value}${unitOf(current) ? ` ${unitOf(current)}` : ''})` : ''} right?
           </p>
           <p class="small muted">
-            {#if d.reason}Rejected: {rejectReason(d.reason, settingsOf(current, current.sensor.reading)?.display)} — the last value was kept.
+            {#if d.reason}Rejected: {rejectReason(d.reason, current.sensor.reading?.display)} — the last value was kept.
             {:else}Accepted and published. A random check to find misreads that pass every test.{/if}
           </p>
           {#if repeatedNote(current)}<p class="small muted">{repeatedNote(current)}</p>{/if}
           {#key current.id}
-            <ReadingVerdict item={current} reading={settingsOf(current, current.sensor.reading)} unit={unitOf(current)} large onanswer={readingAnswered} />
+            <ReadingVerdict item={current} reading={current.sensor.reading} unit={unitOf(current)} large onanswer={readingAnswered} />
           {/key}
         </div>
       {:else if current && isSound(current)}

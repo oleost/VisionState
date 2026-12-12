@@ -1291,17 +1291,14 @@ is part of backups and needs no restart.
 | **Faces and plates between the checks** ✅ | A camera's stream kept open (only its key frames decoded until someone comes), faces and plates looked for in it between the checks and in a burst while someone is there, Home Assistant cameras over WebRTC (about a second behind), streams that stall opened again — [`FACE_RECOGNITION_PLAN.md`](FACE_RECOGNITION_PLAN.md), [`PLATE_RECOGNITION_PLAN.md`](PLATE_RECOGNITION_PLAN.md) §11 | 0.16.0 (betas 0.16.0b6–b22) |
 | **Wheel reader v3, pale pointers** ✅ | `wheels-v3` the default for new counters (a wheel caught turning under infrared read right), a wheel with its own crop for unevenly spaced wheels, a pale pointer found under infrared, by day and in a tinted picture (issue #96) — [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) | 0.16.0 (betas 0.16.0b20–b29) |
 | **Better counter readings** | More shared meters, labels, loss and calibration for the next model, later the last value as an expectation — status per step in [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) | planned |
-| **Several readings in one picture** | A reading sensor reads a list of items of any type (display, counter, turning dial, gauge) from one picture, each with its own entities, history and Review; sensors released before become one item with their entities unchanged — [`READINGS_PLAN.md`](READINGS_PLAN.md) | planned |
-| **Gauges** | A reading sensor for needles on scales (pressure, temperature, humidity), several gauges in one picture (an engine panel): the needle reader's long-needle path, a scale set from marks the user points at, an entity per gauge — [`GAUGE_PLAN.md`](GAUGE_PLAN.md) | planned |
+| **Several readings in one picture** | A reading sensor per thing read, the sensors on one camera sharing their pictures, and with the same light one picture in it — [`READINGS_PLAN.md`](READINGS_PLAN.md) | built, not released |
+| **Gauges** | A reading sensor for needles on scales (pressure, temperature, humidity), a sensor per gauge (an engine panel: several sensors on its camera): the needle reader's long-needle path, a scale set from marks the user points at — [`GAUGE_PLAN.md`](GAUGE_PLAN.md) | built, not released |
 | **Sound sensors** ✅ | A fourth sensor kind: sounds in a camera's or a microphone's stream, own sounds taught from clips, clips with the camera's video, review questions — status and what is left in [`SOUND_PLAN.md`](SOUND_PLAN.md) §13 | 0.13.0 (betas 0.13.0b1–b10) |
 
 **Open ideas** (not scheduled): more on the History page (export of a filtered selection, a
 summary per hour or day, "seen in the frame" as a filter, saved filters, bulk actions); merge
 import of a backup;
-less camera traffic (reuse the engine's latest frame in the UI); shared pictures for sensors with a
-light (only with the same camera *and* light: on the same moments, the longest light delay of them,
-the warm-up frames and the checked one shared — today each warms up and checks on its own time, the
-light itself already held together by `lights.py`); burst checks of sensors on one camera on shared
+less camera traffic (reuse the engine's latest frame in the UI); burst checks of sensors on one camera on shared
 moments too (today they share when they happen to coincide); ONVIF in the RTSP source (the camera's
 address and password give its stream addresses to pick from: for a camera not in Home Assistant, since
 one in it is read over WebRTC, §6); a sensor's stream rewound when a vehicle first comes (the last

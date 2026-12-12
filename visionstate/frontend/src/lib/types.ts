@@ -279,8 +279,6 @@ export interface ReadingSettings {
   flow_window_s: number;
   /** A gauge ("gauge" display): its circle, scale, needle colour and the change that is sent. */
   gauge: Gauge;
-  /** Further things read in the same picture, each with its own entities (docs/READINGS_PLAN.md). */
-  items: ReadingItem[];
 }
 
 /** A mark of a gauge's scale: where it is (degrees clockwise from the top) and its value. */
@@ -300,53 +298,6 @@ export interface Gauge {
   ccw?: boolean;
   colour?: [number, number, number] | null;
   min_change?: number | null;
-}
-
-/** An item's place: a box in the plane, in units of the region's height from its top-left (a gauge's and a
- * turning dial's: the square round its circle). */
-export interface PlaneBox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** A further thing a reading sensor reads in its picture (settings.READING_ITEM_DEFAULTS): any type, with the
- * reading settings of its own; its box is its region, read straightened. */
-export type ReadingItem = Omit<ReadingSettings, 'items'> & {
-  key: string;
-  name: string;
-  box: PlaneBox;
-  /** null: the sensor's (a gauge's: the gauge default). */
-  threshold?: number | null;
-};
-
-/** An item as a test read read it: its region in the picture, and for a counter its face and pointer dials. */
-export interface ItemRead {
-  key: string;
-  roi: Roi | null;
-  text: string;
-  value: string | null;
-  score: number;
-  read_image?: string;
-  gauge_needle?: number | null;
-  off_scale?: boolean;
-  needle?: number | null;
-  face?: string;
-  face_box?: [number, number, number, number];
-  region_width?: number;
-  dials?: DialRead[];
-  wrong_digit_count?: boolean;
-  error?: string;
-}
-
-/** An item's published value and last read (the sensor's view). */
-export interface ItemState {
-  value: string | null;
-  last: (ReadingResult & { needle?: number | null; error?: string }) | null;
-  has_image: boolean;
-  /** Why it could not be read at all (a reader that failed to load). */
-  error: string | null;
 }
 
 /** One period on a reading sensor's Quality tab (today, 7 days, 30 days). */
@@ -413,8 +364,6 @@ export interface ReadPreview {
   /** A gauge: where its needle points (degrees clockwise from the top), whether off its scale. */
   gauge_needle?: number | null;
   off_scale?: boolean;
-  /** Each item as read. */
-  items?: ItemRead[];
 }
 
 /** The last read of a reading sensor; reason = why it was rejected (null = accepted). */
@@ -437,8 +386,6 @@ export interface SensorReading extends ReadingSettings {
   camera_changed: { from: [number, number]; to: [number, number]; since: number } | null;
   /** Counters only. */
   limit: CounterLimit | null;
-  /** Each item's published value and last read, by key. */
-  item_states: Record<string, ItemState>;
 }
 
 /**
@@ -860,7 +807,7 @@ export interface HaEntityOption {
   on: boolean;
   /** An object sensor's: the class or own label it belongs to, and what it is of that object. */
   object?: string;
-  column?: 'detected' | 'count' | 'snapshot' | 'identified' | 'value' | 'raw' | 'problem' | 'accepted' | 'reader_image';
+  column?: 'detected' | 'count' | 'snapshot' | 'identified';
 }
 
 export interface SensorInput {
@@ -966,10 +913,6 @@ export interface AppConfig {
   /** Pointer dials: at most max_dials, radius within dial_radius, centre at most dial_reach outside the
    * region (both in units of the region's height). */
   reading_dials: { max_dials: number; dial_radius: [number, number]; dial_reach: number };
-  /** Items of a reading sensor besides its own reading (settings.READING["max_items"]). */
-  reading_max_items: number;
-  /** The threshold of a gauge item without its own (settings.GAUGE["threshold"]). */
-  gauge_threshold: number;
   /** Longest "What meter is this?" text of a readings export. */
   reading_export_meter_max_chars: number;
   storage_defaults: { history_max_gb: number };

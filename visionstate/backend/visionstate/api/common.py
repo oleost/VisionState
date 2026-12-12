@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import change_limit, detectors, dials, imaging, mqtt, readers, sounds, teach
+from .. import change_limit, detectors, dials, imaging, readers, sounds, teach
 from ..db import Face, ModelInfo, Sample, SampleLabel, Sensor
 from ..engine import LiveState, ObjectTrack, Runtime, SensorConfig, car_looks, with_shared
 from ..engine.logic import burst_pace
@@ -422,23 +422,9 @@ class GaugeIn(BaseModel):
             raise ValueError("A colour is three numbers from 0 to 255")
         return value
 
-    @property
-    def placed(self) -> bool:
-        return self.x is not None and self.y is not None and self.r is not None
 
-
-class BoxIn(BaseModel):
-    """A display item's place: a box in the plane (units of the region's height from its top-left)."""
-
-    x: float = Field(ge=_PLANE_X[0], le=_PLANE_X[1])
-    y: float = Field(ge=_PLANE_Y[0], le=_PLANE_Y[1])
-    w: float = Field(gt=0, le=READING_LIMITS["digits"][1] * 2 + 2 * READING["dial_reach"])
-    h: float = Field(gt=0, le=1 + 2 * READING["dial_reach"])
-
-
-class ReadingSettingsIn(BaseModel):
-    """How a reading (a sensor's own, or one of its items) turns what it reads into a value. Defaults
-    and limits: settings.READING_*."""
+class ReadingIn(BaseModel):
+    """How a reading sensor turns what it reads into a value. Defaults and limits: settings.READING_*."""
 
     mode: str = READING_DEFAULTS["mode"]
     decimals: int = Field(default=READING_DEFAULTS["decimals"], ge=_dlo["decimals"], le=_dhi["decimals"])
@@ -466,13 +452,20 @@ class ReadingSettingsIn(BaseModel):
     gauge: GaugeIn = GaugeIn()
 
     @model_validator(mode="after")
-    def _dial_is_flow(self) -> ReadingSettingsIn:
+    def _dial_is_flow(self) -> ReadingIn:
         """A turning dial gives a flow, and only a turning dial does; a gauge gives a value."""
         if (self.display == "dial") != (self.mode == "flow"):
             raise ValueError("A turning dial (display 'dial') goes with the mode 'flow', and only it")
         if self.display == "gauge" and self.mode != "value":
             raise ValueError("A gauge (display 'gauge') goes with the mode 'value'")
         return self
+
+    def scales(self) -> str | None:
+        """Why a gauge of these settings has no scale to read on (checked when a sensor is saved; a test
+        read takes a gauge without one)."""
+        if self.display != "gauge":
+            return None
+        return dials.gauge_marks_fit(self.gauge.model_dump())
 
     @field_validator("mode")
     @classmethod
@@ -512,7 +505,7 @@ class ReadingSettingsIn(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _wheel_boxes(self) -> ReadingSettingsIn:
+    def _wheel_boxes(self) -> ReadingIn:
         indices = {str(i) for i in range(self.digits)}
         for index, (left, top, right, bottom) in self.wheel_boxes.items():
             if not (index in indices and 0 <= left < right <= 1 and 0 <= top < bottom <= 1):
@@ -530,51 +523,6 @@ class ReadingSettingsIn(BaseModel):
     @classmethod
     def _unit(cls, value: str) -> str:
         return value.strip()
-
-
-class ItemIn(ReadingSettingsIn):
-    """A further thing a reading sensor reads in its picture (settings.READING_ITEM_DEFAULTS): its key
-    and name, its place (a box in the plane of the sensor's region: its own region) and the settings of
-    what it is. A gauge's circle is the one inside its box."""
-
-    key: str = Field(pattern=r"^[a-z0-9][a-z0-9_]{0,39}$")
-    name: str = Field(default="", max_length=60)
-    box: BoxIn
-    threshold: float | None = Field(default=None, ge=0, le=1)
-
-    @model_validator(mode="after")
-    def _item(self) -> ItemIn:
-        if self.mode == "time_left" or self.device_class == "duration":
-            raise ValueError(f"An item gives no time left ({self.name or self.key!r})")
-        self.straighten = True
-        self.gauge = self.gauge.model_copy(update={"x": None, "y": None, "r": None})
-        return self
-
-
-class ReadingIn(ReadingSettingsIn):
-    """A reading sensor's settings: its own reading, and the further things it reads in the same picture."""
-
-    items: list[ItemIn] = Field(default_factory=list, max_length=READING["max_items"])
-
-    @model_validator(mode="after")
-    def _item_keys(self) -> ReadingIn:
-        """Every item has its own key, and none would share an entity with another or the sensor's."""
-        taken: set[str] = set()
-        for item in self.items:
-            if mqtt.item_key_clashes(item.key, taken):
-                raise ValueError(f"Another item, or the sensor itself, already has the key {item.key!r}")
-            taken.add(item.key)
-        return self
-
-    def scales(self) -> str | None:
-        """Why a gauge of these settings has no scale to read on (checked when a sensor is saved; a test
-        read takes a gauge without one)."""
-        gauges = [("", self.gauge)] if self.display == "gauge" else []
-        gauges += [(item.name or item.key, item.gauge) for item in self.items if item.display == "gauge"]
-        for name, gauge in gauges:
-            if why := dials.gauge_marks_fit(gauge.model_dump()):
-                return f"{name}: {why}" if name else why
-        return None
 
 
 _slo = {k: v[0] for k, v in SOUND_LIMITS.items()}
@@ -825,16 +773,6 @@ def reading_view(sensor: Sensor, live: LiveState | None) -> dict | None:
         "value": live.debouncer.published if live else None,
         "last": live.reading if live else None,
         "has_image": bool(live and live.reading_image),
-        # Each item: its published value and last read (an item not read yet: none).
-        "item_states": {
-            key: {
-                "value": state.debouncer.published,
-                "last": state.reading,
-                "has_image": bool(state.reading_image),
-                "error": state.error or None,
-            }
-            for key, state in (live.items.items() if live else ())
-        },
         "camera_changed": live.camera_changed if live else None,
         "limit": limit_view(settings, live.watch) if live and settings["mode"] == "counter" else None,
     }

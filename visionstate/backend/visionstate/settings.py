@@ -150,11 +150,6 @@ READING_DEFAULTS = {
     # on it; None: GAUGE's auto) and the change that is sent ("min_change", in its unit; None: a share
     # of the scale, GAUGE["min_change_share"]).
     "gauge": {},
-    # Further things read in the same picture (docs/READINGS_PLAN.md §8): each an item with its own
-    # key, name, place in the plane the region is read in and all the reading settings above (any
-    # type: a display, a counter with its pointer dials, a turning dial, a gauge), its own entities,
-    # history and Review. The sensor's own reading (everything above) stays its first.
-    "items": [],
     # Values and times left: the largest plausible change between two readings (0 = no limit).
     # Counters use change_limit instead (see COUNTER_LIMIT).
     "max_step": 0.0,
@@ -394,7 +389,6 @@ READING = {
     "dial_wheel_lead_outside": 0.03,
     "dial_wheel_lead_max": 3,
     "max_dials": 6,
-    "max_items": 12,  # items of a reading sensor (READING_DEFAULTS["items"]) besides its own reading
     "dial_radius": (0.1, 4.0),
     "dial_reach": 6.0,
     "face_size": 720,
@@ -1501,33 +1495,6 @@ def merge_reading(stored: dict | None) -> dict:
     return {**READING_DEFAULTS, **(stored or {})}
 
 
-# An item of a reading sensor (READING_DEFAULTS["items"]): what it has besides the reading settings
-# (READING_DEFAULTS, its own). "key" names its entities and is never changed; "box" is its place
-# ({"x", "y", "w", "h"} in the plane the sensor's region is read in, units of the region's height
-# from its top-left corner; a gauge's and a turning dial's is the square round its circle): its region,
-# read straightened. "threshold": None takes the sensor's, and GAUGE["threshold"] for a gauge.
-READING_ITEM_DEFAULTS = {
-    "key": "",
-    "name": "",
-    "box": None,
-    "threshold": None,
-}
-# The state key of the history rows of a reading sensor's own reading (an item's rows have its key).
-READING_KEY = "reading"
-# Keys an item may not take: its entities' ids would be the sensor's own (mqtt.reading_item_ids).
-READING_ITEM_RESERVED = ("reading", "state", "confidence", "frame", "classify", "enabled", "raw", "problem")
-READING_ITEM_RESERVED += ("accepted", "rate", "running", "reader_image", "plate")
-
-
-def merge_item(item: dict) -> dict:
-    """An item's reading settings: its own on top of READING_ITEM_DEFAULTS and READING_DEFAULTS. Its
-    region is four corners (engine/items.py item_roi), always read straightened; a gauge's circle is
-    the one inside it."""
-    merged = {**READING_DEFAULTS, **READING_ITEM_DEFAULTS, **item, "straighten": True, "items": []}
-    gauge = {k: v for k, v in (merged.get("gauge") or {}).items() if k not in ("x", "y", "r")}
-    return {**merged, "gauge": gauge}
-
-
 def merge_triggers(stored: dict | None) -> dict:
     """Trigger settings of a sensor: stored values on top of TRIGGER_DEFAULTS. A camera use from
     before the camera settings (0.15.0b18 and older: "camera_use") becomes its preset's settings, and
@@ -1585,7 +1552,7 @@ EXPORT_STRIP_CREDENTIALS = True
 BACKUP_PARTS: dict[str, dict] = {
     "sensors": {
         "optional": False,
-        "tables": ("sensor", "state", "model_info", "reading_watch", "item_watch", "setting"),
+        "tables": ("sensor", "state", "model_info", "reading_watch", "setting"),
         "folders": ("heads_dir",),
         "restore": "replace",
     },
@@ -1603,7 +1570,7 @@ BACKUP_PARTS: dict[str, dict] = {
     },
     "history": {
         "optional": True,
-        "tables": ("prediction", "reading_stat", "item_stat"),
+        "tables": ("prediction", "reading_stat"),
         "folders": ("history_dir", "clips_dir"),
         "restore": "replace",
     },

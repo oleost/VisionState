@@ -74,9 +74,7 @@ def test_a_reading_sensor_is_told_to_raise_its_threshold_by_misreads_above_it(se
         sid = client.post("/api/v1/sensors", json={**base, "name": "Meter", "kind": "reading"}).json()["id"]
         client.patch(f"/api/v1/sensors/{sid}", json={"threshold": 0.5})
         for confidence, right in ((0.9, True), (0.95, True), (0.55, False), (0.6, False)):
-            add(rt, sid, state_key="reading", published_key=None, confidence=confidence, read_ok=right, reviewed=True)
-        # An item's answers (a gauge beside the display) are its own: they do not move the sensor's threshold.
-        add(rt, sid, state_key="oil", published_key=None, confidence=0.99, read_ok=False, reviewed=True)
+            add(rt, sid, state_key="", published_key=None, confidence=confidence, read_ok=right, reviewed=True)
         found = item(client, sid, "threshold")
         assert found["verb"] == "accepted" and found["advice"]["current"]["no_passed"] == 2
         assert found["advice"]["suggested"] == {"threshold": 0.61, "yes_passed": 2, "no_passed": 0}

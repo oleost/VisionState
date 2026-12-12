@@ -335,18 +335,14 @@ export const READING_TYPE_MODES: Record<ReadingType, ReadingMode[]> = {
   gauge: ['value'],
 };
 
-/** A new gauge (ItemsEditor): its radius in units of the region's height, and the scale it starts with
- * (a common 270° sweep from lower left, set to the gauge's own marks by tapping them). */
+/** The scale a new gauge starts with (ReadingEditor): a common 270° sweep from lower left, set to the gauge's own
+ * marks by tapping them. */
 export const GAUGE_NEW = {
-  radius: 1,
   marks: [
     { angle: 225, value: 0 },
     { angle: 135, value: 100 },
   ],
 };
-
-/** A new display item (ItemsEditor): its size in units of the region's height. */
-export const DISPLAY_ITEM_NEW = { w: 2, h: 0.6 };
 
 /** Units offered for a gauge. */
 export const GAUGE_UNITS = ['bar', 'kPa', 'psi', '°C', '°F', '%', 'V', 'rpm', 'mbar', 'hPa'];

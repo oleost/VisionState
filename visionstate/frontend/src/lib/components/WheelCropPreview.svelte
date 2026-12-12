@@ -4,7 +4,7 @@
 
   let {
     sourceType, source, roi, reading, wheel, crop,
-  }: { sourceType: string; source: string; roi: Roi | null; reading: Omit<ReadingSettings, 'items'>; wheel: number; crop: WheelBox } = $props();
+  }: { sourceType: string; source: string; roi: Roi | null; reading: ReadingSettings; wheel: number; crop: WheelBox } = $props();
 
   let region = $state<Awaited<ReturnType<typeof api.previewReadingRegion>> | null>(null);
   let error = $state('');

@@ -607,7 +607,7 @@ was until the dial is seen again; *problem* says why. A dial needs a few dozen p
 picture.
 
 **Gauges** — a needle that points at a value on a printed scale. Draw the region round the gauge,
-then open **Gauge & items**: the gauge's circle goes on the picture, centred on the needle's
+then open **Gauge**: the gauge's circle goes on the picture, centred on the needle's
 **pivot**, its handle at the needle's tip. Set the scale with **Tap the marks**: tap the first mark
 of the scale (where it starts), then the next ones in order, at least the last, and type each
 mark's value (0 and 10 bar; E and F as 0 and 100 %). More marks make an uneven scale right (a
@@ -620,22 +620,12 @@ The needle is found as the longest line from the pivot, a red one first; when a 
 drag pointer, a set hand or print that is taken for it, **Tap the needle** and tap on the needle
 itself: its colour is then looked for. **Send a new value when it changed by at least** keeps Home Assistant from
 storing a new row at every check while the needle trembles (1 % of the scale when empty); 0
-sends every change. The circle can hang outside the region: one region can be the whole panel.
+sends every change. The circle can also hang a little outside the region.
 
 **Several readings in one picture** — an engine panel's gauges beside its hour meter, a sign with
-several prices, a water meter's counter and its sweep hand. A reading sensor's own reading is the one
-its region shows; under **Gauge(s) & items** (in the wizard and the Region card in Settings) **+
-Gauge**, **+ Display**, **+ Counter** and **+ Turning dial** add more, each placed on the same
-straightened picture (a box round a display's digits or a counter's wheels, a circle on a gauge's
-pivot or round a turning dial) and read from the same picture at every check. Tap one's name to set
-it up as the sensor itself: its type, unit, Home Assistant type, decimals, how sure a reading must
-be and a counter's limit; a counter read by the wheel reader gets its own **Dials**. Each has its own
-entity in Home Assistant (`sensor.<sensor>_<name>`; a counter also its rate, a turning dial whether
-it runs; *raw*, *problem*, *accepted* and *reader image* to turn on under the Home Assistant tab),
-its own rows in History and its own questions in Review; one that cannot be read does not hold the
-others back. The Live tab lists them under **Also read here**; the Quality tab shows the sensor or
-one of them (the buttons at its top), each with its own export of readings, and **Checks and
-output** suggests a threshold for each.
+several prices: make a reading sensor for each, on the same camera, each with its own region. They
+take their pictures together (below, *Sensors on the exact same camera*), so the camera is asked once
+for all of them, and with the same light the light is switched on once.
 
 **A display or meter seen turned or at an angle** — a camera that cannot hang straight above it:
 with **Correct rotation and perspective** (with the region: under the picture in the wizard, in
@@ -983,9 +973,11 @@ Set up per sensor under **Settings → When to check**:
 Sensors on the exact same camera or address take their pictures together: their regular checks
 fall on the same moments (a sensor every 30 s and one every 60 s meet every minute), and they share
 one fresh picture, each checking its own region with its own model. A check can therefore come a
-little sooner than its interval after a trigger, never later. A sensor with a light, one that looks
-for faces or plates in a stream (it keeps the stream open to look between its checks), or one alone
-on its camera, takes its pictures by itself.
+little sooner than its interval after a trigger, never later. Sensors with the same light (the same
+entity, *when* and flash brightness) share it too: it is switched on once, given the longest *light
+delay* of them, and one picture is taken in it. One that looks for faces or plates in a stream (it
+keeps the stream open to look between its checks), or one alone on its camera, takes its pictures by
+itself.
 
 A typical garage setup: regular check every 300 s, the garage motion sensor and the opener as
 trigger entities, and change detection on for cameras without a motion sensor.

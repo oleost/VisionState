@@ -142,34 +142,6 @@
       </div>
     </section>
 
-    {#if reading.items?.length}
-      <section class="card pad col items-card" data-testid="items-live">
-        <div class="card-title"><h3>Also read here</h3></div>
-        {#each reading.items as item (item.key)}
-          {@const state = reading.item_states?.[item.key]}
-          {@const at = state?.last?.at}
-          <div class="item-row">
-            {#if state?.has_image && at}
-              <img class="item-seen" src={api.itemImageUrl(sensor.id, item.key, at)} alt="{item.name} as the reader saw it" />
-            {/if}
-            <div class="col item-text">
-              <span class="small muted">{item.name || item.key}</span>
-              <span class="mono item-value">{state?.value != null ? `${state.value} ${readingUnit(item)}`.trim() : '—'}</span>
-              {#if state?.error || state?.last?.error}
-                <span class="chip warn">{state.error || state.last?.error}</span>
-              {:else if state?.last?.reason}
-                <span class="chip warn">{rejectReason(state.last.reason, item.display)}</span>
-              {:else if state?.last}
-                <span class="xsmall faint">{pct(state.last.score)} sure · {ago(state.last.at)}</span>
-              {:else}
-                <span class="xsmall faint">Not read yet</span>
-              {/if}
-            </div>
-          </div>
-        {/each}
-      </section>
-    {/if}
-
     <EntitiesCard {sensor} />
   </aside>
 </div>
@@ -228,32 +200,6 @@
   }
   .danger-text {
     color: var(--c-danger);
-  }
-  .items-card {
-    gap: var(--space-3);
-  }
-  .item-row {
-    display: flex;
-    gap: var(--space-3);
-    align-items: center;
-  }
-  .item-seen {
-    width: 64px;
-    height: 64px;
-    object-fit: contain;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--c-border);
-    flex: none;
-  }
-  .item-text {
-    gap: 2px;
-    min-width: 0;
-    align-items: flex-start;
-  }
-  .item-value {
-    font-size: var(--fs-lg);
-    font-weight: 600;
-    overflow-wrap: anywhere;
   }
   @media (max-width: 1000px) {
     .layout {

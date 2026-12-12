@@ -156,10 +156,6 @@ class PublishingMixin(RuntimeBase):
             self._published_classes[cfg.id] = current
         if cfg.is_reading:
             await self.mqtt.remove_reading_extras(cfg.slug, cfg.reading["mode"])  # a rate, *running*
-            current = {item["key"] for item in cfg.reading.get("items") or []}
-            for key in self._published_classes.get(cfg.id, set()) - current:
-                await self.mqtt.remove_item(cfg.slug, key)  # removed: its entities go
-            self._published_classes[cfg.id] = current
         await self.mqtt.publish_discovery(cfg.descriptor)
         self._registry_wanted.set()
         if cfg.id in self.live:
