@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import time
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -409,6 +410,18 @@ def test_sensors_with_the_same_light_take_one_picture_in_it(when):
         await asyncio.gather(obj.run_once(configs[0]), obj.run_once(configs[1]))
         assert len(camera.calls) - calls == 1  # with light when dark: the picture taken before it
         assert len({id(call.args[1]) for call in obj._run_states.await_args_list}) == 1
+        # Each sensor sharing the light says it could not be switched on, not only the one that tried.
+        assert obj.live_state(1).light_error and obj.live_state(2).light_error
+        assert obj.live_state(2).light_error_entity == "light.flash"
+        ha.fail = False
+        # One of them in a burst: the light stays on until its burst ends, whichever took the picture.
+        obj.live_state(2).burst_until = time.time() + 0.3
+        await asyncio.gather(obj.run_once(configs[0]), obj.run_once(configs[1]))
+        assert not obj.live_state(1).light_error and not obj.live_state(2).light_error  # it came on
+        await asyncio.sleep(0.1)
+        assert ha.states["light.flash"] == "on"
+        await asyncio.sleep(0.4)
+        assert ha.states["light.flash"] == "off"
         await obj.shared_frames.close()
 
     asyncio.run(run())

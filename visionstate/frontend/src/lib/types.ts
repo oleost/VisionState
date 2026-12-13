@@ -890,7 +890,7 @@ export interface AppConfig {
     /** Seconds between checks while a car comes (PlateSettings.burst). */
     burst_interval_s: number;
   };
-  reading_sensor_defaults: { interval_s: number; threshold: number; debounce: number };
+  reading_sensor_defaults: { interval_s: number; threshold: number; debounce: number; gauge_threshold: number };
   reading_defaults: ReadingSettings;
   reading_limits: Record<
     'decimals' | 'digits' | 'max_step' | 'max_rate' | 'spot_rate' | 'rate_window_min' | 'per_turn' | 'flow_window_s',

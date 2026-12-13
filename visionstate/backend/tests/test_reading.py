@@ -178,8 +178,9 @@ def test_discovery_writes_the_unit_as_home_assistant_takes_it():
     assert (water["rate"]["unit_of_measurement"], water["rate"]["device_class"]) == ("m³/h", "volume_flow_rate")
     energy = configs({"mode": "counter", "unit": " kwh ", "device_class": "energy"})["state"]
     assert (energy["unit_of_measurement"], energy["device_class"]) == ("kWh", "energy")
-    # "mwh" could be MWh or mWh, "dm³" is no water unit: sent without the device class.
-    for unit, device_class in (("mwh", "energy"), ("dm³", "water")):
+    # "mwh" could be MWh or mWh, "MPa" and "mpa" are no millipascal (mPa), "dm³" is no water unit: sent
+    # without the device class.
+    for unit, device_class in (("mwh", "energy"), ("MPa", "pressure"), ("mpa", "pressure"), ("dm³", "water")):
         state = configs({"mode": "counter", "unit": unit, "device_class": device_class})["state"]
         assert state["unit_of_measurement"] == unit and "device_class" not in state
         assert state["state_class"] == "total_increasing"

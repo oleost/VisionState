@@ -168,10 +168,10 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         lit = self.camera_uses.flashed.get(cfg.source, True) if only_dark else True
         return data, lit
 
-    async def _grab_lit(self, cfg: SensorConfig, delay: float) -> bytes | None:
+    async def _grab_lit(self, cfg: SensorConfig, delay: float, until: float | None = None) -> bytes | None:
         """A frame taken in the sensor's light, ``delay`` seconds after it came on: by its camera's own
-        flash, or with the light switched on through Home Assistant. None when that light could not be
-        switched on."""
+        flash, or with the light switched on through Home Assistant (held until ``until``, or the end of
+        the sensor's burst: ``_light_after``). None when that light could not be switched on."""
         if await self._own_flash(cfg):
             data, _ = await self._grab_flashed(cfg, only_dark=False, delay=delay)
             return data
@@ -181,45 +181,76 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
                 return None
             return await self._grab_in_light(cfg, wait)
         finally:
-            self._light_after(cfg)
+            self._light_after(cfg, until)
 
-    async def _capture_in_light(self, cfg: SensorConfig, delay: float) -> tuple[SharedFrame, bool] | None:
-        """The picture a check of a sensor with a light takes, and whether it was lit: in the light; with
-        light only when dark, without it while the picture is light enough (decoded here to tell). None
-        when the light could not be switched on."""
+    async def _capture_in_light(
+        self, cfg: SensorConfig, delay: float, sharers: tuple[int, ...] = ()
+    ) -> tuple[SharedFrame | None, bool, str | None]:
+        """The picture a check of a sensor with a light takes, whether it was lit, and the light's error
+        ("": switched on; None: not tried): in the light; with light only when dark, without it while the
+        picture is light enough (decoded here to tell). No picture when the light could not be switched
+        on. With ``sharers`` (the sensors sharing the picture) the light is held until the last of their
+        bursts ends, so it does not go off between the checks of one of them."""
         taken_at = time.time()
+        until = None
+        if sharers:
+            until = max(burst_until(live) for i in sharers if (live := self.live.get(i)) is not None)
         if cfg.triggers["light_when"] == "dark" and await self._own_flash(cfg):
             # The camera's own flash only when it is dark: the camera decides from what it sees.
             data, lit = await self._grab_flashed(cfg, only_dark=True, delay=delay)
-            return SharedFrame(data, imaging.decode, taken_at), lit
+            return SharedFrame(data, imaging.decode, taken_at), lit, None
         if cfg.triggers["light_when"] == "dark":
             # Another light only when it is dark: a frame without it first.
             data = await self._fetch(cfg)
             with timing.step("decode"):
                 image = await asyncio.to_thread(imaging.decode, data)
             if imaging.brightness(image) >= RUNTIME["light_dark_below"]:
-                return SharedFrame(data, lambda _: image, taken_at), False
+                return SharedFrame(data, lambda _: image, taken_at), False, None
             taken_at = time.time()
-            lit_data = await self._grab_lit(cfg, delay)
+            lit_data = await self._grab_lit(cfg, delay, until)
+            error = await self._light_error(cfg)
             if lit_data is None:  # the light could not be switched on: the frame without it
-                return SharedFrame(data, lambda _: image, taken_at), False
-            return SharedFrame(lit_data, imaging.decode, taken_at), True
-        lit_data = await self._grab_lit(cfg, delay)
-        return None if lit_data is None else (SharedFrame(lit_data, imaging.decode, taken_at), True)
+                return SharedFrame(data, lambda _: image, taken_at), False, error
+            return SharedFrame(lit_data, imaging.decode, taken_at), True, error
+        lit_data = await self._grab_lit(cfg, delay, until)
+        frame = None if lit_data is None else SharedFrame(lit_data, imaging.decode, taken_at)
+        return frame, lit_data is not None, await self._light_error(cfg)
+
+    async def _light_error(self, cfg: SensorConfig) -> str | None:
+        """Why the sensor's light could not be switched on in its last try ("": it was); None: its camera's
+        own flash, which is not switched through Home Assistant (``_own_flash``, looked up once a while)."""
+        return None if await self._own_flash(cfg) else self.live_state(cfg.id).light_error
+
+    def _sharers(self, cfg: SensorConfig) -> tuple[int, ...]:
+        """The sensors that share pictures with this one (its camera and light: ``_note_camera``)."""
+        key = self._camera_of.get(cfg.id)
+        return tuple(i for i, k in self._camera_of.items() if k == key) if key is not None else (cfg.id,)
 
     async def _grab_in_its_light(self, cfg: SensorConfig) -> tuple[SharedFrame, bool] | None:
         """``_capture_in_light``, together with the other sensors on the camera with the same light asking
-        now: the light switched on once, given the longest delay of them, one picture decoded once."""
+        now: the light switched on once, given the longest delay of them and held through the longest of
+        their bursts, one picture decoded once. Whether the light could be switched on is told on each of
+        them. None: no picture (the light could not be switched on)."""
         live = self.live_state(cfg.id)
         if not live.shares_camera:
-            return await self._capture_in_light(cfg, cfg.triggers["light_delay_s"])
+            frame, lit, _ = await self._capture_in_light(cfg, cfg.triggers["light_delay_s"])
+            return None if frame is None else (frame, lit)
         delay = self._shared_light_delay(cfg)
         key = ("light", cfg.source_type, cfg.source, self._light_of(cfg), frozen(self.camera_for(cfg)))
-        got = await self.shared_frames.together(key, lambda: self._capture_in_light(cfg, delay))
+        frame, lit, error = await self.shared_frames.together(
+            key, lambda: self._capture_in_light(cfg, delay, self._sharers(cfg))
+        )
+        if error is not None:  # the light was tried: the same for each sensor that shares it
+            entity = cfg.triggers["light_entity"]
+            if error and error != live.light_error:
+                log.warning("Sensor %s: could not switch on %s: %s", cfg.slug, entity, error)
+            live.light_error = error
+            if error:
+                live.light_error_entity = entity
         check = timing.current()
-        if got is not None and check is not None:
-            check.captured_at = got[0].taken_at
-        return got
+        if frame is not None and check is not None:
+            check.captured_at = frame.taken_at
+        return None if frame is None else (frame, lit)
 
     async def _light_before(self, cfg: SensorConfig, delay: float) -> float | None:
         """Hold the sensor's light on for a check (see lights.py).
@@ -267,13 +298,15 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
                 break
         return await self._fetch(cfg)
 
-    def _light_after(self, cfg: SensorConfig) -> None:
-        """Let go of the light — after the burst, so it does not flash for every check of it."""
+    def _light_after(self, cfg: SensorConfig, until: float | None = None) -> None:
+        """Let go of the light — after the burst (or ``until``, the last burst of the sensors sharing the
+        picture), so it does not flash for every check of it."""
         entity = cfg.triggers["light_entity"]
         live = self.live_state(cfg.id)
         if not entity or live.light_off_task or not self.lights.held(entity, f"check:{cfg.id}"):
             return
-        wait = max(0.0, burst_until(live, cfg.face_burst_on, cfg.plate_burst_on) - time.time())
+        end = burst_until(live, cfg.face_burst_on, cfg.plate_burst_on)
+        wait = max(0.0, max(end, until or 0.0) - time.time())
 
         async def off() -> None:
             await asyncio.sleep(wait)

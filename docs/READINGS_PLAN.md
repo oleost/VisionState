@@ -38,8 +38,8 @@ cost more is the camera and the light; that is what they share (§3).
 - **Not shared:** a sensor that keeps its stream open for faces or plates (its own grabs look between
   the checks); sensors whose ESP32 camera of ours is set up differently (`settings.camera_settings`:
   another picture); the reading of each region (each sensor its own; a model is loaded once anyway).
-  The light is held for the sensor that took the picture, so after a burst of that sensor's checks;
-  a light that could not be switched on is told on that sensor.
+  The light stays on until the last burst of checks of the sensors sharing it ends, and whether it
+  could be switched on is told on each of them.
 
 ## 4. Order and status
 

@@ -130,20 +130,39 @@
   let dialPreview = $state<ReadPreview | null>(null);
   let dialBusy = $state(false);
   let dialError = $state('');
+  // Only the last read asked for is shown (an older one may come back after it); a choice made while a
+  // read was under way is read again when it comes back, as in the wizard (ReadingStep.test).
+  let dialAsked = 0;
+  const dialChoices = () => JSON.stringify([roi, reading]);
   async function readDials() {
+    const n = ++dialAsked;
+    const sent = dialChoices();
     dialBusy = true;
     dialError = '';
     try {
-      dialPreview = await api.previewRead(sourceType, source, roi, $state.snapshot(reading), sensor.id);
+      const read = await api.previewRead(sourceType, source, roi, $state.snapshot(reading), sensor.id);
+      if (n === dialAsked) dialPreview = read;
     } catch (err) {
-      dialError = (err as Error).message;
-    } finally {
-      dialBusy = false;
+      if (n === dialAsked) dialError = (err as Error).message;
     }
+    if (n !== dialAsked) return; // a newer read is under way
+    dialBusy = false;
+    if (untrack(dialChoices) !== sent) readDials();
   }
   // Each time the picture turns to the dials or the gauge: the region may have changed since.
   $effect(() => {
     if (placing) untrack(readDials);
+  });
+  // Turned into a gauge or back: a threshold still at the default of what it was becomes the other's (a
+  // gauge's certainty runs lower than a display's); one the user set stays.
+  let wasGauge = untrack(() => reading.display === 'gauge');
+  $effect(() => {
+    const gauge = reading.display === 'gauge';
+    if (gauge === wasGauge) return;
+    const defaults = app.config!.reading_sensor_defaults;
+    const [from, to] = gauge ? [defaults.threshold, defaults.gauge_threshold] : [defaults.gauge_threshold, defaults.threshold];
+    if (untrack(() => Math.abs(threshold - from) < 1e-6)) threshold = to;
+    wasGauge = gauge;
   });
   // The gauge moved or set up otherwise: read again shortly, so it shows what it would read.
   let gaugeTimer: ReturnType<typeof setTimeout> | undefined;

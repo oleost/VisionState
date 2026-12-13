@@ -977,6 +977,18 @@ test('an engine panel as three sensors: a gauge placed in Settings, its scale an
       await expect(page.locator('.value-card .value')).toHaveText(value, { timeout: 60_000 });
     }
     await expectNoHorizontalOverflow(page);
+    // The hour meter turned into a gauge in Settings: its threshold, still the display's default, becomes a gauge's.
+    const config = await (await request.get('api/v1/config')).json();
+    const pctOf = (share: number) => String(Math.round(share * 100));
+    await page.goto(`#/sensors/${sensors[2].id}/settings/detect`);
+    await press(page.getByRole('radio', { name: /^Gauge/ }), info);
+    await page.goto(`#/sensors/${sensors[2].id}/settings/checks`);
+    const accept = page.getByLabel('Accept a reading when the reader is at least');
+    await expect(accept).toHaveValue(pctOf(config.reading_sensor_defaults.gauge_threshold));
+    await page.goto(`#/sensors/${sensors[2].id}/settings/detect`);
+    await press(page.getByRole('radio', { name: /^Digital display/ }), info);
+    await page.goto(`#/sensors/${sensors[2].id}/settings/checks`);
+    await expect(accept).toHaveValue(pctOf(config.reading_sensor_defaults.threshold));
     errors.expectNone();
   } finally {
     await page.goto('about:blank');

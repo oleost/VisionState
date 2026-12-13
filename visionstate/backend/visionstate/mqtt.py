@@ -561,7 +561,9 @@ def ha_unit(unit: str, device_class: str) -> tuple[str, str]:
     cubed = unit.replace("3", "³")
     if cubed in valid:
         return cubed, device_class
-    same = [u for u in valid if u.casefold() == cubed.casefold()]
+    # Not where the case is the unit: "M" is mega, "m" milli — an MPa gauge (Home Assistant's pressure
+    # class takes mPa, not MPa) or an "mpa" typed for it is no millipascal; such a unit goes as it is.
+    same = [u for u in valid if u.casefold() == cubed.casefold() and cubed[0] not in "mM"]
     return (same[0], device_class) if len(same) == 1 else (unit, "")
 
 

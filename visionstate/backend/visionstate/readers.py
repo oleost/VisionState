@@ -889,8 +889,9 @@ def parse(text: str, settings: dict) -> float | None:
     if not digits:
         return None
     number = int(digits) / 10 ** value_decimals(settings)
-    # A value below zero (a vacuum gauge, a frost thermometer): its minus sign read before the digits.
-    return -number if settings["mode"] == "value" and text.lstrip().startswith("-") else number
+    # A gauge's value below zero (a vacuum gauge, a frost thermometer) is written with its minus sign. A
+    # display's "-" before the digits is not taken as one: a lit border or a stray segment reads as it.
+    return -number if settings.get("display") == "gauge" and text.lstrip().startswith("-") else number
 
 
 def right_value(text: str, settings: dict) -> float | None:

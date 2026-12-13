@@ -621,7 +621,9 @@ drag pointer, a set hand or print that is taken for it, **Tap the needle** and t
 itself: its colour is then looked for. **Send a new value when it changed by at least** keeps Home Assistant from
 storing a new row at every check while the needle trembles (1 % of the scale when empty); 0
 sends every change. The circle can also hang a little outside the region. A needle is read less
-surely than digits, so a new gauge sensor starts with a lower *Accept a reading when the reader is at least* value than a display;
+surely than digits, so a new gauge sensor starts with a lower *Accept a reading when the reader is at least* value than a display
+(and a sensor turned into a gauge in Settings gets it, unless that value was changed). A gauge in MPa
+is sent without the *pressure* type: Home Assistant does not take MPa for it (its mPa is millipascal).
 *What the reader sees* shows the gauge with the needle that was found drawn on it.
 
 **Several readings in one picture** — an engine panel's gauges beside its hour meter, a sign with

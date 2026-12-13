@@ -135,6 +135,16 @@ def test_marks_that_make_no_scale(marks):
     assert dials.gauge_value(0, {"marks": marks}) == (None, False)
 
 
+def test_only_a_gauge_reads_below_zero():
+    from visionstate import readers
+    from visionstate.settings import merge_reading
+
+    gauge = merge_reading({"mode": "value", "display": "gauge", "decimals": 1})
+    led = merge_reading({"mode": "value", "display": "led", "decimals": 0})
+    assert readers.parse("-0.5", gauge) == -0.5  # a vacuum gauge
+    assert readers.parse("-235", led) == 235  # a lit border read as a minus sign
+
+
 def test_the_change_that_is_sent():
     assert dials.min_change(SCALE) == pytest.approx(10 * GAUGE["min_change_share"])
     assert dials.min_change({**SCALE, "min_change": 0}) == 0
@@ -219,11 +229,18 @@ def test_a_gauge_sensor_is_validated(settings):
 
 def test_a_gauge_of_its_own(settings):
     """A reading sensor that is one gauge: the region drawn round it, its value where the needle points
-    on the scale; a needle that moved less than its min_change sends nothing new."""
+    on the scale; a needle that moved less than its min_change sends nothing new to Home Assistant."""
     camera = PanelCamera(0.0, 90.0)
     roi = camera.gauge_roi(0)  # the white gauge
     with TestClient(create_app(settings)) as client:
-        client.app.state.runtime.grabber = camera
+        rt = client.app.state.runtime
+        rt.grabber = camera
+        sent: list[str] = []
+
+        async def publish(topic, payload, retain=False):
+            sent.append(topic)
+
+        rt.mqtt.publish = publish
         reading = {"mode": "value", "display": "gauge", "decimals": 2, "unit": "bar", "gauge": SCALE}
         preview = {"source_type": "http", "source": "http://fake", "roi": roi, "reading": reading}
         read = client.post("/api/v1/preview/read", json=preview).json()
@@ -234,9 +251,14 @@ def test_a_gauge_of_its_own(settings):
         sid = resp.json()["id"]
         view = lambda: client.get(f"/api/v1/sensors/{sid}").json()["reading"]  # noqa: E731
         assert wait_for(lambda: view()["value"] == "5.00", timeout=20), view()["last"]
+        assert wait_for(lambda: "visionstate/pump/attributes" in sent, timeout=10)
+        sent.clear()
         camera.set(1.0, 90.0)  # 1° on: 0.04 bar, under the 0.1 bar min_change
         assert wait_for(lambda: (view()["last"] or {}).get("value") not in (None, "5.00"), timeout=20)
         assert view()["value"] == "5.00"
+        # Nothing that would be a new row in Home Assistant: no read text in the attributes, no pictures.
+        quiet = {"visionstate/pump/attributes", "visionstate/pump/image", "visionstate/pump/reader_image"}
+        assert not quiet & set(sent), sent
         camera.set(30.0, 90.0)
         # 30° on: 6.11 bar; a drawn needle reads within a degree or two (0.07 bar).
         assert wait_for(lambda: abs(float(view()["value"]) - 6.11) < 0.1, timeout=20), view()["last"]
