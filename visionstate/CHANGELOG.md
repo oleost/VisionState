@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.17.0b1
+
+**Gauges, and sensors that share their camera's light.**
+
+### New
+
+- **Gauges** (reading sensors, *Gauge*): a needle on a printed scale (a pressure gauge, a boiler
+  thermometer, a fuel or rev gauge) is read as the value it points at. Draw the region round the
+  gauge, then under *Edit: Gauge* put its circle on the needle's pivot, tap the first and the last
+  mark of the scale and type their values. *Tap the needle* picks its colour when a drag pointer or
+  print is taken for it. *Send a new value when it changed by at least* keeps a trembling needle
+  from sending a new value at every check. A needle outside the scale is rejected and asked about in
+  Review. Units bar, kPa, psi, °C, %, V and more; *pressure*, *humidity* and *voltage* now work for
+  every reading sensor.
+- **Several readings in one picture**, such as an engine panel's gauges and its hour meter: make a
+  sensor for each, on the same camera. Sensors on one camera with the **same light** now switch it
+  on once and share the picture taken in it, as sensors without a light already shared theirs.
+  Before, each switched the light on and took its own picture.
+
 ## 0.16.1b1
 
 **A counter with pointer dials no longer jumps ahead just before a whole m³.**
