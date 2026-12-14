@@ -59,7 +59,8 @@ On `beta`, about 10 minutes, unattended after the tag.
    the release notes (the new `CHANGELOG.md` entry). Commit, version and tag only after an explicit
    "go".
 1. `python scripts/channel.py beta X.Y.ZbN`, add a `## X.Y.ZbN` entry to `visionstate/CHANGELOG.md`
-   (it becomes the release notes), commit. Do **not** push `beta`.
+   (it becomes the release notes, below the support line at the top of the changelog:
+   `scripts/release_notes.py`), commit. Do **not** push `beta`.
 2. `git tag vX.Y.ZbN && git push origin vX.Y.ZbN` (**tag only**); `gh run watch` follows it.
 3. `git fetch origin && git status` — local `beta` should equal `origin/beta`. If the release
    changed a file under `.github/workflows/`, CI may not push the branch: run `git push origin beta`
@@ -113,7 +114,8 @@ Only when the maintainer says the beta is tested, after the checks above.
 3. `git tag vX.Y.Z && git push origin vX.Y.Z` (tag only); wait for the images.
 4. Push the branch, open a PR to `main`, wait for CI, merge it. Right away, update the stable app on
    the test Home Assistant (reload the store): its sensors keep working, their entities keep their
-   IDs, the log has no warnings or errors. Only then `gh release create vX.Y.Z --latest`; stop the
+   IDs, the log has no warnings or errors. Only then `python scripts/release_notes.py X.Y.Z > notes.md && gh release create vX.Y.Z --latest
+   --notes-file notes.md` (the support line on top, like every beta's); stop the
    stable app and start the beta app again.
 5. Merge `main` back into `beta`, keeping beta's config: `git switch beta && git merge main`, then
    `python scripts/channel.py beta <last beta version>` and commit (a beta version whose images

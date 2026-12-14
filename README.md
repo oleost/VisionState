@@ -204,4 +204,5 @@ first reads plates: PP-OCRv6 small (Apache-2.0), or one of two models made for p
 state no licence, offered only after you accept that. The screenshots use CC0 and public-domain
 images.
 
-If VisionState is useful to you, you can [buy me a coffee](https://buymeacoffee.com/o1ep) ☕
+VisionState is free and open source, built and maintained in my spare time. If it is useful to you,
+please consider supporting the development costs: [GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound) ❤️

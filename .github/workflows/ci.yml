@@ -276,8 +276,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          awk -v heading="## $version" '$0 == heading {on = 1; next} /^## / {on = 0} on' visionstate/CHANGELOG.md > notes.md
-          if ! grep -q '[^[:space:]]' notes.md; then echo "::error::no '## $version' entry in visionstate/CHANGELOG.md"; exit 1; fi
+          # The support line at the top of the changelog, then the version's entry.
+          if ! python3 scripts/release_notes.py "$version" > notes.md; then echo "::error::no '## $version' entry in visionstate/CHANGELOG.md"; exit 1; fi
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --prerelease --title "$version" --notes-file notes.md
       - name: Fast-forward beta to the tagged commit

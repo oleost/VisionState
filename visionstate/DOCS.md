@@ -1234,3 +1234,6 @@ again to see; the change applies at once, without a restart.
 ## Support
 
 Report issues at <https://github.com/oleost/VisionState/issues>.
+
+VisionState is free and open source, built and maintained in my spare time. If it is useful to you,
+please consider supporting the development costs: [GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound) ❤️

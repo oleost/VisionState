@@ -1881,6 +1881,22 @@ test('a rejected reading keeps the region it was read in', async ({ page, reques
   }
 });
 
+test('Settings shows the ways to support VisionState, each opening in a new tab', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openAppSettings(page);
+  const support = page.getByTestId('support');
+  await expect(support.getByRole('heading', { name: 'Support VisionState' })).toBeVisible();
+  const links = support.getByRole('link');
+  await expect(links).toHaveText(['GitHub Sponsors', 'Buy me a coffee', 'Patreon']);
+  for (const link of await links.all()) {
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('href', /^https:\/\//);
+  }
+  await expectNoHorizontalOverflow(page);
+  await expectNoClipping(page, '.card');
+  errors.expectNone();
+});
+
 test('the wheel reader shows in Settings and is offered to counters read as text or with an older one', async ({
   page,
   request,

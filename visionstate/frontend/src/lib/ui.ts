@@ -16,6 +16,13 @@ export const POLL = {
 
 export const TOAST_MS = 5_000;
 
+/** Settings → Support VisionState: the ways to support it (as in .github/FUNDING.yml). */
+export const SUPPORT_LINKS = [
+  { label: 'GitHub Sponsors', href: 'https://github.com/sponsors/oleost' },
+  { label: 'Buy me a coffee', href: 'https://buymeacoffee.com/o1ep' },
+  { label: 'Patreon', href: 'https://www.patreon.com/AirBound' },
+];
+
 /** Shown on a sensor that is held back: readings, or what is sent to Home Assistant (its Settings → Home Assistant). */
 export const CAMERA_CHANGED = { label: 'Camera changed', help: 'Readings are held: check the region' };
 export const DEAD_SILENT = {

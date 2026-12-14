@@ -1,5 +1,9 @@
 # Changelog
 
+❤️ **Enjoy VisionState?** It is free and open source, built and maintained in my spare time. If it is
+useful to you, please consider supporting the development costs:
+[GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound)
+
 ## 0.17.0b1
 
 **Gauges, and sensors that share their camera's light.**
