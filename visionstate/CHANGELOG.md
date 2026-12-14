@@ -4,7 +4,7 @@
 useful to you, please consider supporting the development costs:
 [GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound)
 
-## 0.17.0b2
+## 0.17.0b3
 
 **On a machine of its own, and units that start with m or M.**
 
