@@ -1252,7 +1252,7 @@ and notifications go through a long-lived access token, its sensors through your
 
 The same settings as environment variables: `VISIONSTATE_LOG_LEVEL`, `VISIONSTATE_DISCOVERY_PREFIX`,
 `VISIONSTATE_MQTT_HOST`, `VISIONSTATE_MQTT_PORT`, `VISIONSTATE_MQTT_USERNAME`,
-`VISIONSTATE_MQTT_PASSWORD`, plus `HA_URL`, `HA_TOKEN` and `VISIONSTATE_ALLOWED_CLIENTS`.
+`VISIONSTATE_MQTT_PASSWORD`, plus `HA_URL`, `HA_TOKEN`, `VISIONSTATE_ALLOWED_CLIENTS` and `VISIONSTATE_ALLOWED_HOSTS`.
 
 **There is no login.** In Home Assistant, Home Assistant decides who may open the app; on a machine
 of its own anyone who reaches its port can see the cameras, change sensors and restore a backup.
@@ -1267,6 +1267,12 @@ of its own anyone who reaches its port can see the cameras, change sensors and r
 - **A reverse proxy with a login** (and HTTPS) in front of it, for anything reachable from outside
   your home network. Let only the proxy in: keep the port on `127.0.0.1`, or name the proxy in
   `VISIONSTATE_ALLOWED_CLIENTS`.
+
+It answers only when it is opened by an address (`http://192.168.1.20:8099`) or `localhost`: a web
+page elsewhere could otherwise point a name of its own at it and use it from your browser. To open
+it by a name — `http://visionstate.lan:8099`, or the name your reverse proxy passes on — put the
+name in **`VISIONSTATE_ALLOWED_HOSTS`** (comma separated, without port). A name it refuses gets
+*Forbidden*, and the log names it once.
 
 What is different from the app in Home Assistant:
 

@@ -23,6 +23,7 @@ services:
       VISIONSTATE_MQTT_PASSWORD: ${MQTT_PASSWORD}
       TZ: Europe/Oslo # your time zone: "today" for readings, names of backups
       # VISIONSTATE_ALLOWED_CLIENTS: 192.168.1.0/24 # who may use it (addresses or networks, comma separated)
+      # VISIONSTATE_ALLOWED_HOSTS: visionstate.lan # names it may be opened by, besides an address and localhost
     volumes:
       - ./data:/data # sensors, training images, models: back this up
       - ./media:/media/visionstate # history pictures

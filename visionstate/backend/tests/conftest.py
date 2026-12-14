@@ -26,6 +26,14 @@ requires_detector = pytest.mark.skipif(
 )
 
 
+@pytest.fixture(autouse=True)
+def _testclient_host(monkeypatch):
+    """Starlette's TestClient sends its requests to "testserver": a name of ours in the tests."""
+    from visionstate import main
+
+    monkeypatch.setattr(main, "LOCAL_HOST_NAMES", (*main.LOCAL_HOST_NAMES, "testserver"))
+
+
 @pytest.fixture
 def model_dir() -> Path:
     return MODEL_DIR

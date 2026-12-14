@@ -25,7 +25,7 @@ from .api import sounds as sounds_api
 from .api.common import API_PREFIX
 from .db import Database
 from .engine import Runtime
-from .settings import BACKUP, INGRESS_PROXY_IP, RUNTIME, VERSION, Settings, load_settings
+from .settings import BACKUP, INGRESS_PROXY_IP, LOCAL_HOST_NAMES, RUNTIME, VERSION, Settings, load_settings
 
 log = logging.getLogger("visionstate")
 
@@ -54,6 +54,27 @@ def client_allowed(host: str, networks: list[ipaddress.IPv4Network | ipaddress.I
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
         address = address.ipv4_mapped  # an IPv4 client on a dual-stack socket
     return address.is_loopback or any(address in network for network in networks)
+
+
+def host_allowed(host_header: str, names: frozenset[str]) -> bool:
+    """Whether a request was sent to a name of ours: an address, localhost, or one of ``names``.
+
+    Against DNS rebinding: a web page whose own name is pointed at this machine reaches it from the
+    visitor's browser, so from an allowed address, but its requests carry the page's name.
+    """
+    host = host_header.strip().lower()
+    if host.startswith("["):  # [IPv6]:port
+        host = host[1 : host.find("]")] if "]" in host else ""
+    elif host.count(":") == 1:  # name:port or IPv4:port
+        host = host.split(":")[0]
+    host = host.rstrip(".")
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return host in LOCAL_HOST_NAMES or host in names
+    return True
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -101,28 +122,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return JSONResponse({"detail": "Forbidden"}, status_code=403)
             return await call_next(request)
 
-    elif networks := settings.allowed_networks:
-        refused: set[str] = set()  # logged once each, to show what to add when a visitor is shut out
+    else:
+        networks = settings.allowed_networks
+        names = settings.allowed_host_names
+        refused: set[tuple[str, str]] = set()  # logged once each, to show what to add when a visitor is shut out
+
+        def refuse(what: str, value: str, variable: str) -> JSONResponse:
+            if (what, value) not in refused and len(refused) < RUNTIME["refused_logged"]:
+                refused.add((what, value))
+                log.warning("Refused a request %s %s: not in %s", what, value or "(none)", variable)
+            return JSONResponse({"detail": "Forbidden"}, status_code=403)
 
         @app.middleware("http")
-        async def allowed_clients_only(request: Request, call_next):
-            # Outside Home Assistant there is no login: VISIONSTATE_ALLOWED_CLIENTS says who may come in.
-            host = request.client.host if request.client else ""
-            if not client_allowed(host, networks):
-                if host not in refused and len(refused) < RUNTIME["refused_clients_logged"]:
-                    refused.add(host)
-                    log.warning(
-                        "Refused a request from %s: not in VISIONSTATE_ALLOWED_CLIENTS", host or "an unknown address"
-                    )
-                return JSONResponse({"detail": "Forbidden"}, status_code=403)
+        async def outside_home_assistant(request: Request, call_next):
+            # No login outside Home Assistant: the request must be sent to a name of ours (DNS rebinding)
+            # and, with VISIONSTATE_ALLOWED_CLIENTS, come from one of those.
+            host = request.headers.get("host", "")
+            if not host_allowed(host, names):
+                return refuse("for", host, "VISIONSTATE_ALLOWED_HOSTS")
+            client = request.client.host if request.client else ""
+            if networks and not client_allowed(client, networks):
+                return refuse("from", client, "VISIONSTATE_ALLOWED_CLIENTS")
             return await call_next(request)
 
-    else:
-        log.warning(
-            "VisionState has no login outside Home Assistant: anyone who can reach port %s can use it. "
-            "Set VISIONSTATE_ALLOWED_CLIENTS or put it behind a reverse proxy with a login.",
-            settings.port,
-        )
+        if not networks:
+            log.warning(
+                "VisionState has no login outside Home Assistant: anyone who can reach port %s can use it. "
+                "Set VISIONSTATE_ALLOWED_CLIENTS or put it behind a reverse proxy with a login.",
+                settings.port,
+            )
 
     app.include_router(system.router)
     app.include_router(benchmark_api.router)

@@ -68,7 +68,9 @@ taught from a few clips.
   of safety, and questions about logging in from people who run it in Home Assistant). Who reaches
   it is limited by binding the port to the machine, `VISIONSTATE_ALLOWED_CLIENTS` (addresses and
   networks; the container itself always, for its healthcheck) and, for anything beyond the home network, a reverse proxy
-  with a login. Not chosen for now: a login, and triggers, lights and notifications without Home
+  with a login. Against DNS rebinding (a web page that points a name of its own at the app and uses
+  it from the visitor's browser, so from an allowed address) a request must be sent to an address,
+  `localhost` or a name in `VISIONSTATE_ALLOWED_HOSTS` (found in the branch review). Not chosen for now: a login, and triggers, lights and notifications without Home
   Assistant (over MQTT), which would make it usable with no Home Assistant at all.
 - MQTT broker discovered automatically through the Supervisor services API
   (`services: mqtt:want`); manual override via app options.

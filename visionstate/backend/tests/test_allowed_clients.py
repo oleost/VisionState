@@ -79,3 +79,52 @@ def test_a_wrong_entry_stops_the_start_with_its_name(tmp_path, monkeypatch):
     assert settings.allowed_clients == "192.168.1.0/24, my-laptop"
     with pytest.raises(ValueError, match="'my-laptop'"):
         create_app(settings)
+
+
+def test_a_request_sent_to_another_name_is_refused(tmp_path, caplog):
+    """DNS rebinding: a page whose own name was pointed at this machine comes from an allowed
+    address, but its requests carry its name. Only addresses, localhost and the names listed pass."""
+    settings = settings_in(tmp_path)
+    settings.allowed_clients = "192.168.1.0/24"
+    settings.allowed_hosts = "VisionState.lan., vs.example.com"
+    client = TestClient(create_app(settings), client=("192.168.1.77", 50000))
+
+    def status(host: str) -> int:
+        return client.get("/api/v1/no-such-page", headers={"host": host}).status_code
+
+    for ours in (
+        "192.168.1.20:8099",
+        "192.168.1.20",
+        "[fd00::1]:8099",
+        "localhost:8099",
+        "visionstate.lan",
+        "VS.example.com",
+    ):
+        assert status(ours) == 404, ours
+    with caplog.at_level(logging.WARNING, logger="visionstate"):
+        for other in ("evil.example:8099", "evil.example", "vs.example.com.evil.example", "[fd00::1"):
+            assert status(other) == 403, other
+        assert status("evil.example") == 403
+    assert caplog.text.count("Refused a request for evil.example: not in VISIONSTATE_ALLOWED_HOSTS") == 1
+
+
+def test_names_are_checked_without_an_address_list_too(tmp_path):
+    settings = settings_in(tmp_path)
+    client = TestClient(create_app(settings), client=("203.0.113.9", 50000))
+    assert client.get("/api/v1/no-such-page", headers={"host": "10.0.0.2:8099"}).status_code == 404
+    assert client.get("/api/v1/no-such-page", headers={"host": "evil.example"}).status_code == 403
+
+
+def test_host_names_from_the_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("VISIONSTATE_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("VISIONSTATE_ALLOWED_HOSTS", " visionstate.lan , VS.Example.com. ,")
+    assert load_settings().allowed_host_names == frozenset({"visionstate.lan", "vs.example.com"})
+
+
+def test_without_the_test_name_the_test_client_is_refused(tmp_path, monkeypatch):
+    """The tests add "testserver" to the names of ours (conftest.py); the app itself does not."""
+    from visionstate import main
+    from visionstate import settings as app_settings
+
+    monkeypatch.setattr(main, "LOCAL_HOST_NAMES", app_settings.LOCAL_HOST_NAMES)
+    assert status_from(settings_in(tmp_path), "127.0.0.1") == 403

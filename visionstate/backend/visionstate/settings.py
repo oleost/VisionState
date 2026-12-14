@@ -1292,8 +1292,8 @@ PUBLISH = {
 HA_ENTITIES_NOT_BY_DEFAULT = frozenset({"raw", "problem", "accepted", "rate", "reader_image"})
 
 RUNTIME = {
-    # Outside Home Assistant: refused addresses (VISIONSTATE_ALLOWED_CLIENTS) are logged once each, up to this many.
-    "refused_clients_logged": 50,
+    # Outside Home Assistant: refused addresses and host names are logged once each, up to this many.
+    "refused_logged": 50,
     # MQTT: the wait before connecting again (six times that while no broker is configured), how
     # long the broker may take to answer a connect (aiomqtt's own default) and to confirm a removal.
     "mqtt_reconnect_s": 10.0,
@@ -1593,6 +1593,8 @@ BACKUP = {
 
 SUPERVISOR_URL = "http://supervisor"
 INGRESS_PROXY_IP = "172.30.32.2"
+# Outside Home Assistant the names a request may be sent to besides an address and VISIONSTATE_ALLOWED_HOSTS.
+LOCAL_HOST_NAMES = ("localhost",)
 
 
 @dataclass
@@ -1616,6 +1618,9 @@ class Settings:
     # Outside Home Assistant (no Ingress): the addresses and networks that may use the app, comma
     # separated (``192.168.1.0/24, 10.0.0.5``); empty = every address. Loopback (the container itself) always may.
     allowed_clients: str = ""
+    # Outside Home Assistant: the host names the app may be opened by, comma separated
+    # (``visionstate.lan, vs.example.com``), besides an address and localhost (DNS rebinding).
+    allowed_hosts: str = ""
 
     @property
     def models_dir(self) -> Path:
@@ -1681,6 +1686,11 @@ class Settings:
                     raise ValueError(f"VISIONSTATE_ALLOWED_CLIENTS: {entry!r} is not an address or a network") from None
         return networks
 
+    @property
+    def allowed_host_names(self) -> frozenset[str]:
+        """``allowed_hosts`` as the names a request's Host header may give (lower case, no port)."""
+        return frozenset(n.strip().lower().rstrip(".") for n in self.allowed_hosts.split(",") if n.strip())
+
     def ensure_dirs(self) -> None:
         for path in (
             self.data_dir,
@@ -1728,4 +1738,5 @@ def load_settings() -> Settings:
         ha_url=env.get("HA_URL", ""),
         ha_token=env.get("HA_TOKEN", ""),
         allowed_clients=env.get("VISIONSTATE_ALLOWED_CLIENTS", ""),
+        allowed_hosts=env.get("VISIONSTATE_ALLOWED_HOSTS", ""),
     )
