@@ -1,8 +1,10 @@
-"""FastAPI application: REST API plus the static frontend, served through HA Ingress."""
+"""FastAPI application: REST API plus the static frontend, served through HA Ingress (or on its own port
+outside Home Assistant)."""
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 from contextlib import asynccontextmanager
 
@@ -23,7 +25,7 @@ from .api import sounds as sounds_api
 from .api.common import API_PREFIX
 from .db import Database
 from .engine import Runtime
-from .settings import BACKUP, INGRESS_PROXY_IP, VERSION, Settings, load_settings
+from .settings import BACKUP, INGRESS_PROXY_IP, RUNTIME, VERSION, Settings, load_settings
 
 log = logging.getLogger("visionstate")
 
@@ -40,6 +42,17 @@ class HashedAssets(StaticFiles):
         if response.status_code == 200:
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
+
+
+def client_allowed(host: str, networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network]) -> bool:
+    """Whether a request from ``host`` may come in: the machine itself always, else one in ``networks``."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False  # no address (a Unix socket, a test client without one)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped  # an IPv4 client on a dual-stack socket
+    return address.is_loopback or any(address in network for network in networks)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -86,6 +99,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if client not in (INGRESS_PROXY_IP, "127.0.0.1"):
                 return JSONResponse({"detail": "Forbidden"}, status_code=403)
             return await call_next(request)
+
+    elif networks := settings.allowed_networks:
+        refused: set[str] = set()  # logged once each, to show what to add when a visitor is shut out
+
+        @app.middleware("http")
+        async def allowed_clients_only(request: Request, call_next):
+            # Outside Home Assistant there is no login: VISIONSTATE_ALLOWED_CLIENTS says who may come in.
+            host = request.client.host if request.client else ""
+            if not client_allowed(host, networks):
+                if host not in refused and len(refused) < RUNTIME["refused_clients_logged"]:
+                    refused.add(host)
+                    log.warning(
+                        "Refused a request from %s: not in VISIONSTATE_ALLOWED_CLIENTS", host or "an unknown address"
+                    )
+                return JSONResponse({"detail": "Forbidden"}, status_code=403)
+            return await call_next(request)
+
+    else:
+        log.warning(
+            "VisionState has no login outside Home Assistant: anyone who can reach port %s can use it. "
+            "Set VISIONSTATE_ALLOWED_CLIENTS or put it behind a reverse proxy with a login.",
+            settings.port,
+        )
 
     app.include_router(system.router)
     app.include_router(benchmark_api.router)

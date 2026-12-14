@@ -6,6 +6,7 @@ these values instead of repeating literals, so behaviour can be changed in one p
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from dataclasses import dataclass
@@ -1291,6 +1292,8 @@ PUBLISH = {
 HA_ENTITIES_NOT_BY_DEFAULT = frozenset({"raw", "problem", "accepted", "rate", "reader_image"})
 
 RUNTIME = {
+    # Outside Home Assistant: refused addresses (VISIONSTATE_ALLOWED_CLIENTS) are logged once each, up to this many.
+    "refused_clients_logged": 50,
     # MQTT: the wait before connecting again (six times that while no broker is configured), how
     # long the broker may take to answer a connect (aiomqtt's own default) and to confirm a removal.
     "mqtt_reconnect_s": 10.0,
@@ -1610,6 +1613,9 @@ class Settings:
     supervisor_token: str = ""
     ha_url: str = ""
     ha_token: str = ""
+    # Outside Home Assistant (no Ingress): the addresses and networks that may use the app, comma
+    # separated (``192.168.1.0/24, 10.0.0.5``); empty = every address. The machine itself always may.
+    allowed_clients: str = ""
 
     @property
     def models_dir(self) -> Path:
@@ -1663,6 +1669,18 @@ class Settings:
     def is_supervised(self) -> bool:
         return bool(self.supervisor_token)
 
+    @property
+    def allowed_networks(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        """``allowed_clients`` as networks (an address is a network of one); ValueError names a wrong entry."""
+        networks = []
+        for entry in (e.strip() for e in self.allowed_clients.split(",")):
+            if entry:
+                try:
+                    networks.append(ipaddress.ip_network(entry, strict=False))
+                except ValueError:
+                    raise ValueError(f"VISIONSTATE_ALLOWED_CLIENTS: {entry!r} is not an address or a network") from None
+        return networks
+
     def ensure_dirs(self) -> None:
         for path in (
             self.data_dir,
@@ -1709,4 +1727,5 @@ def load_settings() -> Settings:
         supervisor_token=env.get("SUPERVISOR_TOKEN", ""),
         ha_url=env.get("HA_URL", ""),
         ha_token=env.get("HA_TOKEN", ""),
+        allowed_clients=env.get("VISIONSTATE_ALLOWED_CLIENTS", ""),
     )

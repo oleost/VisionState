@@ -57,8 +57,9 @@ Every fact has **one** home; other files link to it instead of repeating it.
   and the Dockerfile; `tests/test_no_telemetry.py`), and CI's `scripts/network_watch.sh` fails on
   any connection the image makes beyond its broker and camera. Check a new or bumped library's
   privacy notes.
-- **Only reachable through Home Assistant Ingress** (requests from other addresses are refused);
-  outside Home Assistant the app has no login — documented, keep it that way.
+- **In Home Assistant only reachable through Ingress** (requests from other addresses are refused);
+  outside Home Assistant (`compose.yaml`) the app has no login — documented, keep it that way:
+  `VISIONSTATE_ALLOWED_CLIENTS` and a reverse proxy limit who reaches it (`docs/SCOPE.md` §4).
 - **Credentials never leak:** `redact.py` masks camera credentials in logs, errors and exports (a full
   backup holds them only when the user ticks *Camera passwords*, unticked by default), and every log
   line, a library's debug output and uvicorn's included, goes through its formatter, which also masks

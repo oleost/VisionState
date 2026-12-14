@@ -53,7 +53,7 @@ def main() -> None:
         handler.setFormatter(RedactingFormatter("%(asctime)s %(levelname)s [%(name)s] %(message)s"))
     config = uvicorn.Config(
         create_app(settings),
-        host="0.0.0.0",  # noqa: S104 - only reachable through Home Assistant Ingress
+        host="0.0.0.0",  # noqa: S104 - Ingress only under Home Assistant; outside it VISIONSTATE_ALLOWED_CLIENTS
         port=settings.port,
         log_level=settings.log_level.lower(),
         access_log=False,

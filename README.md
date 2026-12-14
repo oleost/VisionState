@@ -141,6 +141,10 @@ New features come to a separate **beta** app first: add `https://github.com/oleo
 instead. Run only one of the two at a time (they publish the same sensors); move everything with
 **Settings → Backup**, or single sensors with **Export** and **Import**.
 
+Home Assistant Container or Core, or another machine with more CPU: VisionState also runs in Docker
+with [`compose.yaml`](compose.yaml) and a Home Assistant token — *Running it on a machine of its own* in
+[`visionstate/DOCS.md`](visionstate/DOCS.md).
+
 The user guide — every entity, triggers, faces, readings, review — is on the app's
 *Documentation* tab ([`visionstate/DOCS.md`](visionstate/DOCS.md)).
 

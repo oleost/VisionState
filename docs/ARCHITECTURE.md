@@ -7,7 +7,7 @@ it is in [`CLAUDE.md`](../CLAUDE.md).
 ## Repository
 
 ```
-repository.yaml, README.md, CLAUDE.md, SECURITY.md
+repository.yaml, README.md, CLAUDE.md, SECURITY.md, compose.yaml (Docker on a machine of its own)
 visionstate/            the Home Assistant app: config.yaml, Dockerfile, DOCS.md, CHANGELOG.md, icon/logo
   backend/              Python package `visionstate` + tests (the Dockerfile builds from visionstate/)
   frontend/             Svelte app, Playwright tests in e2e/ (and promo.mjs: the README screenshots)

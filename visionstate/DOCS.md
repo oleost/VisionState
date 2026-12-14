@@ -10,7 +10,8 @@ number** from a display, or **listen** for sounds — sirens, a smoke alarm, a d
 
 ## Requirements
 
-- **Home Assistant 2025.10 or newer.**
+- **Home Assistant 2025.10 or newer.** VisionState is a Home Assistant app; it can also run in Docker
+  on a machine of its own ([Running it on a machine of its own](#running-it-on-a-machine-of-its-own)).
 - **MQTT**: VisionState publishes its sensors through MQTT discovery. Install the
   **Mosquitto broker** app and the **MQTT** integration if you do not have them yet.
   VisionState finds the broker automatically.
@@ -1230,6 +1231,50 @@ again to see; the change applies at once, without a restart.
 | `log_level` | Amount of logging. At `debug`, every check also logs how long it took and where the time went, e.g. `Sensor driveway: check 3.10 s (grab 0.35, decode 0.07, detect 0.90, taught 1.20, faces 0.25, publish 0.08, history 0.10; waited 0.15)`; *waited* is time spent waiting while other sensors used the AI models. A sensor that reads plates or recognises faces also logs what each check made of them, e.g. `Sensor driveway: car 412 px, 3 reads (2 between, of 4 looks; scan: 9 frames, 0 busy, 3 plates): VS12345 0.99 64 px, …  -> match our_car` (*scan*: frames looked at between the checks, left alone while the AI models were busy, plates found) or `Sensor driveway: face 96 px, ask kari 0.33 (3 looks, 1 named between: kari 0.41 match)`, when a burst of checks for a vehicle or a face started and ended, and for a camera in Home Assistant what each WebRTC session brought (frames, key frames, packets lost), and for an `rtsp://` stream every minute how far behind the camera it is read and how many frames it skipped to keep up: send these lines along when a plate or a face was missed. |
 | `discovery_prefix` | MQTT discovery prefix (normally `homeassistant`). |
 | `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` | Only needed for a broker that Home Assistant does not provide. |
+
+## Running it on a machine of its own
+
+VisionState can also run in Docker on another machine — a server with more CPU than the one Home
+Assistant runs on, for example — and still use your Home Assistant: its cameras, triggers, lights
+and notifications go through a long-lived access token, its sensors through your MQTT broker.
+
+1. In Home Assistant, open your profile → **Security** → **Long-lived access tokens** → **Create
+   token**. The token can do everything that user can: a user of its own for VisionState is
+   better than your own.
+2. Download [`compose.yaml`](https://github.com/oleost/VisionState/blob/main/compose.yaml) to an
+   empty folder, and put the token and your MQTT broker's user in a file `.env` next to it (the
+   file says how). Set `HA_URL`, `VISIONSTATE_MQTT_HOST` and `TZ` in it, and pick the image for
+   your machine (`visionstate-amd64` or `visionstate-aarch64`) and channel (`latest` or `beta`).
+   With the **Mosquitto broker** app the broker is Home Assistant's own address, with a user from
+   its configuration or a Home Assistant user.
+3. `docker compose up -d`, and open `http://127.0.0.1:8099` on that machine. Update with
+   `docker compose pull && docker compose up -d`.
+
+The same settings as environment variables: `VISIONSTATE_LOG_LEVEL`, `VISIONSTATE_DISCOVERY_PREFIX`,
+`VISIONSTATE_MQTT_HOST`, `VISIONSTATE_MQTT_PORT`, `VISIONSTATE_MQTT_USERNAME`,
+`VISIONSTATE_MQTT_PASSWORD`, plus `HA_URL`, `HA_TOKEN` and `VISIONSTATE_ALLOWED_CLIENTS`.
+
+**There is no login.** In Home Assistant, Home Assistant decides who may open the app; on a machine
+of its own anyone who reaches its port can see the cameras, change sensors and restore a backup.
+`compose.yaml` lets only the machine itself in. To open it from other machines:
+
+- **`VISIONSTATE_ALLOWED_CLIENTS`**: the addresses and networks that may come in, comma separated
+  (`192.168.1.0/24, 10.0.0.5`); the machine itself always may. Everyone else gets *Forbidden*, and
+  the log names each refused address once. Docker Desktop (Windows, Mac) may show the app every
+  visitor as one address of its own: the log line shows which. Without the variable everyone may
+  come in, and the log says so at every start.
+- **A reverse proxy with a login** (and HTTPS) in front of it, for anything reachable from outside
+  your home network. Let only the proxy in: keep the port on `127.0.0.1`, or name the proxy in
+  `VISIONSTATE_ALLOWED_CLIENTS`.
+
+What is different from the app in Home Assistant:
+
+- The MQTT broker is not found by itself: set `VISIONSTATE_MQTT_HOST` (and its user).
+- Home Assistant's backups do not hold VisionState: back up the `data` folder, or download a backup
+  in **Settings → Backup**.
+- Notifications have no link to the app.
+- No sidebar panel: open its own address (a *Webpage* dashboard in Home Assistant can show it, when
+  the browser can reach it, over HTTPS if Home Assistant is opened over HTTPS).
 
 ## Support
 

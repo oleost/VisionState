@@ -1,0 +1,33 @@
+# VisionState on a machine of its own, next to Home Assistant: "Running it on a machine of its own"
+# in visionstate/DOCS.md. Keep HA_TOKEN and the MQTT password in a file `.env` next to this one:
+#   HA_TOKEN=<a long-lived access token>
+#   MQTT_USERNAME=<a user of your broker>
+#   MQTT_PASSWORD=<its password>
+# Then: docker compose up -d   (to update: docker compose pull && docker compose up -d)
+services:
+  visionstate:
+    # A Raspberry Pi 4/5 or another aarch64 machine: visionstate-aarch64. :latest is the stable
+    # channel, :beta the beta; or a version, e.g. :0.17.0.
+    image: ghcr.io/oleost/visionstate-amd64:latest
+    restart: unless-stopped
+    init: true
+    ports:
+      # Only this machine can open it. From other machines: "8099:8099", and set
+      # VISIONSTATE_ALLOWED_CLIENTS below. There is no login: anyone it lets in can use it.
+      - "127.0.0.1:8099:8099"
+    environment:
+      HA_URL: http://192.168.1.10:8123 # your Home Assistant (an IP address: .local names often fail in a container)
+      HA_TOKEN: ${HA_TOKEN}
+      VISIONSTATE_MQTT_HOST: 192.168.1.10 # your MQTT broker (the Mosquitto app: Home Assistant's address)
+      VISIONSTATE_MQTT_USERNAME: ${MQTT_USERNAME}
+      VISIONSTATE_MQTT_PASSWORD: ${MQTT_PASSWORD}
+      TZ: Europe/Oslo # your time zone: "today" for readings, names of backups
+      # VISIONSTATE_ALLOWED_CLIENTS: 192.168.1.0/24 # who may use it (addresses or networks, comma separated)
+    volumes:
+      - ./data:/data # sensors, training images, models: back this up
+      - ./media:/media/visionstate # history pictures
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/api/v1/alive', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      start_period: 120s

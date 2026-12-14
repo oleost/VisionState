@@ -62,8 +62,14 @@ taught from a few clips.
   from anything other than the Ingress proxy are refused.
 - Architectures: `amd64`, `aarch64`. Prebuilt images on GHCR, pulled by Home Assistant.
 - Two release channels, stable and beta ([`RELEASING.md`](RELEASING.md)).
-- Also runnable as a plain Docker container / Python process for development, configured via
-  environment variables and a long-lived HA token (no login outside HA).
+- Also runs as a plain Docker container on a machine of its own (`compose.yaml`, 2026-12-14),
+  configured by environment variables, with a long-lived HA token for cameras, triggers, lights and
+  notifications. A light path, not a second product: no login of its own (complexity, a false sense
+  of safety, and questions about logging in from people who run it in Home Assistant). Who reaches
+  it is limited by binding the port to the machine, `VISIONSTATE_ALLOWED_CLIENTS` (addresses and
+  networks; the machine itself always) and, for anything beyond the home network, a reverse proxy
+  with a login. Not chosen for now: a login, and triggers, lights and notifications without Home
+  Assistant (over MQTT), which would make it usable with no Home Assistant at all.
 - MQTT broker discovered automatically through the Supervisor services API
   (`services: mqtt:want`); manual override via app options.
 
