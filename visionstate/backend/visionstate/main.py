@@ -45,7 +45,8 @@ class HashedAssets(StaticFiles):
 
 
 def client_allowed(host: str, networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network]) -> bool:
-    """Whether a request from ``host`` may come in: the machine itself always, else one in ``networks``."""
+    """Whether a request from ``host`` may come in: from the container itself (its healthcheck) always,
+    else one in ``networks``. The machine Docker runs on comes as Docker's own address, not as loopback."""
     try:
         address = ipaddress.ip_address(host)
     except ValueError:

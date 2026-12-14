@@ -1614,7 +1614,7 @@ class Settings:
     ha_url: str = ""
     ha_token: str = ""
     # Outside Home Assistant (no Ingress): the addresses and networks that may use the app, comma
-    # separated (``192.168.1.0/24, 10.0.0.5``); empty = every address. The machine itself always may.
+    # separated (``192.168.1.0/24, 10.0.0.5``); empty = every address. Loopback (the container itself) always may.
     allowed_clients: str = ""
 
     @property

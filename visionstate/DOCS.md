@@ -1259,10 +1259,11 @@ of its own anyone who reaches its port can see the cameras, change sensors and r
 `compose.yaml` lets only the machine itself in. To open it from other machines:
 
 - **`VISIONSTATE_ALLOWED_CLIENTS`**: the addresses and networks that may come in, comma separated
-  (`192.168.1.0/24, 10.0.0.5`); the machine itself always may. Everyone else gets *Forbidden*, and
-  the log names each refused address once. Docker Desktop (Windows, Mac) may show the app every
-  visitor as one address of its own: the log line shows which. Without the variable everyone may
-  come in, and the log says so at every start.
+  (`192.168.1.0/24, 10.0.0.5`). Everyone else gets *Forbidden*, and the log names each refused
+  address once: add the one you meant to let in. Docker hands on other machines' own addresses, but
+  the machine Docker runs on comes in as Docker's address (such as `172.18.0.1`), and Docker
+  Desktop (Windows, Mac) may show every visitor that way. Without the variable everyone may come
+  in, and the log says so at every start.
 - **A reverse proxy with a login** (and HTTPS) in front of it, for anything reachable from outside
   your home network. Let only the proxy in: keep the port on `127.0.0.1`, or name the proxy in
   `VISIONSTATE_ALLOWED_CLIENTS`.

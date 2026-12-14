@@ -67,7 +67,7 @@ taught from a few clips.
   notifications. A light path, not a second product: no login of its own (complexity, a false sense
   of safety, and questions about logging in from people who run it in Home Assistant). Who reaches
   it is limited by binding the port to the machine, `VISIONSTATE_ALLOWED_CLIENTS` (addresses and
-  networks; the machine itself always) and, for anything beyond the home network, a reverse proxy
+  networks; the container itself always, for its healthcheck) and, for anything beyond the home network, a reverse proxy
   with a login. Not chosen for now: a login, and triggers, lights and notifications without Home
   Assistant (over MQTT), which would make it usable with no Home Assistant at all.
 - MQTT broker discovered automatically through the Supervisor services API
