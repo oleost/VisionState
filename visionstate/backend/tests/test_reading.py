@@ -178,9 +178,31 @@ def test_discovery_writes_the_unit_as_home_assistant_takes_it():
     assert (water["rate"]["unit_of_measurement"], water["rate"]["device_class"]) == ("m³/h", "volume_flow_rate")
     energy = configs({"mode": "counter", "unit": " kwh ", "device_class": "energy"})["state"]
     assert (energy["unit_of_measurement"], energy["device_class"]) == ("kWh", "energy")
-    # "mwh" could be MWh or mWh, "MPa" and "mpa" are no millipascal (mPa), "dm³" is no water unit: sent
-    # without the device class.
-    for unit, device_class in (("mwh", "energy"), ("MPa", "pressure"), ("mpa", "pressure"), ("dm³", "water")):
+    # The case that says nothing is corrected: 0.17.0b1 left out the device class of every unit
+    # starting with m or M, so "mcf" gas fell out of the Energy dashboard.
+    for unit, device_class, sent in (
+        ("mcf", "gas", "MCF"),
+        ("Mcf", "water", "MCF"),
+        ("M3", "water", "m³"),
+        ("ml", "volume", "mL"),
+        ("MMHG", "pressure", "mmHg"),
+        ("MBAR", "pressure", ""),
+    ):
+        state = configs({"mode": "counter", "unit": unit, "device_class": device_class})["state"]
+        assert (state["unit_of_measurement"], state.get("device_class")) == (
+            (sent, device_class) if sent else (unit, None)
+        ), unit
+    # "mwh" could be MWh or mWh, "MPa" and "mpa" are no millipascal (mPa), "Mbar" is megabar, "ML"
+    # megalitre, "dm³" is no water unit: sent without the device class.
+    for unit, device_class in (
+        ("mwh", "energy"),
+        ("MPa", "pressure"),
+        ("mpa", "pressure"),
+        ("Mbar", "pressure"),
+        ("ML", "volume"),
+        ("mv", "voltage"),
+        ("dm³", "water"),
+    ):
         state = configs({"mode": "counter", "unit": unit, "device_class": device_class})["state"]
         assert state["unit_of_measurement"] == unit and "device_class" not in state
         assert state["state_class"] == "total_increasing"
