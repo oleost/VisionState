@@ -4,6 +4,29 @@
 useful to you, please consider supporting the development costs:
 [GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound)
 
+## 0.17.0b2
+
+**On a machine of its own, and units that start with m or M.**
+
+### New
+
+- **Run it on a machine of its own**: VisionState also runs in Docker next to Home Assistant, for
+  example on a server with more CPU, and still uses Home Assistant's cameras, triggers, lights and
+  notifications through a long-lived access token. `compose.yaml` in the repository and *Running it
+  on a machine of its own* on the Documentation tab say how. There is no login:
+  `VISIONSTATE_ALLOWED_CLIENTS` and `VISIONSTATE_ALLOWED_HOSTS` limit who can open it, and a reverse
+  proxy with a login is advised for anything beyond the home network. Nothing changes in the app in
+  Home Assistant.
+- **Support VisionState**: a card at the bottom of Settings, and a line on the Documentation tab,
+  with the ways to support its development.
+
+### Fixed
+
+- A reading sensor's unit that starts with m or M, typed in another case (`mcf`, `M3`, `ml`), was
+  sent to Home Assistant without its device class since 0.17.0b1, so the entity fell out of the
+  Energy dashboard. It is written as Home Assistant writes it again (`MCF`, `m³`, `mL`). Units where
+  the case is the unit (`MPa` is no `mPa`) are still sent as typed, without the device class.
+
 ## 0.17.0b1
 
 **Gauges, and sensors that share their camera's light.**
