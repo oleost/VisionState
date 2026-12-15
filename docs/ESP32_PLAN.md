@@ -101,6 +101,11 @@ ESPHome sends a microphone to Home Assistant only for its voice assistant.
   answer goes to a media player through a Home Assistant action. The stream pauses from the wake
   word (not from the pipeline's start: with the wake word in Home Assistant the pipeline runs all
   the time). *Not checked*: on a board.
+- **The assistant started again several times a second (firmware 1.8.2, 2026-12-15):** with the
+  speech-to-text engine in Home Assistant down, the pipeline failed as it started and `on_error`
+  started it again at once, about six times a second (seen on the maintainer's DevKit). It now waits
+  1 s, doubling up to a minute; a wake word heard (the pipeline works) and a new connection to Home
+  Assistant start the wait again from 1 s.
 - **The guide from start to finish on a real Home Assistant (2026-11-11, 0.15.0b11):** a new
   ESP32-CAM made with the guide, imported into the ESPHome app (*Import from file*), installed over
   USB from the browser, added in Home Assistant and found by the guide. Found and fixed: the guide

@@ -305,6 +305,9 @@ assistant, with no speaker of its own:
   player whose state shows no start or end of an announcement (one that plays it over its music) is
   waited for as long as the answer's text takes to say, guessed on the long side. When the answer
   cannot be played, or the assistant fails, a conversation ends and the wake word is needed again.
+  When it fails as it starts (no speech-to-text or wake word engine in Home Assistant: the log
+  says *stt-provider-missing* or the like), it tries again after a second, then waits twice as long
+  each time, up to a minute, until it hears a wake word again.
 - While the assistant listens (after the wake word, and for a follow-up) and until its answer has
   been played the stream carries silence (*VisionState pauses for the assistant* turns that off).
   *Microphone* and the mute switch mute both; *VisionState stream* switches off only VisionState's

@@ -27,8 +27,10 @@ voice_assistant:
     gain_factor: ${assistant_gain}
   use_wake_word: true
   on_client_connected:
+    - lambda: id(vs_assistant_errors) = 0;
     - voice_assistant.start_continuous:
   on_client_disconnected:
+    - script.stop: vs_assistant_again
     - voice_assistant.stop:
   # Also a follow-up when Home Assistant continues the conversation: it starts without a wake word.
   on_listening:
@@ -48,12 +50,32 @@ voice_assistant:
   # word, each taking whatever is said in the room.
   on_error:
     - lambda: id(vs_stream).set_paused(false);
-    - voice_assistant.stop:
-    - wait_until:
-        condition:
-          lambda: return !id(vs_assistant).is_running();
-        timeout: 5s
-    - voice_assistant.start_continuous:
+    - script.execute: vs_assistant_again
+  # The pipeline works up to the wake word: an error after this one is waited for briefly again.
+  on_wake_word_detected:
+    - lambda: id(vs_assistant_errors) = 0;
+
+globals:
+  - id: vs_assistant_errors
+    type: int
+    initial_value: "0"
+
+script:
+  # Listens for the wake word again after an error or an answer that could not be played. An error
+  # that comes back at once (a speech-to-text or wake word engine missing in Home Assistant: the
+  # pipeline fails as it starts) is waited for longer each time, 1 s doubling up to a minute,
+  # instead of starting the pipeline again several times a second until it is mended.
+  - id: vs_assistant_again
+    mode: restart
+    then:
+      - voice_assistant.stop:
+      - wait_until:
+          condition:
+            lambda: return !id(vs_assistant).is_running();
+          timeout: 5s
+      - delay: !lambda return std::min(1 << std::min(id(vs_assistant_errors), 6), 60) * 1000;
+      - lambda: id(vs_assistant_errors)++;
+      - voice_assistant.start_continuous:
 
 media_player:
   - platform: visionstate_answer
@@ -75,12 +97,7 @@ media_player:
                 level: WARN
                 format: "The answer could not be played on %s: %s"
                 args: ["id(vs_answer_on).state.c_str()", "error.c_str()"]
-            - voice_assistant.stop:
-            - wait_until:
-                condition:
-                  lambda: return !id(vs_assistant).is_running();
-                timeout: 5s
-            - voice_assistant.start_continuous:
+            - script.execute: vs_assistant_again
 
 text:
   - platform: template
