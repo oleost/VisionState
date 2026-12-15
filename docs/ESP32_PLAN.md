@@ -106,6 +106,11 @@ ESPHome sends a microphone to Home Assistant only for its voice assistant.
   started it again at once, about six times a second (seen on the maintainer's DevKit). It now waits
   1 s, doubling up to a minute; a wake word heard (the pipeline works) and a new connection to Home
   Assistant start the wait again from 1 s.
+- **The light blinks while the assistant listens (firmware 1.8.3, 2026-12-15):** the maintainer
+  asked for a sign that the wake word was heard. The light that shows a listener was on all the time
+  (VisionState listens all the time), so it now blinks from the wake word (or a follow-up) until the
+  answer has been played, then shows the listeners again. On a DevKit the red LED is the power LED
+  and cannot be switched.
 - **The guide from start to finish on a real Home Assistant (2026-11-11, 0.15.0b11):** a new
   ESP32-CAM made with the guide, imported into the ESPHome app (*Import from file*), installed over
   USB from the browser, added in Home Assistant and found by the guide. Found and fixed: the guide

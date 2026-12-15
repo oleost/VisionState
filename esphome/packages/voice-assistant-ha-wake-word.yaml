@@ -13,6 +13,7 @@
 # listens (after the wake word, and for a follow-up) and until its answer has been played the stream
 # carries silence (VisionState pauses for the assistant turns that off).
 # VisionState stream (stream-switch.yaml) switches VisionState's stream off and leaves the assistant on.
+# The board's light blinks from the wake word until the answer has been played.
 packages:
   stream_switch: !include stream-switch.yaml
 
@@ -31,10 +32,14 @@ voice_assistant:
     - voice_assistant.start_continuous:
   on_client_disconnected:
     - script.stop: vs_assistant_again
+    - lambda: id(vs_assistant_busy) = false;
     - voice_assistant.stop:
   # Also a follow-up when Home Assistant continues the conversation: it starts without a wake word.
   on_listening:
-    - lambda: if (id(vs_pause_for_assistant).state) id(vs_stream).set_paused(true);
+    - lambda: |-
+        if (id(vs_pause_for_assistant).state) id(vs_stream).set_paused(true);
+        id(vs_assistant_busy) = true;
+    - script.execute: vs_assistant_blink
   media_player: vs_answer
   on_tts_start:
     - lambda: id(vs_answer).set_answer_text(x);
@@ -44,12 +49,16 @@ voice_assistant:
           not:
             media_player.is_announcing: vs_answer
         timeout: 2min
-    - lambda: id(vs_stream).set_paused(false);
+    - lambda: |-
+        id(vs_stream).set_paused(false);
+        id(vs_assistant_busy) = false;
   # An error (speech-to-text failed, nothing was said in time) ends a conversation Home Assistant
   # continued: ESPHome keeps it going otherwise, starting one follow-up after another without a wake
   # word, each taking whatever is said in the room.
   on_error:
-    - lambda: id(vs_stream).set_paused(false);
+    - lambda: |-
+        id(vs_stream).set_paused(false);
+        id(vs_assistant_busy) = false;
     - script.execute: vs_assistant_again
   # The pipeline works up to the wake word: an error after this one is waited for briefly again.
   on_wake_word_detected:
@@ -59,8 +68,32 @@ globals:
   - id: vs_assistant_errors
     type: int
     initial_value: "0"
+  # From the wake word (or a follow-up) until the answer has been played: the light blinks.
+  - id: vs_assistant_busy
+    type: bool
+    initial_value: "false"
 
 script:
+  # The light (vs_light, the board's) blinks while the assistant listens and answers, so it is seen
+  # that the wake word was heard; afterwards it shows again whether someone listens to the stream.
+  - id: vs_assistant_blink
+    mode: restart
+    then:
+      - while:
+          condition:
+            lambda: return id(vs_assistant_busy);
+          then:
+            - output.turn_off: vs_light
+            - delay: 300ms
+            - output.turn_on: vs_light
+            - delay: 300ms
+      - if:
+          condition:
+            lambda: return id(vs_stream).listener_count() > 0;
+          then:
+            - output.turn_on: vs_light
+          else:
+            - output.turn_off: vs_light
   # Listens for the wake word again after an error or an answer that could not be played. An error
   # that comes back at once (a speech-to-text or wake word engine missing in Home Assistant: the
   # pipeline fails as it starts) is waited for longer each time, 1 s doubling up to a minute,

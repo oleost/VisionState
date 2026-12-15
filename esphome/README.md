@@ -309,7 +309,8 @@ assistant, with no speaker of its own:
   says *stt-provider-missing* or the like), it tries again after a second, then waits twice as long
   each time, up to a minute, until it hears a wake word again.
 - While the assistant listens (after the wake word, and for a follow-up) and until its answer has
-  been played the stream carries silence (*VisionState pauses for the assistant* turns that off).
+  been played the stream carries silence (*VisionState pauses for the assistant* turns that off),
+  and the board's light blinks, so it is seen that the wake word was heard.
   *Microphone* and the mute switch mute both; *VisionState stream* switches off only VisionState's
   stream.
 
