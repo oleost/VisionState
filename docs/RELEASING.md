@@ -45,13 +45,14 @@ back). The audits only warn on betas and block stable releases. Only a version t
 images; a beta tag then also creates the pre-release from the changelog entry and fast-forwards
 `beta`.
 
-If a tag's CI fails, nothing was published: delete the tag (`git push origin :refs/tags/vX.Y.ZbN`,
-`git tag -d …`), fix, and tag the same version again. When unsure, run CI first on a temporary
+If a tag's CI fails before the images are pushed, nothing was published. A beta: fix it and release the
+next `bN`; the failed tag stays, without a release. A stable version: delete the tag
+(`git push origin :refs/tags/vX.Y.Z`, `git tag -d …`), fix, and tag the same version again. When unsure, run CI first on a temporary
 branch with a draft PR against `beta` and close it afterwards.
 
 ## Beta release
 
-On `beta`, about 10 minutes, unattended after the tag.
+On `beta`, 10 to 35 minutes, unattended after the tag.
 
 0. **The maintainer says "go" first.** Run the local checks (backend, frontend, e2e, hands-on in a
    browser; see `CLAUDE.md`), start a local instance for the maintainer to try (fake camera +
@@ -88,7 +89,8 @@ all of it and tell the maintainer what was checked and what was found.
      what it was taught, people and their faces, the app's settings and limits, downloaded models,
      history, and the Home Assistant entities with their IDs. Anything that does not come back
      blocks the release;
-   - **soak for 1 hour** with the sensors checking: the app's memory (Supervisor app stats) and its
+   - **soak** with the sensors checking, while the release builds, until CI is done (for an hour when
+     memory still grows or the log is not clean), judged before the merge to `main`: the app's memory (Supervisor app stats) and its
      data on disk level off instead of growing, the log stays quiet;
    - open the app in Home Assistant at desktop width and on a phone (Ingress);
    - prepare the **update from the last stable release**: the stable app is installed there too. It
@@ -117,7 +119,7 @@ Only when the maintainer says the beta is tested, after the checks above.
    the test Home Assistant (reload the store): its sensors keep working, their entities keep their
    IDs, the log has no warnings or errors. Only then `python scripts/release_notes.py X.Y.Z > notes.md && gh release create vX.Y.Z --latest
    --notes-file notes.md` (the support line on top, like every beta's); stop the
-   stable app and start the beta app again.
+   stable app (only that one; the beta app is started when it is needed).
 5. Merge `main` back into `beta`, keeping beta's config: `git switch beta && git merge main`, then
    `python scripts/channel.py beta <last beta version>` and commit (a beta version whose images
    exist); the next beta release sets the next version.

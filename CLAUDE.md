@@ -38,7 +38,7 @@ Every fact has **one** home; other files link to it instead of repeating it.
 | ESP32 microphones and cameras of our own: the plan, the decisions, what is checked | [`docs/ESP32_PLAN.md`](docs/ESP32_PLAN.md) |
 | The ESPHome firmware: boards, wiring, how to install it | [`esphome/README.md`](esphome/README.md) |
 | The sound model: how it is made and published | [`tools/soundmodel/README.md`](tools/soundmodel/README.md) |
-| What changed in a version | `visionstate/CHANGELOG.md` (written at release, never edited afterwards) |
+| What changed in a version | `visionstate/CHANGELOG.md` (written at release, never edited afterwards, except that a stable release merges its betas' entries into one) |
 | Test image sources | `visionstate/backend/tests/assets/README.md` |
 
 - Update the home of a fact **in the same change** as the code; a change that makes a doc wrong is
@@ -52,8 +52,8 @@ Every fact has **one** home; other files link to it instead of repeating it.
 ## Principles (do not break these)
 
 - **No telemetry, nothing "phones home".** Download counts on GHCR are the only usage signal.
-  Libraries count too: ONNX Runtime's official builds sent telemetry to Microsoft from every
-  install until 0.14.0b6 switched it off (`ORT_DISABLE_TELEMETRY` in `backend/visionstate/__init__.py`
+  Libraries count too: ONNX Runtime's official builds send telemetry to Microsoft unless it is
+  switched off (`ORT_DISABLE_TELEMETRY` in `backend/visionstate/__init__.py`
   and the Dockerfile; `tests/test_no_telemetry.py`), and CI's `scripts/network_watch.sh` fails on
   any connection the image makes beyond its broker and camera. Check a new or bumped library's
   privacy notes.
@@ -220,11 +220,9 @@ Many users run Home Assistant on phones and tablets.
   alarm too): answer whichever question shows and count the queue before and after.
 - Playwright's `hasText` matches a case-insensitive substring: "Our siren heard" contains "siren
   heard". Find a row by its exact heading: `filter({ has: page.getByText('Siren heard', { exact: true }) })`.
-- The fake camera serves every stream its own copy of what `/play` plays. It once shared one queue
-  (a sound went to whichever stream took it first), and a stream that ended could remove another
-  stream's queue (`list.remove` compares equal lists, and empty queues are equal), so after the
-  wizard tried a stream nothing reached the sensor. A test helper with threads needs the same care
-  as app code.
+- The fake camera gives every stream its own queue of what `/play` plays, so that each stream hears
+  every sound. Remove a stream's queue by identity: `list.remove` compares by value, and empty queues
+  are equal. A test helper with threads needs the same care as app code.
 
 - The UI polls frames and status, so the network never goes idle — wait for elements or for
   `img.complete`, never for `networkidle`.
@@ -237,9 +235,8 @@ Many users run Home Assistant on phones and tablets.
 - A change that makes text longer while something reloads can shift the page on phones and make a
   tap land elsewhere; keep the last result on screen while re-testing.
 - A Svelte `$effect` tracks every state read until the first `await` of any function it calls. If
-  that function later sets what it read, the effect restarts it on every answer — the live frames
-  polled the camera dozens of times a second from 0.1.0 until 0.6.5. Call such functions with
-  `untrack`, name the real dependencies with `void x`, and give a polling loop a counter so a
+  that function later sets what it read, the effect restarts it on every answer, which can
+  poll the camera dozens of times a second. Call such functions with `untrack`, name the real dependencies with `void x`, and give a polling loop a counter so a
   restart ends the old loop. The e2e test "no page asks the server more often than it polls"
   counts requests per page.
 - State set in a ResizeObserver's callback — which is what `bind:clientWidth` does — flushes every
