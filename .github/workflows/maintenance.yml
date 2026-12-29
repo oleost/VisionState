@@ -1,0 +1,81 @@
+# Weekly maintenance report, as a comment on the "Weekly maintenance report" issue (GitHub emails it).
+# What to do about it: docs/MAINTENANCE.md. GitHub runs a schedule only from the default branch, so this
+# file has to be on main; the script and the pinned versions are read from beta, where updates land.
+name: Maintenance report
+
+on:
+  schedule:
+    - cron: "23 5 * * 2"  # Tuesdays: Monday's ESPHome build has finished by then, also when it starts late
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Tools from others run here, with nothing but read access.
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: main
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: beta
+          path: beta
+          persist-credentials: false
+      - id: stable
+        run: |
+          echo "version=$(sed -n 's/^version: "\(.*\)"$/\1/p' main/visionstate/config.yaml)" >> "$GITHUB_OUTPUT"
+      - name: Scan the image stable users run
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: ghcr.io/oleost/visionstate-amd64:${{ steps.stable.outputs.version }}
+          format: json
+          output: trivy.json
+          severity: CRITICAL,HIGH,MEDIUM
+          ignore-unfixed: true
+          scanners: vuln
+          exit-code: "0"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: The UI's shipped packages
+        working-directory: beta/visionstate/frontend
+        run: npm audit --omit=dev --json > "$GITHUB_WORKSPACE/npm-audit.json" || true  # findings end with 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scans
+          path: |
+            trivy.json
+            npm-audit.json
+          retention-days: 30
+
+  report:
+    needs: scan
+    if: always()  # a scan that failed is an item in the report, not a week without one
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write  # the report issue and its comment
+      actions: read  # the last CI and ESPHome runs
+      pull-requests: read
+      discussions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: beta
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: scans
+          path: scans
+      - run: python scripts/maintenance_report.py --post
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SCANS: scans

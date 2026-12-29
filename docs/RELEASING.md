@@ -149,7 +149,8 @@ gone) starts the next line, `esphome-v(N+1)`; v1 then stays where it is.
 
 ## Dependencies and platforms
 
-- Dependabot opens one grouped PR per ecosystem monthly, against `beta`.
+- Dependabot opens one grouped PR per ecosystem monthly, against `beta`. What else is watched, and the
+  weekly report: [`MAINTENANCE.md`](MAINTENANCE.md).
 - Python is **3.14** everywhere (Dockerfile image, CI `setup-python`, ruff `target-version`, the
   local `.venv`). Upgrade all of them together; Dependabot ignores Python image upgrades for that
   reason.

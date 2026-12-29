@@ -25,6 +25,7 @@ Every fact has **one** home; other files link to it instead of repeating it.
 | Where the code is, how a check flows, data on disk, recipes for common changes | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
 | Values of defaults, limits and tunables | `settings.py` and the model registries — docs name the setting, not its value (DOCS.md may state what the user sees) |
 | Branches, channels, CI, release steps | [`docs/RELEASING.md`](docs/RELEASING.md) |
+| The weekly maintenance report, what to do about its items, what else to look at | [`docs/MAINTENANCE.md`](docs/MAINTENANCE.md) |
 | How to work: principles, checks, testing, pitfalls | this file |
 | The wheel reader model: data, licences, results, how to train it | [`tools/wheelreader/README.md`](tools/wheelreader/README.md) |
 | The plan for better counter readings, and its status | [`docs/WHEEL_READER_PLAN.md`](docs/WHEEL_READER_PLAN.md) |

@@ -13,15 +13,16 @@ visionstate/            the Home Assistant app: config.yaml, Dockerfile, DOCS.md
   frontend/             Svelte app, Playwright tests in e2e/ (and promo.mjs: the README screenshots)
 scripts/                channel.py (stable/beta config), fake_camera.py (test camera), seed_demo.py
                         (the demo sensors), CI helpers:
-                        check_options.py, cpu_probe.py, upgrade_test.sh, network_watch.sh, discovery_ids.py
+                        check_options.py, cpu_probe.py, upgrade_test.sh, network_watch.sh, discovery_ids.py,
+                        maintenance_report.py (weekly, docs/MAINTENANCE.md)
 tools/wheelreader/      training code of the wheel reader model (not part of the app image)
 tools/soundmodel/       how the sound model and its everyday "other" sounds are made (not part of the app image)
 esphome/                ESPHome firmware for ESP32 microphones and cameras (not part of the app image):
                         components/visionstate_stream (the stream, the snapshot, the login), packages/
                         (boards, microphone, camera, mute switch), examples/, tests/ (what CI compiles)
-docs/                   SCOPE.md, ARCHITECTURE.md, RELEASING.md, WHEEL_READER_PLAN.md,
+docs/                   SCOPE.md, ARCHITECTURE.md, RELEASING.md, MAINTENANCE.md, WHEEL_READER_PLAN.md,
                         FACE_RECOGNITION_PLAN.md, SOUND_PLAN.md, ESP32_PLAN.md, promo/ (README images)
-.github/                CI workflows (the app; the ESPHome firmware), Dependabot, issue forms
+.github/                CI workflows (the app; the ESPHome firmware; the weekly maintenance report), Dependabot, issue forms
 ```
 
 **Stack:** Python 3.14, FastAPI, uvicorn, SQLAlchemy (SQLite), asyncio; ONNX Runtime (CPU only),
