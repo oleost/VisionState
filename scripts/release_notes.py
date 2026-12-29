@@ -5,7 +5,8 @@ the version's entry.
 
 CI uses it for every beta release, and the stable release step in docs/RELEASING.md too, so the
 support line is at the top of every release. It is the CHANGELOG's own preamble (between
-"# Changelog" and the first entry), which Home Assistant also shows above the new entries.
+"# Changelog" and the first entry). Home Assistant's update dialog shows only the entries, so a stable
+entry holds the line itself; it is then not put there twice.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ def release_notes(version: str, text: str) -> str:
         raise ValueError(f"no '## {version}' entry in {CHANGELOG.name}")
     top = "\n".join(preamble).strip()
     body = "\n".join(entry).strip()
+    if top and body.startswith(top):
+        return f"{body}\n"
     return f"{top}\n\n---\n\n{body}\n" if top else f"{body}\n"
 
 

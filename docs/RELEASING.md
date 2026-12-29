@@ -108,7 +108,8 @@ all of it and tell the maintainer what was checked and what was found.
 Only when the maintainer says the beta is tested, after the checks above.
 
 1. `git switch -c promote/X.Y.Z beta`; `python scripts/channel.py stable X.Y.Z`; in the changelog,
-   merge the `X.Y.ZbN` entries into one `## X.Y.Z` entry; commit.
+   merge the `X.Y.ZbN` entries into one `## X.Y.Z` entry, with the support line (the changelog's
+   preamble) first in it: Home Assistant's update dialog shows only the entries; commit.
 2. `git merge origin/main`; if `visionstate/config.yaml` conflicts, re-run
    `python scripts/channel.py stable X.Y.Z`; commit.
 3. `git tag vX.Y.Z && git push origin vX.Y.Z` (tag only); wait for the images.

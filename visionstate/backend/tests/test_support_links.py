@@ -16,7 +16,7 @@ PROFILE_URLS = {
     "patreon": "https://www.patreon.com/{}",
 }
 SHOWN_IN = [
-    "visionstate/CHANGELOG.md",  # its preamble: Home Assistant's update dialog and every release's notes
+    "visionstate/CHANGELOG.md",  # its preamble: every release's notes
     "visionstate/DOCS.md",
     "visionstate/README.md",
     "README.md",
@@ -51,6 +51,10 @@ def test_release_notes_start_with_the_support_line():
     changelog = "# Changelog\n\nSupport us: [x](https://example.com)\n\n## 1.1.0b1\n\nNew.\n\n## 1.0.0\n\nOld.\n"
     assert notes.release_notes("1.1.0b1", changelog) == "Support us: [x](https://example.com)\n\n---\n\nNew.\n"
     assert notes.release_notes("1.0.0", changelog).endswith("---\n\nOld.\n")
+    # A stable entry holds the line itself (Home Assistant's update dialog shows only entries): not twice.
+    line = "Support us: [x](https://example.com)"
+    held = changelog.replace("Old.", f"{line}\n\nOld.")
+    assert notes.release_notes("1.0.0", held) == f"{line}\n\nOld.\n"
     with pytest.raises(ValueError, match="1.2.0"):
         notes.release_notes("1.2.0", changelog)
     # The real changelog: its newest entry, under the support line with every way to support.

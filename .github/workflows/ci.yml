@@ -45,7 +45,9 @@ jobs:
         continue-on-error: ${{ !(github.ref == 'refs/heads/main' || github.base_ref == 'main' || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'b'))) }}
         run: |
           pip install -q pip-audit
-          pip-audit -r requirements.txt
+          # CVE-2026-137940: a crash in Pillow's ImageMath, which nothing here uses; no fixed Pillow yet.
+          # Remove the exception when one is out.
+          pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   frontend:
     runs-on: ubuntu-latest
