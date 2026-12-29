@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from .. import backbones, detectors, imaging, readers, timing
 from ..db import Sensor
-from ..dials import read_needles, read_turning
+from ..dials import read_gauge, read_needles, read_turning
 from ..readers import uses_wheels, wheel_reader_of
 from ..redact import redact
 from ..settings import DETECTION, KIND_OBJECTS, KIND_READING, KIND_STATES, READING, merge_reading
@@ -201,6 +201,10 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
             details = {"reader": "needle", "needle": needle.position, "certainty": needle.certainty}
             text = readers.Text(f"{needle.position:.1f}" if found else "", needle.certainty if found else 0.0, details)
             return text, needle.image.resize((READING["dial_size"] * 2,) * 2)
+        if reading.get("display") == "gauge":
+            # A gauge: the value its needle points at on its scale as the text, how sure as the score.
+            needle = await asyncio.to_thread(read_gauge, image, roi, reading, straightened)
+            return readers.gauge_text(needle, reading), needle.image
         if uses_wheels(reading):
             wheels = await self.ensure_wheel_reader(wheel_reader_of(reading))
             needles = await asyncio.to_thread(read_needles, image, roi, reading, straightened)

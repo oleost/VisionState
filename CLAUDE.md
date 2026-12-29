@@ -30,6 +30,8 @@ Every fact has **one** home; other files link to it instead of repeating it.
 | The plan for better counter readings, and its status | [`docs/WHEEL_READER_PLAN.md`](docs/WHEEL_READER_PLAN.md) |
 | Pointer dials: research, decisions, the plan and its status | [`docs/POINTER_DIAL_PLAN.md`](docs/POINTER_DIAL_PLAN.md) |
 | Turning dials (a flow from one dial going round): research, decisions, the plan and its status | [`docs/TURNING_DIAL_PLAN.md`](docs/TURNING_DIAL_PLAN.md) |
+| Gauges (a needle on a scale): research, the proposals, the plan and its status | [`docs/GAUGE_PLAN.md`](docs/GAUGE_PLAN.md) |
+| Several readings in one picture (a sensor each, sharing pictures and light): the decision and its status | [`docs/READINGS_PLAN.md`](docs/READINGS_PLAN.md) |
 | Face recognition: models, licences, privacy, the plan and the decisions made building it | [`docs/FACE_RECOGNITION_PLAN.md`](docs/FACE_RECOGNITION_PLAN.md) |
 | Licence plates: models, licences, privacy, the plan and its status | [`docs/PLATE_RECOGNITION_PLAN.md`](docs/PLATE_RECOGNITION_PLAN.md) |
 | Sound sensors: models, licences, privacy, measurements, the decisions, status and what is left | [`docs/SOUND_PLAN.md`](docs/SOUND_PLAN.md) |
@@ -55,8 +57,10 @@ Every fact has **one** home; other files link to it instead of repeating it.
   and the Dockerfile; `tests/test_no_telemetry.py`), and CI's `scripts/network_watch.sh` fails on
   any connection the image makes beyond its broker and camera. Check a new or bumped library's
   privacy notes.
-- **Only reachable through Home Assistant Ingress** (requests from other addresses are refused);
-  outside Home Assistant the app has no login — documented, keep it that way.
+- **In Home Assistant only reachable through Ingress** (requests from other addresses are refused);
+  outside Home Assistant (`compose.yaml`) the app has no login — documented, keep it that way:
+  `VISIONSTATE_ALLOWED_CLIENTS`, `VISIONSTATE_ALLOWED_HOSTS` and a reverse proxy limit who reaches it
+  (`docs/SCOPE.md` §4).
 - **Credentials never leak:** `redact.py` masks camera credentials in logs, errors and exports (a full
   backup holds them only when the user ticks *Camera passwords*, unticked by default), and every log
   line, a library's debug output and uvicorn's included, goes through its formatter, which also masks
@@ -140,7 +144,10 @@ itself (`__main__.py`).
   `/meter.jpg?value=187.34565&turn=20&tilt=0.2` (a drawn water meter: five wheels and four pointer
   dials; `/meter-region.json` with the same `turn` and `tilt` gives its region and its dials as a
   sensor stores them) and `/dial.jpg?rpm=2` (a drawn gas meter test dial, a black needle with a
-  counterweight, turning `rpm` times a minute in real time; `&position=4.7` holds it, `&ccw=1`).
+  counterweight, turning `rpm` times a minute in real time; `&position=4.7` holds it, `&ccw=1`), `/gauge.jpg?angle=0`
+  (a drawn 0–10 bar gauge, its needle at that angle from the top) and `/panel.jpg?left=0&right=90` (an
+  engine panel: an LCD hour meter between two gauges; `/panel-region.json` gives the region and the
+  gauges' circles as a sensor stores them).
   For sound sensors (as the stream URL): `/sound.wav` (endless sound, like an ESP32 microphone) and
   `/camera.ts` (H.264 video with sound, like a camera); `/play?sound=siren|dog_bark|smoke_alarm|speech|chime`
   plays a sound once in both (`&gain=0.1`: quieter, so it is only just heard). An ESP32 camera of

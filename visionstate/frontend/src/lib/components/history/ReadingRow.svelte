@@ -2,7 +2,7 @@
   // A history row of a reading sensor: a new value or a rejected reading, opening to its frame.
   import { api } from '../../api';
   import { dateTime, pct } from '../../format';
-  import { REJECT_REASONS, readingDetail, readingRoi, readingUnit, repeatedNote } from '../../reading';
+  import { readingDetail, readingRoi, readingUnit, rejectReason, repeatedNote } from '../../reading';
   import type { Prediction, Sensor } from '../../types';
   import Icon from '../Icon.svelte';
   import RoiEditor from '../RoiEditor.svelte';
@@ -25,7 +25,7 @@
           <strong class="mono">{p.published_key}{unit ? ` ${unit}` : ''}</strong>
         {:else}
           <strong>Rejected</strong>
-          <span class="chip warn long">{REJECT_REASONS[d.reason ?? ''] ?? d.reason}</span>
+          <span class="chip warn long">{rejectReason(d.reason, sensor.reading?.display)}</span>
         {/if}
         <span class="mono small muted">{pct(p.confidence)}</span>
         {#if p.read_ok === false}<span class="chip danger long">Misread{p.correct_value ? ` — was ${p.correct_value}` : ''}</span>

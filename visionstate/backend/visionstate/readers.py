@@ -685,9 +685,14 @@ class WheelReader:
         if extra:
             # The wheels at rest say how far the region is off, not the last one, which may be
             # turning: shifted to fit the needle, a wheel standing on 9 would pass for one on 8.8.
+            # Nor a wheel whose right neighbour may be past 9: it may be turning with it (at 1291.998 the
+            # 1 and the 9 before the last wheel are seen at 1.7 and 9.7, and once fitted to whole digits
+            # pulled the shift that made the last wheel's 9.9 a 0.0: 1292.008). If every wheel may be, all count.
             tenth = bins // 10
             cost = READING["dial_wheel_fit_penalty"]
-            fit = {s: logp[: digits - 1, s % tenth :: tenth].max(axis=1).sum() - cost * abs(s) for s in shifts}
+            turning = 9 * tenth - READING["wheel_max_shift_bins"]
+            rest = [k for k in range(digits - 1) if int(probs[k + 1].argmax()) < turning] or list(range(digits - 1))
+            fit = {s: logp[rest, s % tenth :: tenth].max(axis=1).sum() - cost * abs(s) for s in shifts}
             shifts = [max(shifts, key=lambda s: fit[s])]
         for shift in shifts:
             if extra:  # shifted before the weights: which place a position fits depends on its digit
@@ -847,6 +852,23 @@ def settle_turning_wheel(text: Text, last: float | None, settings: dict) -> Text
     return replace(text, text=f"{other:0{digits + extra}d}", details={**found, "wheels": details})
 
 
+def gauge_text(needle: dials.Needle, reading: dict) -> Text:
+    """A gauge's needle as a reading (``"gauge"`` display): the value it points at on its scale
+    (``reading["gauge"]``) as the text, how sure as the score. Its details say where the needle points
+    (``needle``: degrees clockwise from the top) and whether that is off the scale (``off_scale``);
+    no text without a needle, off the scale or without marks."""
+    gauge = reading.get("gauge") or {}
+    details: dict = {"reader": "gauge", "needle": None, "certainty": needle.certainty}
+    if needle.position is None:
+        return Text("", 0.0, details)
+    angle = round(needle.position * 36, 1)
+    value, off_scale = dials.gauge_value(angle, gauge)
+    details.update(needle=angle, off_scale=off_scale)
+    if value is None:
+        return Text("", needle.certainty if off_scale else 0.0, details)
+    return Text(f"{value:.{value_decimals(reading)}f}", needle.certainty, details)
+
+
 def parse(text: str, settings: dict) -> float | None:
     """The number a reading stands for, or None when there is none.
 
@@ -866,7 +888,10 @@ def parse(text: str, settings: dict) -> float | None:
     digits = re.sub(r"\D", "", text)
     if not digits:
         return None
-    return int(digits) / 10 ** value_decimals(settings)
+    number = int(digits) / 10 ** value_decimals(settings)
+    # A gauge's value below zero (a vacuum gauge, a frost thermometer) is written with its minus sign. A
+    # display's "-" before the digits is not taken as one: a lit border or a stray segment reads as it.
+    return -number if settings.get("display") == "gauge" and text.lstrip().startswith("-") else number
 
 
 def right_value(text: str, settings: dict) -> float | None:

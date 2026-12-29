@@ -12,7 +12,7 @@
   import RoiEditor from '../lib/components/RoiEditor.svelte';
   import { dateTime, pct } from '../lib/format';
   import { objectName } from '../lib/objects';
-  import { REJECT_REASONS, readingDetail, readingRoi, readingUnit, repeatedNote } from '../lib/reading';
+  import { readingDetail, readingRoi, readingUnit, rejectReason, repeatedNote } from '../lib/reading';
   import { route, setQuery } from '../lib/router.svelte';
   import type { ObjectQuestion, ReviewItem } from '../lib/types';
   import { REVIEW_REASONS, TONE_COLOR } from '../lib/ui';
@@ -308,7 +308,7 @@
             Did it read <span class="mono">“{d.text || '—'}”</span>{d.value ? ` (${d.value}${unitOf(current) ? ` ${unitOf(current)}` : ''})` : ''} right?
           </p>
           <p class="small muted">
-            {#if d.reason}Rejected: {REJECT_REASONS[d.reason] ?? d.reason} — the last value was kept.
+            {#if d.reason}Rejected: {rejectReason(d.reason, current.sensor.reading?.display)} — the last value was kept.
             {:else}Accepted and published. A random check to find misreads that pass every test.{/if}
           </p>
           {#if repeatedNote(current)}<p class="small muted">{repeatedNote(current)}</p>{/if}

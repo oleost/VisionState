@@ -37,6 +37,7 @@ from ..settings import (
     FACE_TUNABLE,
     FACE_UNKNOWN_KEY,
     FACES,
+    GAUGE,
     HISTORY,
     HISTORY_EVENTS,
     KIND_OBJECTS,
@@ -168,7 +169,8 @@ def ui_config() -> dict:
             k: FACES[k]
             for k in ("max_people", "max_faces_per_person", "suggest_faces", "stats_window", "burst_interval_s")
         },
-        "reading_sensor_defaults": READING_SENSOR_DEFAULTS,
+        # A gauge sensor starts with a lower threshold (its certainty runs lower than a display's).
+        "reading_sensor_defaults": {**READING_SENSOR_DEFAULTS, "gauge_threshold": GAUGE["threshold"]},
         "reading_defaults": {**READING_DEFAULTS, "wheel_reader": readers.DEFAULT_WHEEL_READER, **READING_NEW_SENSOR},
         "reading_limits": READING_LIMITS,
         "reading_rate_units": READING_RATE_UNITS,

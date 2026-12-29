@@ -1,5 +1,50 @@
 # Changelog
 
+❤️ **Enjoy VisionState?** It is free and open source, built and maintained in my spare time. If it is
+useful to you, please consider supporting the development costs:
+[GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound)
+
+## 0.17.0
+
+❤️ **Enjoy VisionState?** It is free and open source, built and maintained in my spare time. If it is
+useful to you, please consider supporting the development costs:
+[GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound)
+
+**Gauges, sensors that share their camera's light, and VisionState on a machine of its own.**
+
+### New
+
+- **Gauges** (reading sensors, *Gauge*): a needle on a printed scale (a pressure gauge, a boiler
+  thermometer, a fuel or rev gauge) is read as the value it points at. Draw the region round the
+  gauge, then under *Edit: Gauge* put its circle on the needle's pivot, tap the first and the last
+  mark of the scale and type their values. *Tap the needle* picks its colour when a drag pointer or
+  print is taken for it. *Send a new value when it changed by at least* keeps a trembling needle
+  from sending a new value at every check. A needle outside the scale is rejected and asked about in
+  Review. Units bar, kPa, psi, °C, %, V and more; *pressure*, *humidity* and *voltage* now work for
+  every reading sensor.
+- **Several readings in one picture**, such as an engine panel's gauges and its hour meter: make a
+  sensor for each, on the same camera. Sensors on one camera with the **same light** now switch it
+  on once and share the picture taken in it, as sensors without a light already shared theirs.
+- **Run it on a machine of its own**: VisionState also runs in Docker next to Home Assistant, for
+  example on a server with more CPU, and still uses Home Assistant's cameras, triggers, lights and
+  notifications through a long-lived access token. `compose.yaml` in the repository and *Running it
+  on a machine of its own* on the Documentation tab say how. There is no login:
+  `VISIONSTATE_ALLOWED_CLIENTS` and `VISIONSTATE_ALLOWED_HOSTS` limit who can open it, and a reverse
+  proxy with a login is advised for anything beyond the home network. Nothing changes in the app in
+  Home Assistant.
+- **Support VisionState**: a card at the bottom of Settings with the ways to support its development.
+
+### Changed
+
+- **ESP32 voice assistants** (firmware 1.8.3, *Install* in the ESPHome app): the light blinks from
+  the wake word until the answer has played, and after an error the device waits longer each time
+  instead of trying again at once.
+
+### Fixed
+
+- **A counter with pointer dials could be read about 10 litres too high just before a whole m³**
+  (issue #96: 1292.008 for 1291.998) and stay there until the meter caught up.
+
 ## 0.16.0
 
 **Turning dials, faces and plates seen between the checks, and wheel reader v3.**

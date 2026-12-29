@@ -49,7 +49,8 @@ at 0.95) from his second export in [issue #96](https://github.com/oleost/VisionS
 under CC0 too; the `grandalos-c-*` dials (the same pale pointer by day, in a colour picture: by eye at 2.4, 5.1 and 7.9 for 0021, 0036 and 0044) from his third export there, under CC0, with two frames of it (0487 and 0413: a last wheel caught turning from 0 to 1 while the infrared camera took the picture, which wheels-v2 read as 6). `readings.json` lists each frame's region and its value as read by eye, not the
 reader's or the user's answer (two answers in the export contradict the needles).
 `grandalos-d-0001-dial1.jpg` (the pale pointer in evening light with a slight purple tint, by eye at
-4.9) is from his fourth export in issue #96, under CC0. `dharp-0116-dial.jpg` is a turning dial (a US
+4.9) is from his fourth export in issue #96, under CC0; `grandalos-e-0551` (at 1291.998, the pointer at 8,
+with the three wheels before it caught turning to 1292.00, whose wheels run ahead) from his fifth export there, under CC0. `dharp-0116-dial.jpg` is a turning dial (a US
 gas meter's ½ foot test dial) with its light off, nearly black, cut from a picture in the readings
 exported in [issue #88](https://github.com/oleost/VisionState/issues/88), also under CC0.
 
@@ -58,6 +59,15 @@ two test dials with black needles and counterweights, "½ FOOT" (by eye at 9.5, 
 "2 FEET" (at 4.65, down), read clockwise:
 [Gas meter indicator.jpg](https://commons.wikimedia.org/wiki/File:Gas_meter_indicator.jpg) from
 Wikimedia Commons (public domain), scaled down to 640 × 480.
+
+Gauges (`tests/test_gauges.py`), each cut square round its needle's pivot and scaled down to half,
+the needle's angle by eye (degrees clockwise from the top):
+
+| File | What it shows | Source |
+|---|---|---|
+| `gauge_hygrometer_ussr.jpg` | a black needle and counterweight on an uneven 0–100 % scale, at 32° | [Hygrometer USSR 1987.jpg](https://commons.wikimedia.org/wiki/File:Hygrometer_USSR_1987.jpg) (public domain, own work of Schekinov Alexey Victorovich) |
+| `gauge_hygrometer_barigo.jpg` | a thin needle with a tail, at 7° | [Absorptionshygrometer (Firma Barigo).jpg](https://commons.wikimedia.org/wiki/File:Absorptionshygrometer_(Firma_Barigo).jpg) (CC0, own work of Rhetos) |
+| `gauge_pump_mpa.jpg` | 0–1.6 MPa, a wide counterweight, the needle on its stop at 0 (227°) | [2026-09-30 Велобайк-Бережковская, манометр 01.jpg](https://commons.wikimedia.org/wiki/File:2026-09-30_Велобайк-Бережковская,_манометр_01.jpg) (CC0, own work) |
 
 `lcd.png` is drawn by `tests/displays.py` (our own, no licence questions) and used by the CI smoke
 test for the number reader; the reading tests draw their displays on the fly.

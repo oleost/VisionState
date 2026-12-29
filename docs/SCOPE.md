@@ -34,9 +34,6 @@ taught from a few clips.
 - Tracking objects across frames (identities, paths, line crossing), zones within one sensor,
   custom-trained detectors.
 - Multi-label sensors (the data model allows this later, see §10).
-- Reading needle gauges (a pressure or temperature gauge). The pointer dials of a water meter are
-  read as part of its counter: [`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md); a dial that goes
-  round is read for how fast it turns, not where it points: [`TURNING_DIAL_PLAN.md`](TURNING_DIAL_PLAN.md).
 - Understanding speech: a sound sensor may know *that* someone speaks, never *what* is said (no
   transcription, keywords or speaker recognition) — see [`SOUND_PLAN.md`](SOUND_PLAN.md) §6.
 - Cloud training or cloud inference; telemetry of any kind.
@@ -65,8 +62,16 @@ taught from a few clips.
   from anything other than the Ingress proxy are refused.
 - Architectures: `amd64`, `aarch64`. Prebuilt images on GHCR, pulled by Home Assistant.
 - Two release channels, stable and beta ([`RELEASING.md`](RELEASING.md)).
-- Also runnable as a plain Docker container / Python process for development, configured via
-  environment variables and a long-lived HA token (no login outside HA).
+- Also runs as a plain Docker container on a machine of its own (`compose.yaml`, 2026-12-14),
+  configured by environment variables, with a long-lived HA token for cameras, triggers, lights and
+  notifications. A light path, not a second product: no login of its own (complexity, a false sense
+  of safety, and questions about logging in from people who run it in Home Assistant). Who reaches
+  it is limited by binding the port to the machine, `VISIONSTATE_ALLOWED_CLIENTS` (addresses and
+  networks; the container itself always, for its healthcheck) and, for anything beyond the home network, a reverse proxy
+  with a login. Against DNS rebinding (a web page that points a name of its own at the app and uses
+  it from the visitor's browser, so from an allowed address) a request must be sent to an address,
+  `localhost` or a name in `VISIONSTATE_ALLOWED_HOSTS` (found in the branch review). Not chosen for now: a login, and triggers, lights and notifications without Home
+  Assistant (over MQTT), which would make it usable with no Home Assistant at all.
 - MQTT broker discovered automatically through the Supervisor services API
   (`services: mqtt:want`); manual override via app options.
 
@@ -841,8 +846,8 @@ the version Home Assistant ships) instead of the occupancy class's house icon.
 `measurement` except `monetary`, time left → `duration` in `min`), plus the confidence sensor.
 Home Assistant's MQTT discovery refuses an entity whose unit its device class does not take (exact
 match: `m3` with `water` made the value entity disappear without a word), so `mqtt.ha_unit` writes a
-unit as Home Assistant does when that is clear (`m3` → `m³`, `kwh` → `kWh`) and otherwise leaves the
-device class out (a warning in the log). The lists are `settings.HA_DEVICE_CLASS_UNITS`. Units
+unit as Home Assistant does when that is clear (`m3` → `m³`, `kwh` → `kWh`, `mcf` → `MCF`; not where
+the case is the unit: an `MPa` or `mpa` gauge is no `mPa`) and otherwise leaves the device class out (a warning in the log). The lists are `settings.HA_DEVICE_CLASS_UNITS`. Units
 without a device class are never touched: those entities exist, with history in their unit.
 Attributes: `read_text` (not for a turning dial: its needle moves at every check, so it is only the
 raw reading), `rejected`, `last_trigger`. The button is "Read now".
@@ -1294,24 +1299,21 @@ is part of backups and needs no restart.
 | **Faces and plates between the checks** ✅ | A camera's stream kept open (only its key frames decoded until someone comes), faces and plates looked for in it between the checks and in a burst while someone is there, Home Assistant cameras over WebRTC (about a second behind), streams that stall opened again — [`FACE_RECOGNITION_PLAN.md`](FACE_RECOGNITION_PLAN.md), [`PLATE_RECOGNITION_PLAN.md`](PLATE_RECOGNITION_PLAN.md) §11 | 0.16.0 (betas 0.16.0b6–b22) |
 | **Wheel reader v3, pale pointers** ✅ | `wheels-v3` the default for new counters (a wheel caught turning under infrared read right), a wheel with its own crop for unevenly spaced wheels, a pale pointer found under infrared, by day and in a tinted picture (issue #96) — [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) | 0.16.0 (betas 0.16.0b20–b29) |
 | **Better counter readings** | More shared meters, labels, loss and calibration for the next model, later the last value as an expectation — status per step in [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) | planned |
+| **Several readings in one picture** ✅ | A reading sensor per thing read, the sensors on one camera sharing their pictures, and with the same light one picture in it — [`READINGS_PLAN.md`](READINGS_PLAN.md) | 0.17.0 (beta 0.17.0b1) |
+| **Gauges** ✅ | A reading sensor for needles on scales (pressure, temperature, humidity), a sensor per gauge (an engine panel: several sensors on its camera): the needle reader's long-needle path, a scale set from marks the user points at — [`GAUGE_PLAN.md`](GAUGE_PLAN.md) | 0.17.0 (beta 0.17.0b1) |
 | **Sound sensors** ✅ | A fourth sensor kind: sounds in a camera's or a microphone's stream, own sounds taught from clips, clips with the camera's video, review questions — status and what is left in [`SOUND_PLAN.md`](SOUND_PLAN.md) §13 | 0.13.0 (betas 0.13.0b1–b10) |
 
 **Open ideas** (not scheduled): more on the History page (export of a filtered selection, a
 summary per hour or day, "seen in the frame" as a filter, saved filters, bulk actions); merge
 import of a backup;
-less camera traffic (reuse the engine's latest frame in the UI); shared pictures for sensors with a
-light (only with the same camera *and* light: on the same moments, the longest light delay of them,
-the warm-up frames and the checked one shared — today each warms up and checks on its own time, the
-light itself already held together by `lights.py`); burst checks of sensors on one camera on shared
+less camera traffic (reuse the engine's latest frame in the UI); burst checks of sensors on one camera on shared
 moments too (today they share when they happen to coincide); ONVIF in the RTSP source (the camera's
 address and password give its stream addresses to pick from: for a camera not in Home Assistant, since
 one in it is read over WebRTC, §6); a sensor's stream rewound when a vehicle first comes (the last
 seconds of packets scanned for its plate) — only if the debug trace shows plates readable before
 the burst started;
 video de-duplication on the ROI instead of the full frame; light theme following Home
-Assistant; mechanical counters beyond [`WHEEL_READER_PLAN.md`](WHEEL_READER_PLAN.md) and
-[`POINTER_DIAL_PLAN.md`](POINTER_DIAL_PLAN.md): gauges; several readings per sensor (a sign with
-four prices); per-sensor model
+Assistant; per-sensor model
 choice with unloading of idle models (DINOv2 stays loaded: object sensors that were taught use
 it); zones and line crossing for object sensors; classes outside COCO (an open-vocabulary
 detector) — until then, a state sensor covers many of them ("parcel on the doorstep"); for sound

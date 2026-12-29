@@ -214,9 +214,9 @@ export interface ThresholdAdvice {
 export type ReadingMode = 'counter' | 'value' | 'time_left' | 'flow';
 /** 'counter' is a mechanical counter with rolling digit wheels, 'dial' a turning dial; the others are
  * digital displays. */
-export type ReadingDisplay = 'auto' | 'led' | 'lcd' | 'counter' | 'dial';
+export type ReadingDisplay = 'auto' | 'led' | 'lcd' | 'counter' | 'dial' | 'gauge';
 /** What is being read, as chosen first in the reading editor ('display' covers auto, led and lcd). */
-export type ReadingType = 'display' | 'counter' | 'dial';
+export type ReadingType = 'display' | 'counter' | 'dial' | 'gauge';
 /** What reads a mechanical counter: each wheel's position, or the wheels as text (OCR). */
 export type CounterReader = 'wheels' | 'ocr';
 
@@ -277,6 +277,27 @@ export interface ReadingSettings {
   ccw: boolean;
   /** A turning dial: the flow is the turns over about this many seconds. */
   flow_window_s: number;
+  /** A gauge ("gauge" display): its circle, scale, needle colour and the change that is sent. */
+  gauge: Gauge;
+}
+
+/** A mark of a gauge's scale: where it is (degrees clockwise from the top) and its value. */
+export interface GaugeMark {
+  angle: number;
+  value: number;
+}
+
+/** A gauge (settings.READING_DEFAULTS["gauge"]): its circle in the plane (units of the region's height;
+ * none: the circle inside the region), its marks (the first where the scale starts), whether the scale
+ * runs anticlockwise, the needle's colour (null: auto) and the change that is sent (null: the default). */
+export interface Gauge {
+  x?: number | null;
+  y?: number | null;
+  r?: number | null;
+  marks?: GaugeMark[];
+  ccw?: boolean;
+  colour?: [number, number, number] | null;
+  min_change?: number | null;
 }
 
 /** One period on a reading sensor's Quality tab (today, 7 days, 30 days). */
@@ -340,6 +361,9 @@ export interface ReadPreview {
   dials: DialRead[];
   /** A turning dial: where its needle points (0.0-9.9), null when none was found. */
   needle?: number | null;
+  /** A gauge: where its needle points (degrees clockwise from the top), whether off its scale. */
+  gauge_needle?: number | null;
+  off_scale?: boolean;
 }
 
 /** The last read of a reading sensor; reason = why it was rejected (null = accepted). */
@@ -866,7 +890,7 @@ export interface AppConfig {
     /** Seconds between checks while a car comes (PlateSettings.burst). */
     burst_interval_s: number;
   };
-  reading_sensor_defaults: { interval_s: number; threshold: number; debounce: number };
+  reading_sensor_defaults: { interval_s: number; threshold: number; debounce: number; gauge_threshold: number };
   reading_defaults: ReadingSettings;
   reading_limits: Record<
     'decimals' | 'digits' | 'max_step' | 'max_rate' | 'spot_rate' | 'rate_window_min' | 'per_turn' | 'flow_window_s',

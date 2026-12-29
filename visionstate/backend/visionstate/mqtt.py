@@ -561,8 +561,18 @@ def ha_unit(unit: str, device_class: str) -> tuple[str, str]:
     cubed = unit.replace("3", "³")
     if cubed in valid:
         return cubed, device_class
-    same = [u for u in valid if u.casefold() == cubed.casefold()]
+    same = [u for u in valid if u.casefold() == cubed.casefold() and not _prefix_case_differs(cubed, u, valid)]
     return (same[0], device_class) if len(same) == 1 else (unit, "")
+
+
+def _prefix_case_differs(typed: str, unit: str, valid: tuple[str, ...]) -> bool:
+    """Whether ``typed`` matches ``unit`` only by ignoring a case that is the unit: in an SI unit with
+    a prefix of milli or mega ("mPa", "mbar", "mL": the class also takes the unit without it) "m" is
+    milli and "M" mega, so an MPa gauge or an "mpa" typed for one is no millipascal. Elsewhere the case
+    says nothing ("mcf" is MCF, "M3" m³, "MMHG" mmHg), and a litre may be "l" (an SI symbol for it)."""
+    if unit[0] not in "mM" or unit[1:] not in valid:
+        return False
+    return typed[0] != unit[0] or typed[1:].replace("l", "L") != unit[1:]
 
 
 def rate_unit(reading: dict) -> tuple[str | None, str | None, float]:

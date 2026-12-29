@@ -12,7 +12,7 @@ from PIL import Image
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .. import change_limit, imaging, readers, timing, turns
+from .. import change_limit, dials, imaging, readers, timing, turns
 from ..db import Prediction, ReadingStat, ReadingWatch, Sensor
 from ..mqtt import rate_unit, topics
 from ..redact import redact
@@ -104,7 +104,12 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
 
         changed = False
         if reason is None and not settling and shown is not None:  # never let a lower reading through
-            changed = live.debouncer.update(shown, cfg.debounce)
+            candidate = shown
+            if settings["display"] == "gauge" and last is not None and value is not None:
+                # A gauge's needle jitters: a value that moved less than its min_change is the one sent.
+                if abs(value - last) < dials.min_change(settings["gauge"] or {}) and live.debouncer.published:
+                    candidate = live.debouncer.published
+            changed = live.debouncer.update(candidate, 1 if settings["display"] == "gauge" else cfg.debounce)
         if changed:
             live.changes.append(now)
             if counter and (wheels := (text.details or {}).get("wheels")):
@@ -313,21 +318,29 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         live = self.live_state(cfg.id)
         t = topics(cfg.slug)
         flow = cfg.reading["mode"] == "flow"
+        gauge = cfg.reading["display"] == "gauge"
         if live.debouncer.published is not None:
             await self._send(cfg, t["state"], live.debouncer.published, retain=True)
         await self._send(cfg, t["confidence"], percent(text.score), retain=True)
-        # A turning dial's read is its needle, which moves at every check while it turns: it is only
-        # in the raw reading (a diagnostic), or every check would be a new row in Home Assistant.
+        # A turning dial's read is its needle, which moves at every check while it turns, and a gauge's
+        # trembles by a degree or two (its value holds still: min_change): it is only in the raw reading
+        # (a diagnostic), or every check would be a new row in Home Assistant.
         attributes = {"rejected": reason, "last_trigger": trigger_for_ha(live.last_trigger)}
-        if not flow:
+        if not flow and not gauge:
             attributes = {"read_text": text.text, **attributes}
         await self._send(cfg, t["attributes"], attributes, retain=True)
         running = readers.running(live.debouncer.published)
         if flow and live.debouncer.published is not None:
             await self._send(cfg, t["running"], "ON" if running else "OFF", retain=True)
         # A turning dial's needle moves at every check while it runs: its pictures go when it starts
-        # or stops, or its problem changes (Home Assistant keeps every new picture).
-        shows = (running, reason) if flow else (live.debouncer.published, text.text, reason)
+        # or stops, or its problem changes (Home Assistant keeps every new picture); a gauge's when the
+        # value sent or its problem changes.
+        if flow:
+            shows: tuple = (running, reason)
+        elif gauge:
+            shows = (live.debouncer.published, reason)
+        else:
+            shows = (live.debouncer.published, text.text, reason)
         captured, roi, straighten = timing.captured_at(), cfg.roi, cfg.reading["straighten"]
 
         def picture() -> bytes:  # only made when it is sent (in a thread: a straightened region is warped)
@@ -373,6 +386,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
                 "roi": cfg.roi,
                 "straighten": cfg.reading["straighten"],
                 **({"dials": cfg.reading["dials"]} if cfg.reading.get("dials") else {}),
+                **({"gauge": cfg.reading["gauge"]} if cfg.reading["display"] == "gauge" else {}),
                 **(text.details or {}),
                 "app": VERSION,
                 "lamp": lit,

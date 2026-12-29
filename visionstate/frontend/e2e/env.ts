@@ -40,3 +40,9 @@ export const METER_REGION = (turn = 0, tilt = 0) => `${CAMERA_URL}/meter-region.
 /** A turning dial: a drawn gas meter test dial whose needle goes round `rpm` times a minute (scripts/fake_camera.py). */
 export const DIAL_SENSOR_NAME = 'Gas dial';
 export const DIAL_URL = (rpm = 3) => `${CAMERA_URL}/dial.jpg?rpm=${rpm}`;
+/** A drawn engine panel: an LCD hour meter between two gauges (needles at `left` and `right` degrees from the top);
+ * the hour meter's region and each gauge's circle as a sensor stores them (scripts/fake_camera.py). */
+export const PANEL_URL = (left: number, right: number) => `${CAMERA_URL}/panel.jpg?left=${left}&right=${right}`;
+export const PANEL_REGION = `${CAMERA_URL}/panel-region.json`;
+/** One drawn gauge (0-10 bar over 270° from lower left), its needle at `angle` degrees from the top. */
+export const GAUGE_URL = (angle: number) => `${CAMERA_URL}/gauge.jpg?angle=${angle}`;

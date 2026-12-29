@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import change_limit, detectors, imaging, readers, sounds, teach
+from .. import change_limit, detectors, dials, imaging, readers, sounds, teach
 from ..db import Face, ModelInfo, Sample, SampleLabel, Sensor
 from ..engine import LiveState, ObjectTrack, Runtime, SensorConfig, car_looks, with_shared
 from ..engine.logic import burst_pace
@@ -26,6 +26,7 @@ from ..settings import (
     FACE_DEFAULTS,
     FACE_LIMITS,
     FACE_UNKNOWN_KEY,
+    GAUGE,
     KIND_OBJECTS,
     KIND_READING,
     KIND_SOUND,
@@ -390,6 +391,38 @@ class DialIn(BaseModel):
     ccw: bool = False
 
 
+_PLANE_X = (-READING["dial_reach"], READING_LIMITS["digits"][1] * 2 + READING["dial_reach"])
+_PLANE_Y = (-READING["dial_reach"], 1 + READING["dial_reach"])
+
+
+class MarkIn(BaseModel):
+    """A mark of a gauge's scale: where it is (degrees clockwise from the top) and its value."""
+
+    angle: float = Field(ge=0, le=360)
+    value: float = Field(ge=-1e9, le=1e9)
+
+
+class GaugeIn(BaseModel):
+    """A gauge (settings.READING_DEFAULTS["gauge"]): its circle in the plane (pivot and the needle's
+    length, units of the region's height; none: the circle inside the region), its scale, the needle's
+    colour and the change that is sent."""
+
+    x: float | None = Field(default=None, ge=_PLANE_X[0], le=_PLANE_X[1])
+    y: float | None = Field(default=None, ge=_PLANE_Y[0], le=_PLANE_Y[1])
+    r: float | None = Field(default=None, ge=READING["dial_radius"][0], le=READING["dial_radius"][1])
+    marks: list[MarkIn] = Field(default_factory=list, max_length=GAUGE["max_marks"])
+    ccw: bool = False
+    colour: list[int] | None = Field(default=None, min_length=3, max_length=3)
+    min_change: float | None = Field(default=None, ge=_dlo["min_change"], le=_dhi["min_change"])
+
+    @field_validator("colour")
+    @classmethod
+    def _colour(cls, value: list[int] | None) -> list[int] | None:
+        if value is not None and not all(0 <= c <= 255 for c in value):
+            raise ValueError("A colour is three numbers from 0 to 255")
+        return value
+
+
 class ReadingIn(BaseModel):
     """How a reading sensor turns what it reads into a value. Defaults and limits: settings.READING_*."""
 
@@ -416,13 +449,23 @@ class ReadingIn(BaseModel):
     flow_window_s: float = Field(
         default=READING_DEFAULTS["flow_window_s"], ge=_dlo["flow_window_s"], le=_dhi["flow_window_s"]
     )
+    gauge: GaugeIn = GaugeIn()
 
     @model_validator(mode="after")
     def _dial_is_flow(self) -> ReadingIn:
-        """A turning dial gives a flow, and only a turning dial does."""
+        """A turning dial gives a flow, and only a turning dial does; a gauge gives a value."""
         if (self.display == "dial") != (self.mode == "flow"):
             raise ValueError("A turning dial (display 'dial') goes with the mode 'flow', and only it")
+        if self.display == "gauge" and self.mode != "value":
+            raise ValueError("A gauge (display 'gauge') goes with the mode 'value'")
         return self
+
+    def scales(self) -> str | None:
+        """Why a gauge of these settings has no scale to read on (checked when a sensor is saved; a test
+        read takes a gauge without one)."""
+        if self.display != "gauge":
+            return None
+        return dials.gauge_marks_fit(self.gauge.model_dump())
 
     @field_validator("mode")
     @classmethod

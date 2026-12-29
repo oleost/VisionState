@@ -6,6 +6,7 @@
   import CounterDialsSwitch from '../../lib/components/CounterDialsSwitch.svelte';
   import DialsEditor from '../../lib/components/DialsEditor.svelte';
   import DigitCells from '../../lib/components/DigitCells.svelte';
+  import GaugeEditor from '../../lib/components/GaugeEditor.svelte';
   import ReadingEditor from '../../lib/components/ReadingEditor.svelte';
   import RegionButtons from '../../lib/components/RegionButtons.svelte';
   import RoiEditor from '../../lib/components/RoiEditor.svelte';
@@ -30,11 +31,13 @@
   let result = $state<ReadPreview | null>(null);
   let error = $state('');
   let busy = $state(false);
-  // A counter read by a wheel reader can also have pointer dials: the picture edits one or the other.
-  let editing = $state<'counter' | 'dials'>('counter');
+  // A counter read by a wheel reader can also have pointer dials, and a gauge its circle and scale: the
+  // picture edits the region or those.
+  let editing = $state<'counter' | 'dials' | 'gauge'>('counter');
   const canDial = $derived(reading.display === 'counter' && reading.counter_reader === 'wheels');
   const digitsRead = $derived(reading.digits + extraDigits(reading));
   const dial = $derived(reading.display === 'dial');
+  const gauge = $derived(reading.display === 'gauge');
 
   /** Read a fresh frame with the current region and settings (also called when the light is on).
    * Only the last read asked for is shown; a choice made while a read was under way (the first
@@ -95,6 +98,13 @@
       <span class="muted">— the flow comes once it has turned for a while.</span>
     {:else if dial && result}
       <span class="muted">No needle found. Draw the region round the whole dial in the image below.</span>
+    {:else if gauge && result?.off_scale}
+      <span class="danger-text">The needle points outside the scale.</span>
+      <span class="muted">Tap the gauge's marks under <em>Gauge</em>.</span>
+    {:else if gauge && result && result.gauge_needle == null}
+      <span class="muted">No needle found. Put the gauge's circle on its needle's pivot under <em>Gauge</em>.</span>
+    {:else if gauge && result && !result.value}
+      <span class="muted">No value. Check the gauge's marks under <em>Gauge</em>.</span>
     {:else if result?.wrong_digit_count}
       <span class="danger-text">
         Read <span class="mono">“{result.text || '—'}”</span> — {digitsSeen(result.text)} digits, not {digitsRead}.
@@ -108,12 +118,16 @@
     {/if}
     {#if busy && result}<span class="faint"> (reading…)</span>{/if}
   {/snippet}
-  {#if canDial && result}
-    <div class="edit-switch"><CounterDialsSwitch bind:editing dials={reading.dials.length} /></div>
+  {#if result && (canDial || gauge)}
+    <div class="edit-switch">
+      <CounterDialsSwitch bind:editing dials={reading.dials.length} {gauge} />
+    </div>
   {/if}
-  <div class="read-images">
+  <div class="read-images" class:wide={gauge && editing === 'gauge' && result}>
       {#if canDial && editing === 'dials' && result}
         <DialsEditor preview={result} bind:dials={reading.dials} decimals={reading.decimals} />
+      {:else if gauge && editing === 'gauge' && result}
+        <GaugeEditor preview={result} bind:gauge={reading.gauge} />
       {:else}
       <div class="col" style="gap:6px">
         <!-- The first step's frame until the test has one: the first test loads the reader, and may fail. -->
@@ -124,13 +138,17 @@
             {/if}
           {/snippet}
         </RoiEditor>
-        <StraightenSwitch bind:checked={reading.straighten} counter={reading.display === 'counter'} />
+        <StraightenSwitch bind:checked={reading.straighten} display={reading.display} />
         <div class="row wrap" style="gap:8px"><RegionButtons bind:roi quad={reading.straighten} /></div>
         <span class="xsmall faint">
           {#if dial}
             Draw a square round the whole dial, its circle touching the sides{reading.straighten
               ? ' — with four corners when the camera sees it at an angle, the edge marked Top at its top'
               : ''}; see on the right the needle as it was found.
+          {:else if gauge}
+            Draw a square round the whole gauge{reading.straighten
+              ? ' — with four corners when the camera sees it at an angle, the edge marked Top at its top'
+              : ''}; then place its circle and set its scale under <em>Gauge</em>.
           {:else if reading.straighten}
             Put the corners on the corners of the {reading.display === 'counter' ? 'wheels' : 'digits'}; see on the right
             how the reader sees it, upright.
@@ -143,16 +161,16 @@
         </span>
       </div>
       {/if}
-      {#if result}
+      {#if result && !(gauge && editing === 'gauge')}
       <div class="col" style="gap:6px">
-        <span class="xsmall faint">What the reader sees{dial
+        <span class="xsmall faint">What the reader sees{dial || gauge
             ? ' — the dial, with the needle that was found drawn on it'
             : reading.display === 'counter'
               ? reading.counter_reader === 'wheels'
                 ? ` — one field per wheel${reading.dials.length ? ', then the dials' : ''}`
                 : ' — the wheels without their dividers'
               : ''}</span>
-        <img class="seen" src={result.read_image} alt="The region as the number reader saw it" />
+        <img class="seen" src={result.read_image} alt="The region as the reader saw it" />
       </div>
       {/if}
   </div>
@@ -173,6 +191,9 @@
   }
   .edit-switch {
     padding: 0 16px 12px;
+  }
+  .read-images.wide {
+    grid-template-columns: minmax(0, 1fr);
   }
   .read-images {
     display: grid;

@@ -9,3 +9,6 @@ power, water or gas meter. Listen for a smoke alarm, a siren, a dog barking or a
 ![VisionState dashboard](https://raw.githubusercontent.com/oleost/VisionState/main/docs/promo/dashboard.png)
 
 See the **Documentation** tab for how to use it.
+
+Free and open source, built in my spare time. If it is useful to you, please consider supporting
+the development costs: [GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound) ❤️

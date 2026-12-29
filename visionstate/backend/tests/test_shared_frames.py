@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import time
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -15,10 +16,12 @@ from visionstate.engine.base import RuntimeBase
 from visionstate.engine.checks import ChecksMixin
 from visionstate.engine.logic import aligned, next_check_at
 from visionstate.engine.state import LiveState, SensorConfig
+from visionstate.lights import Lights
 from visionstate.settings import RUNTIME, Settings
 from visionstate.shared_frames import SharedFrames
 from visionstate.sources import CameraUses, SourceError
 
+from .test_triggers import FakeHa
 from .test_triggers import config as trigger_config
 
 
@@ -57,6 +60,8 @@ def engine(camera):
     obj = object.__new__(ChecksMixin)
     obj.live = {}
     obj._camera_of = {}
+    obj._light_delay_of = {}
+    obj._background = set()
     obj.camera_uses = CameraUses()
     obj.benchmark_paused = False
     obj.grabber = camera
@@ -357,10 +362,69 @@ def test_who_shares_a_camera():
     lit = config(4)
     lit.triggers["light_entity"] = "light.a"
     share(obj, lit)
-    assert not obj.live_state(4).shares_camera
+    assert not obj.live_state(4).shares_camera  # not with those without its light
+    same = config(5, triggers={**lit.triggers, "light_delay_s": 4.0})
+    other = config(6, triggers={**lit.triggers, "light_entity": "light.b"})
+    share(obj, lit, same, other)
+    assert obj.live_state(4).shares_camera and obj.live_state(5).shares_camera  # the same light
+    assert not obj.live_state(6).shares_camera  # another light
+    assert obj._shared_light_delay(lit) == 4.0  # the longest delay of those sharing it
     b.enabled = False  # paused: the other is alone again
     share(obj, b, a)
     assert not obj.live_state(2).shares_camera
+
+
+def lit(sensor_id, light="light.flash", **triggers):
+    cfg = config(sensor_id)
+    cfg.triggers.update(light_entity=light, light_delay_s=0.0, **triggers)
+    return cfg
+
+
+@pytest.mark.parametrize("when", ["always", "dark"])
+def test_sensors_with_the_same_light_take_one_picture_in_it(when):
+    """Sensors on one camera with the same light: switched on once, one picture taken in it and decoded
+    once, each checking its own region. Another light takes its own; a light that cannot be switched on
+    leaves them one picture without it."""
+
+    async def run():
+        camera = Camera()
+        Image.new("RGB", (40, 20), "black").save(out := io.BytesIO(), "JPEG")  # dark: the light is wanted
+        camera.data = out.getvalue()
+        obj = engine(camera)
+        log: list[str] = []
+        ha = FakeHa(log)
+        ha.states["light.other"] = "off"
+        obj.lights = Lights(lambda: ha)
+        obj._own_flash = AsyncMock(return_value=False)
+        configs = [lit(1, light_when=when), lit(2, light_when=when), lit(3, "light.other", light_when=when)]
+        share(obj, *configs)
+        await asyncio.gather(*(obj.run_once(cfg) for cfg in configs))
+        assert log.count("on") == 2  # light.flash once for both, light.other for its own
+        images = {call.args[0].id: id(call.args[1]) for call in obj._run_states.await_args_list}
+        assert images[1] == images[2] != images[3]
+        assert all(obj.live_state(i).frames for i in (1, 2, 3))
+        await asyncio.sleep(0.01)  # the lights go off after the check
+        calls = len(camera.calls)
+        ha.fail = True  # the light cannot be switched on: one picture without it, for both
+        obj._run_states.reset_mock()
+        await asyncio.gather(obj.run_once(configs[0]), obj.run_once(configs[1]))
+        assert len(camera.calls) - calls == 1  # with light when dark: the picture taken before it
+        assert len({id(call.args[1]) for call in obj._run_states.await_args_list}) == 1
+        # Each sensor sharing the light says it could not be switched on, not only the one that tried.
+        assert obj.live_state(1).light_error and obj.live_state(2).light_error
+        assert obj.live_state(2).light_error_entity == "light.flash"
+        ha.fail = False
+        # One of them in a burst: the light stays on until its burst ends, whichever took the picture.
+        obj.live_state(2).burst_until = time.time() + 0.3
+        await asyncio.gather(obj.run_once(configs[0]), obj.run_once(configs[1]))
+        assert not obj.live_state(1).light_error and not obj.live_state(2).light_error  # it came on
+        await asyncio.sleep(0.1)
+        assert ha.states["light.flash"] == "on"
+        await asyncio.sleep(0.4)
+        assert ha.states["light.flash"] == "off"
+        await obj.shared_frames.close()
+
+    asyncio.run(run())
 
 
 def test_a_change_detection_probe_uses_the_shared_picture_and_decodes_it_itself():

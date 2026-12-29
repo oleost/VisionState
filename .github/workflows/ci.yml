@@ -45,7 +45,9 @@ jobs:
         continue-on-error: ${{ !(github.ref == 'refs/heads/main' || github.base_ref == 'main' || (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'b'))) }}
         run: |
           pip install -q pip-audit
-          pip-audit -r requirements.txt
+          # CVE-2026-137940: a crash in Pillow's ImageMath, which nothing here uses; no fixed Pillow yet.
+          # Remove the exception when one is out.
+          pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   frontend:
     runs-on: ubuntu-latest
@@ -276,8 +278,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          awk -v heading="## $version" '$0 == heading {on = 1; next} /^## / {on = 0} on' visionstate/CHANGELOG.md > notes.md
-          if ! grep -q '[^[:space:]]' notes.md; then echo "::error::no '## $version' entry in visionstate/CHANGELOG.md"; exit 1; fi
+          # The support line at the top of the changelog, then the version's entry.
+          if ! python3 scripts/release_notes.py "$version" > notes.md; then echo "::error::no '## $version' entry in visionstate/CHANGELOG.md"; exit 1; fi
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --prerelease --title "$version" --notes-file notes.md
       - name: Fast-forward beta to the tagged commit

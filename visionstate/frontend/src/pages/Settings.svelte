@@ -11,6 +11,7 @@
   import TeachLimitsEditor from '../lib/components/TeachLimitsEditor.svelte';
   import { bySize, mb, size } from '../lib/format';
   import { go, href, paths } from '../lib/router.svelte';
+  import { SUPPORT_LINKS } from '../lib/ui';
   import type {
     FaceLimitsInfo,
     FaceOverrides,
@@ -455,6 +456,19 @@
         {/each}
       </section>
     {/if}
+
+    <section class="card pad col" data-testid="support">
+      <h3>Support VisionState</h3>
+      <p class="small muted">
+        VisionState is free and open source, built and maintained in my spare time. If it is useful to you, please
+        consider supporting the development costs.
+      </p>
+      <div class="row wrap">
+        {#each SUPPORT_LINKS as link (link.href)}
+          <a class="btn" href={link.href} target="_blank" rel="noopener noreferrer">{link.label}</a>
+        {/each}
+      </div>
+    </section>
   </div>
 </div>
 

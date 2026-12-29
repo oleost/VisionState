@@ -166,7 +166,7 @@ def _app():
     from visionstate.settings import load_settings
 
     class Camera:
-        async def grab(self, source_type, source):
+        async def grab(self, source_type, source, **_):
             return (ASSETS / source).read_bytes()
 
         async def close(self):
@@ -176,7 +176,8 @@ def _app():
         settings = dataclasses.replace(
             load_settings(), data_dir=Path(tmp) / "data", media_dir=Path(tmp) / "media", frontend_dir=Path(tmp) / "none"
         )
-        with TestClient(create_app(settings)) as client:
+        # A name of ours outside Home Assistant (TestClient's own "testserver" is refused: main.host_allowed).
+        with TestClient(create_app(settings), base_url="http://localhost") as client:
             client.app.state.runtime.grabber = Camera()
             assert client.get("/api/v1/config").status_code == 200
             status = client.get("/api/v1/status").json()

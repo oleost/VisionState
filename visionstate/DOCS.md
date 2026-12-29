@@ -10,7 +10,8 @@ number** from a display, or **listen** for sounds — sirens, a smoke alarm, a d
 
 ## Requirements
 
-- **Home Assistant 2025.10 or newer.**
+- **Home Assistant 2025.10 or newer.** VisionState is a Home Assistant app; it can also run in Docker
+  on a machine of its own ([Running it on a machine of its own](#running-it-on-a-machine-of-its-own)).
 - **MQTT**: VisionState publishes its sensors through MQTT discovery. Install the
   **Mosquitto broker** app and the **MQTT** integration if you do not have them yet.
   VisionState finds the broker automatically.
@@ -547,6 +548,7 @@ First choose **what it looks like**:
     digits, and a reading with another number of digits than the counter has is rejected.
 - **Turning dial** — a needle that goes round while gas, water or power flows, read for **how fast**
   it turns (below).
+- **Gauge** — a needle on a scale: a pressure gauge, a thermometer, a fuel or rev gauge (below).
 
 **Pointer dials** — the small dials many water meters have beside the wheels (×0.1, ×0.01, ×0.001,
 ×0.0001 m³), each a needle turning over the numbers 0–9. A mechanical counter read by the wheel
@@ -604,6 +606,31 @@ is not a meter reading: for the meter's total, read its wheels with a mechanical
 sensor on the same camera). Without a light at night no needle is found, and the flow stays as it
 was until the dial is seen again; *problem* says why. A dial needs a few dozen pixels across in the
 picture.
+
+**Gauges** — a needle that points at a value on a printed scale; one sensor per gauge. Draw the
+region round the whole gauge, then switch the picture to **Edit: Gauge**: the gauge's circle starts
+inside the region; drag it so it is centred on the needle's **pivot**, its handle at the needle's tip. Set the scale with **Tap the marks**: tap the first mark
+of the scale (where it starts), then the next ones in order, at least the last, and type each
+mark's value (0 and 10 bar; E and F as 0 and 100 %). More marks make an uneven scale right (a
+hygrometer); tapping the marks again starts them over. Between two marks the value goes evenly
+with the angle. **Scale runs clockwise** turns to anticlockwise for a scale whose values grow the
+other way (a vacuum gauge). A needle
+up to a little below the first mark or past the last (a stop pin) reads as that end; further out,
+in the gap between the ends, the reading is rejected as *outside the scale* and waits in Review.
+The needle is found as the longest line from the pivot, a red one first; when a gauge has a red
+drag pointer, a set hand or print that is taken for it, **Tap the needle** and tap on the needle
+itself: its colour is then looked for. **Send a new value when it changed by at least** keeps Home Assistant from
+storing a new row at every check while the needle trembles (1 % of the scale when empty); 0
+sends every change. The circle can also hang a little outside the region. A needle is read less
+surely than digits, so a new gauge sensor starts with a lower *Accept a reading when the reader is at least* value than a display
+(and a sensor turned into a gauge in Settings gets it, unless that value was changed). A gauge in MPa
+is sent without the *pressure* type: Home Assistant does not take MPa for it (its mPa is millipascal).
+*What the reader sees* shows the gauge with the needle that was found drawn on it.
+
+**Several readings in one picture** — an engine panel's gauges beside its hour meter, a sign with
+several prices: make a reading sensor for each, on the same camera, each with its own region. They
+take their pictures together (below, *Sensors on the exact same camera*), so the camera is asked once
+for all of them, and with the same light the light is switched on once.
 
 **A display or meter seen turned or at an angle** — a camera that cannot hang straight above it:
 with **Correct rotation and perspective** (with the region: under the picture in the wizard, in
@@ -951,9 +978,11 @@ Set up per sensor under **Settings → When to check**:
 Sensors on the exact same camera or address take their pictures together: their regular checks
 fall on the same moments (a sensor every 30 s and one every 60 s meet every minute), and they share
 one fresh picture, each checking its own region with its own model. A check can therefore come a
-little sooner than its interval after a trigger, never later. A sensor with a light, one that looks
-for faces or plates in a stream (it keeps the stream open to look between its checks), or one alone
-on its camera, takes its pictures by itself.
+little sooner than its interval after a trigger, never later. Sensors with the same light (the same
+entity, *when* and flash brightness) share it too: it is switched on once, given the longest *light
+delay* of them, and one picture is taken in it. One that looks for faces or plates in a stream (it
+keeps the stream open to look between its checks), or one alone on its camera, takes its pictures by
+itself.
 
 A typical garage setup: regular check every 300 s, the garage motion sensor and the opener as
 trigger entities, and change detection on for cameras without a motion sensor.
@@ -1203,6 +1232,60 @@ again to see; the change applies at once, without a restart.
 | `discovery_prefix` | MQTT discovery prefix (normally `homeassistant`). |
 | `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` | Only needed for a broker that Home Assistant does not provide. |
 
+## Running it on a machine of its own
+
+VisionState can also run in Docker on another machine — a server with more CPU than the one Home
+Assistant runs on, for example — and still use your Home Assistant: its cameras, triggers, lights
+and notifications go through a long-lived access token, its sensors through your MQTT broker.
+
+1. In Home Assistant, open your profile → **Security** → **Long-lived access tokens** → **Create
+   token**. The token can do everything that user can: a user of its own for VisionState is
+   better than your own.
+2. Download [`compose.yaml`](https://github.com/oleost/VisionState/blob/main/compose.yaml) to an
+   empty folder, and put the token and your MQTT broker's user in a file `.env` next to it (the
+   file says how). Set `HA_URL`, `VISIONSTATE_MQTT_HOST` and `TZ` in it, and pick the image for
+   your machine (`visionstate-amd64` or `visionstate-aarch64`) and channel (`latest` or `beta`).
+   With the **Mosquitto broker** app the broker is Home Assistant's own address, with a user from
+   its configuration or a Home Assistant user.
+3. `docker compose up -d`, and open `http://127.0.0.1:8099` on that machine. Update with
+   `docker compose pull && docker compose up -d`.
+
+The same settings as environment variables: `VISIONSTATE_LOG_LEVEL`, `VISIONSTATE_DISCOVERY_PREFIX`,
+`VISIONSTATE_MQTT_HOST`, `VISIONSTATE_MQTT_PORT`, `VISIONSTATE_MQTT_USERNAME`,
+`VISIONSTATE_MQTT_PASSWORD`, plus `HA_URL`, `HA_TOKEN`, `VISIONSTATE_ALLOWED_CLIENTS` and `VISIONSTATE_ALLOWED_HOSTS`.
+
+**There is no login.** In Home Assistant, Home Assistant decides who may open the app; on a machine
+of its own anyone who reaches its port can see the cameras, change sensors and restore a backup.
+`compose.yaml` lets only the machine itself in. To open it from other machines:
+
+- **`VISIONSTATE_ALLOWED_CLIENTS`**: the addresses and networks that may come in, comma separated
+  (`192.168.1.0/24, 10.0.0.5`). Everyone else gets *Forbidden*, and the log names each refused
+  address once: add the one you meant to let in. Docker hands on other machines' own addresses, but
+  the machine Docker runs on comes in as Docker's address (such as `172.18.0.1`), and Docker
+  Desktop (Windows, Mac) may show every visitor that way. Without the variable everyone may come
+  in, and the log says so at every start.
+- **A reverse proxy with a login** (and HTTPS) in front of it, for anything reachable from outside
+  your home network. Let only the proxy in: keep the port on `127.0.0.1`, or name the proxy in
+  `VISIONSTATE_ALLOWED_CLIENTS`.
+
+It answers only when it is opened by an address (`http://192.168.1.20:8099`) or `localhost`: a web
+page elsewhere could otherwise point a name of its own at it and use it from your browser. To open
+it by a name — `http://visionstate.lan:8099`, or the name your reverse proxy passes on — put the
+name in **`VISIONSTATE_ALLOWED_HOSTS`** (comma separated, without port). A name it refuses gets
+*Forbidden*, and the log names it once.
+
+What is different from the app in Home Assistant:
+
+- The MQTT broker is not found by itself: set `VISIONSTATE_MQTT_HOST` (and its user).
+- Home Assistant's backups do not hold VisionState: back up the `data` folder, or download a backup
+  in **Settings → Backup**.
+- Notifications have no link to the app.
+- No sidebar panel: open its own address (a *Webpage* dashboard in Home Assistant can show it, when
+  the browser can reach it, over HTTPS if Home Assistant is opened over HTTPS).
+
 ## Support
 
 Report issues at <https://github.com/oleost/VisionState/issues>.
+
+VisionState is free and open source, built and maintained in my spare time. If it is useful to you,
+please consider supporting the development costs: [GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound) ❤️

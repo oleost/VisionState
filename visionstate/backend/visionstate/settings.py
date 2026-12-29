@@ -6,6 +6,7 @@ these values instead of repeating literals, so behaviour can be changed in one p
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from dataclasses import dataclass
@@ -88,13 +89,28 @@ READING_MODES = ("counter", "value", "time_left", "flow")
 # counter with rolling digit wheels: the region is split into ``digits`` equal cells and only the
 # middle of each cell is read, so the dividers between the wheels are never read as digits.
 # "dial" is a turning dial: the region is the dial, its needle is read (dials.read_needle) and its
-# turns counted (turns.py); it goes with the "flow" mode.
-READING_DISPLAYS = ("auto", "led", "lcd", "counter", "dial")
+# turns counted (turns.py); it goes with the "flow" mode. "gauge" is a needle on a scale (a manometer,
+# a thermometer): its needle is read (dials.read_long_needle) and its value is where it points between
+# the marks of its scale (READING_DEFAULTS["gauge"]); it goes with the "value" mode.
+READING_DISPLAYS = ("auto", "led", "lcd", "counter", "dial", "gauge")
 # What reads a "counter" display: "wheels" gives each wheel's position (readers.WheelReader, a wheel
 # half way between two digits is read as such); "ocr" reads the wheels as text with the number reader.
 COUNTER_READERS = ("wheels", "ocr")
 # Home Assistant device classes offered for readings ("" = none).
-READING_DEVICE_CLASSES = ("", "energy", "water", "gas", "volume", "monetary", "duration", "power", "temperature")
+READING_DEVICE_CLASSES = (
+    "",
+    "energy",
+    "water",
+    "gas",
+    "volume",
+    "monetary",
+    "duration",
+    "power",
+    "temperature",
+    "pressure",
+    "humidity",
+    "voltage",
+)
 # Counters: what limits how fast the value may go up (see READING_DEFAULTS["change_limit"]).
 READING_CHANGE_LIMITS = ("auto", "fixed", "step", "off")
 READING_DEFAULTS = {
@@ -127,6 +143,14 @@ READING_DEFAULTS = {
     "per_turn": 1.0,
     "ccw": False,
     "flow_window_s": 60.0,
+    # A gauge ("gauge" display, "value" mode; docs/GAUGE_PLAN.md): where its needle's pivot is and how
+    # long the needle is ({"x", "y", "r"} in the plane the region is read in, units of the region's
+    # height, as pointer dials; without them: the circle inside the region), the marks of its scale
+    # ([{"angle": degrees clockwise from the top, "value"}, ...], the first where the scale starts; at
+    # least two), whether the scale runs anticlockwise ("ccw"), the needle's colour ([r, g, b], tapped
+    # on it; None: GAUGE's auto) and the change that is sent ("min_change", in its unit; None: a share
+    # of the scale, GAUGE["min_change_share"]).
+    "gauge": {},
     # Values and times left: the largest plausible change between two readings (0 = no limit).
     # Counters use change_limit instead (see COUNTER_LIMIT).
     "max_step": 0.0,
@@ -152,6 +176,54 @@ READING_LIMITS = {
     "rate_window_min": (1.0, 1440.0),
     "per_turn": (1e-6, 1e6),
     "flow_window_s": (10.0, 3600.0),
+    "min_change": (0.0, 1e9),
+}
+# The long-needle path of the needle reader (dials.read_long_needle, docs/GAUGE_PLAN.md §2): a gauge's
+# needle is the longest run of ink from its pivot. The dial is cut at ``size`` pixels, its circle (the
+# pivot in the middle, the needle's length as radius) 1 / READING["dial_margin"] of it. Along each of
+# ``angles`` rays, ``samples`` points from ``inner`` to ``outer`` of the radius are looked at; a run may
+# start up to ``start_max`` out (behind a hub cap) and bridge ``gap`` points without ink. A point is
+# ink at ``ink`` and more: darker or lighter than the face by more than ``spread`` times the face's
+# spread (at least ``spread_min`` grey levels), redder than it by ``red_contrast`` (full at
+# ``red_contrast`` + ``red_scale``), or, with a needle colour, nearer to that colour than to the face
+# (by a share of how far apart the two are, at least ``colour_floor``).
+# The pivot is looked for within ``hub_reach`` of the radius of the middle, first every ``hub_step``
+# at ``coarse_angles`` angles, then round the best one. *auto* takes a red needle when its run reaches
+# ``red_length`` of the samples. No needle under ``min_length``; how sure: how much the best run
+# exceeds the best one at least ``apart_deg`` away. The angle is then the main axis of the ink within
+# ``axis_band`` of the radius of that ray, when it is within ``axis_max_deg`` of it.
+GAUGE = {
+    "size": 192,
+    "angles": 720,
+    "coarse_angles": 360,
+    "samples": 60,
+    "inner": 0.1,
+    "start_max": 0.45,
+    "outer": 0.85,
+    "gap": 3,
+    "ink": 0.4,
+    "spread": 3.0,
+    "spread_min": 8.0,
+    "red_contrast": 20.0,
+    "red_scale": 30.0,
+    "colour_floor": 20.0,
+    "hub_reach": 0.15,
+    "hub_step": 0.05,
+    "red_length": 0.6,
+    "min_length": 0.3,
+    "apart_deg": 15.0,
+    "axis_band": 0.06,
+    "axis_max_deg": 6.0,
+    # Reading a gauge's value (dials.gauge_value): a needle up to ``stop_deg`` beyond either end of its
+    # scale reads as that end (resting on a stop pin); further out, in the gap between the ends, it is
+    # rejected as "off scale". A new value is sent when it differs from the last one sent by at least
+    # min_change_share of the scale (or the gauge's own min_change; 0 sends every change): a still
+    # needle jitters by a degree or two. Its certainty is lower than a display's confidence for a
+    # reading as good (docs/GAUGE_PLAN.md §2): a gauge starts with ``threshold``.
+    "stop_deg": 10.0,
+    "min_change_share": 0.01,
+    "threshold": 0.3,
+    "max_marks": 24,
 }
 # Counting a turning dial's turns (turns.py). Between two readings it may turn at most max_turn of a
 # turn: as a new position counts only once the next reading agrees with it, two moves in a row must
@@ -219,6 +291,7 @@ READING_PROBLEMS = (
     "camera_changed",
     "jumped",
     "too_fast",
+    "off_scale",
 )
 # Unit of a counter -> (unit of its rate, Home Assistant device class, factor from "per hour").
 # Other units get "<unit>/h" without a device class.
@@ -245,6 +318,9 @@ HA_DEVICE_CLASS_UNITS = {
     "duration": ("d", "h", "min", "s", "ms", "μs"),
     "power": ("mW", "W", "kW", "MW", "GW", "TW"),
     "temperature": ("°C", "°F", "K"),
+    "pressure": ("mPa", "Pa", "hPa", "kPa", "bar", "cbar", "mbar", "mmHg", "inHg", "inH₂O", "psi", "atm"),
+    "humidity": ("%",),
+    "voltage": ("μV", "mV", "V", "kV", "MV"),
 }
 READING = {
     "chars": "0123456789.,:-",  # the reader may only output these characters
@@ -266,7 +342,8 @@ READING = {
     "wheel_slack_bins": 1,
     "wheel_max_shift_bins": 2,
     "wheel_shift_penalty": 0.3,
-    # With pointer dials the shift is found from the wheels at rest alone, each bin of it costing this.
+    # With pointer dials the shift is found from the wheels at rest alone (not the last wheel, nor
+    # one whose right neighbour may be past 9: readers.WheelReader.read_counter), each bin of it costing this.
     "dial_wheel_fit_penalty": 1.0,
     # Wheel readers whose confidence is the weakest wheel ("confidence": "weakest" in the
     # registry): a wheel's share is the model's probability within this many bins of where the
@@ -507,7 +584,7 @@ ESPHOME = {
     "refresh": "0s",
     # The firmware's version (esphome/packages/common.yaml, project version): a device of ours that
     # reports an older one is told to install again.
-    "firmware_version": "1.8.1",
+    "firmware_version": "1.8.3",
     # The action a device of ours (firmware 1.3.0 on, esphome/packages/stream-password.yaml) answers
     # with its stream's password and address: Home Assistant names it esphome.<device>_<action>.
     "password_action": "stream_password",
@@ -1215,6 +1292,8 @@ PUBLISH = {
 HA_ENTITIES_NOT_BY_DEFAULT = frozenset({"raw", "problem", "accepted", "rate", "reader_image"})
 
 RUNTIME = {
+    # Outside Home Assistant: refused addresses and host names are logged once each, up to this many.
+    "refused_logged": 50,
     # MQTT: the wait before connecting again (six times that while no broker is configured), how
     # long the broker may take to answer a connect (aiomqtt's own default) and to confirm a removal.
     "mqtt_reconnect_s": 10.0,
@@ -1514,6 +1593,8 @@ BACKUP = {
 
 SUPERVISOR_URL = "http://supervisor"
 INGRESS_PROXY_IP = "172.30.32.2"
+# Outside Home Assistant the names a request may be sent to besides an address and VISIONSTATE_ALLOWED_HOSTS.
+LOCAL_HOST_NAMES = ("localhost",)
 
 
 @dataclass
@@ -1534,6 +1615,12 @@ class Settings:
     supervisor_token: str = ""
     ha_url: str = ""
     ha_token: str = ""
+    # Outside Home Assistant (no Ingress): the addresses and networks that may use the app, comma
+    # separated (``192.168.1.0/24, 10.0.0.5``); empty = every address. Loopback (the container itself) always may.
+    allowed_clients: str = ""
+    # Outside Home Assistant: the host names the app may be opened by, comma separated
+    # (``visionstate.lan, vs.example.com``), besides an address and localhost (DNS rebinding).
+    allowed_hosts: str = ""
 
     @property
     def models_dir(self) -> Path:
@@ -1587,6 +1674,23 @@ class Settings:
     def is_supervised(self) -> bool:
         return bool(self.supervisor_token)
 
+    @property
+    def allowed_networks(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        """``allowed_clients`` as networks (an address is a network of one); ValueError names a wrong entry."""
+        networks = []
+        for entry in (e.strip() for e in self.allowed_clients.split(",")):
+            if entry:
+                try:
+                    networks.append(ipaddress.ip_network(entry, strict=False))
+                except ValueError:
+                    raise ValueError(f"VISIONSTATE_ALLOWED_CLIENTS: {entry!r} is not an address or a network") from None
+        return networks
+
+    @property
+    def allowed_host_names(self) -> frozenset[str]:
+        """``allowed_hosts`` as the names a request's Host header may give (lower case, no port)."""
+        return frozenset(n.strip().lower().rstrip(".") for n in self.allowed_hosts.split(",") if n.strip())
+
     def ensure_dirs(self) -> None:
         for path in (
             self.data_dir,
@@ -1633,4 +1737,6 @@ def load_settings() -> Settings:
         supervisor_token=env.get("SUPERVISOR_TOKEN", ""),
         ha_url=env.get("HA_URL", ""),
         ha_token=env.get("HA_TOKEN", ""),
+        allowed_clients=env.get("VISIONSTATE_ALLOWED_CLIENTS", ""),
+        allowed_hosts=env.get("VISIONSTATE_ALLOWED_HOSTS", ""),
     )

@@ -8,7 +8,7 @@
   import ReadingVerdict from '../../lib/components/ReadingVerdict.svelte';
   import RoiEditor from '../../lib/components/RoiEditor.svelte';
   import { dateTime, pct } from '../../lib/format';
-  import { REJECT_REASONS, rate, readingDetail as detail, readingRoi, readingUnit } from '../../lib/reading';
+  import { rate, readingDetail as detail, readingRoi, readingUnit, rejectReason } from '../../lib/reading';
   import { href, paths } from '../../lib/router.svelte';
   import type { ReadingQuality, Sensor } from '../../lib/types';
 
@@ -159,7 +159,7 @@
         <div class="col reasons">
           {#each reasons as [reason, n] (reason)}
             <div class="col" style="gap:4px">
-              <span class="row small"><span>{REJECT_REASONS[reason] ?? reason}</span><span class="spacer"></span><span class="mono">{n}</span></span>
+              <span class="row small"><span>{rejectReason(reason, sensor.reading?.display)}</span><span class="spacer"></span><span class="mono">{n}</span></span>
               <span class="track"><span class="fill" style:width="{(n / (longest?.rejected || 1)) * 100}%"></span></span>
             </div>
           {/each}
@@ -264,7 +264,7 @@
                 <strong class="mono">“{d.text || '—'}”</strong>
                 {#if d.value}<span class="mono small muted">→ {d.value}{unit ? ` ${unit}` : ''}</span>{/if}
                 {#if d.reason}
-                  <span class="chip warn">{REJECT_REASONS[d.reason] ?? d.reason}</span>
+                  <span class="chip warn">{rejectReason(d.reason, sensor.reading?.display)}</span>
                 {:else if p.review_reason === 'spot_check'}
                   <span class="chip">Spot check</span>
                 {:else}

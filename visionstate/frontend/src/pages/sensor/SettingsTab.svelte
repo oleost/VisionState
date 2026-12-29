@@ -8,6 +8,7 @@
   import ConfirmButton from '../../lib/components/ConfirmButton.svelte';
   import CounterDialsSwitch from '../../lib/components/CounterDialsSwitch.svelte';
   import DialsEditor from '../../lib/components/DialsEditor.svelte';
+  import GaugeEditor from '../../lib/components/GaugeEditor.svelte';
   import RegionButtons from '../../lib/components/RegionButtons.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import LightEditor from '../../lib/components/LightEditor.svelte';
@@ -120,25 +121,57 @@
   // A counter read by a wheel reader: its pointer dials, placed on a fresh frame's meter face (read with
   // the settings being edited, so it shows what they would read).
   const canDial = $derived(readingSensor && reading.display === 'counter' && reading.counter_reader === 'wheels');
-  let editing = $state<'counter' | 'dials'>('counter');
+  let editing = $state<'counter' | 'dials' | 'gauge'>('counter');
   const editingDials = $derived(canDial && editing === 'dials');
+  // A gauge sensor's gauge is placed on the same face.
+  const isGauge = $derived(readingSensor && reading.display === 'gauge');
+  const editingGauge = $derived(isGauge && editing === 'gauge');
+  const placing = $derived(editingDials || editingGauge);
   let dialPreview = $state<ReadPreview | null>(null);
   let dialBusy = $state(false);
   let dialError = $state('');
+  // Only the last read asked for is shown (an older one may come back after it); a choice made while a
+  // read was under way is read again when it comes back, as in the wizard (ReadingStep.test).
+  let dialAsked = 0;
+  const dialChoices = () => JSON.stringify([roi, reading]);
   async function readDials() {
+    const n = ++dialAsked;
+    const sent = dialChoices();
     dialBusy = true;
     dialError = '';
     try {
-      dialPreview = await api.previewRead(sourceType, source, roi, $state.snapshot(reading), sensor.id);
+      const read = await api.previewRead(sourceType, source, roi, $state.snapshot(reading), sensor.id);
+      if (n === dialAsked) dialPreview = read;
     } catch (err) {
-      dialError = (err as Error).message;
-    } finally {
-      dialBusy = false;
+      if (n === dialAsked) dialError = (err as Error).message;
     }
+    if (n !== dialAsked) return; // a newer read is under way
+    dialBusy = false;
+    if (untrack(dialChoices) !== sent) readDials();
   }
-  // Each time the picture turns to the dials: the region may have changed since.
+  // Each time the picture turns to the dials or the gauge: the region may have changed since.
   $effect(() => {
-    if (editingDials) untrack(readDials);
+    if (placing) untrack(readDials);
+  });
+  // Turned into a gauge or back: a threshold still at the default of what it was becomes the other's (a
+  // gauge's certainty runs lower than a display's); one the user set stays.
+  let wasGauge = untrack(() => reading.display === 'gauge');
+  $effect(() => {
+    const gauge = reading.display === 'gauge';
+    if (gauge === wasGauge) return;
+    const defaults = app.config!.reading_sensor_defaults;
+    const [from, to] = gauge ? [defaults.threshold, defaults.gauge_threshold] : [defaults.gauge_threshold, defaults.threshold];
+    if (untrack(() => Math.abs(threshold - from) < 1e-6)) threshold = to;
+    wasGauge = gauge;
+  });
+  // The gauge moved or set up otherwise: read again shortly, so it shows what it would read.
+  let gaugeTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const snapshot = JSON.stringify(reading.gauge);
+    if (!editingGauge) return;
+    clearTimeout(gaugeTimer);
+    gaugeTimer = setTimeout(() => snapshot && untrack(readDials), 700);
+    return () => clearTimeout(gaugeTimer);
   });
   const labels = $derived(SETTINGS_SECTION_LABELS[sensor.kind]);
   const sections = $derived(SETTINGS_SECTIONS.filter((id) => labels[id]));
@@ -291,7 +324,7 @@
         <div class="card-title">
           <span></span>
           <span class="row wrap region-actions" style="gap:8px">
-            {#if editingDials}
+            {#if placing}
               <button class="btn sm" onclick={readDials} disabled={dialBusy}>
                 <Icon name="refresh" size={14} /> {dialBusy ? 'Reading…' : 'Read now'}
               </button>
@@ -300,8 +333,14 @@
             {/if}
           </span>
         </div>
-        {#if canDial}<CounterDialsSwitch bind:editing dials={reading.dials.length} />{/if}
-        {#if editingDials}
+        {#if canDial || isGauge}<CounterDialsSwitch bind:editing dials={reading.dials.length} gauge={isGauge} />{/if}
+        {#if editingGauge}
+          <div class="col" data-testid="gauge-card">
+            <p class="small muted">The picture is straightened the way the region is read.</p>
+            {#if dialError}<p class="notice danger small">{dialError}</p>{/if}
+            <GaugeEditor preview={dialPreview} bind:gauge={reading.gauge} />
+          </div>
+        {:else if editingDials}
           <div class="col" data-testid="dials-card">
             <p class="small muted">
               The small dials beside the wheels (×0.1, ×0.01 …): each one more digit, read with the wheels. The face is
@@ -316,11 +355,11 @@
             {/if}
           </div>
         {:else}
-        {#if readingSensor}<StraightenSwitch bind:checked={reading.straighten} counter={reading.display === 'counter'} />{/if}
+        {#if readingSensor}<StraightenSwitch bind:checked={reading.straighten} display={reading.display} />{/if}
         <p class="small muted">
           {straightened
-            ? reading.display === 'dial'
-              ? 'Put its four corners round the whole dial, its circle touching the sides, the edge marked Top at its top; it is read upright.'
+            ? reading.display === 'dial' || reading.display === 'gauge'
+              ? `Put its four corners round the whole ${reading.display}, its circle touching the sides, the edge marked Top at its top; it is read upright.`
               : 'Put its four corners on the corners of the display or counter, the edge marked Top at its top; it is read upright.'
             : 'Drag to draw a new box, move it, or shape it with corners.'}
           {straightened ? '' : objectSensor
@@ -330,6 +369,8 @@
                 ? 'Cover the wheels from the first to the last, so each field holds one wheel. A little room above and below is fine.'
                 : reading.display === 'dial'
                   ? 'Draw a square round the whole dial, its circle touching the sides.'
+                  : reading.display === 'gauge'
+                    ? 'Draw a square round the whole gauge; place its circle and set its scale under Gauge.'
                   : 'Draw it tightly around the digits only — no labels or units.'
               : 'Changing it retrains the model.'}
         </p>

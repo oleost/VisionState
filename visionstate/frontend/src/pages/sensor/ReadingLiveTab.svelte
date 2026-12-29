@@ -7,7 +7,7 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { ago, pct } from '../../lib/format';
   import { READING_MODE_INFO, TRIGGER_SOURCES } from '../../lib/ui';
-  import { CAMERA_CHANGED_REASON, REJECT_REASONS, readingRunning, readingText, readingUnit } from '../../lib/reading';
+  import { CAMERA_CHANGED_REASON, readingRunning, readingText, readingUnit, rejectReason } from '../../lib/reading';
   import { href, paths } from '../../lib/router.svelte';
   import type { Sensor } from '../../lib/types';
 
@@ -17,6 +17,7 @@
   const reading = $derived(sensor.reading!);
   const last = $derived(reading.last);
   const dial = $derived(reading.display === 'dial');
+  const gauge = $derived(reading.display === 'gauge');
   // A counter that reads with an older wheel reader than new counters get is offered the newer one.
   const newerWheels = $derived.by(() => {
     const latest = app.config?.reading_defaults.wheel_reader;
@@ -84,12 +85,18 @@
 
     {#if reading.has_image && last}
       <section class="card pad col">
-        <div class="card-title"><h3>What the reader sees</h3><span class="xsmall faint">the region after display processing</span></div>
-        <img class="seen" src={api.readingImageUrl(sensor.id, last.at)} alt="The region as the number reader saw it" />
+        <div class="card-title"><h3>What the reader sees</h3><span class="xsmall faint"
+            >{dial || gauge ? 'the needle that was found, drawn on it' : 'the region after display processing'}</span
+          ></div>
+        <img class="seen" src={api.readingImageUrl(sensor.id, last.at)} alt="The region as the reader saw it" />
         <p class="xsmall muted">
           {#if dial}
             The dial with the needle that was found drawn on it. If it points elsewhere than the needle, draw the region
             round the whole dial under Settings → Region and reading, or check which way it turns.
+          {:else if gauge}
+            The gauge with the needle that was found drawn on it. If it points elsewhere than the needle, put the gauge's
+            circle on the needle's pivot, as wide as the needle is long, or tap the needle for its colour, under Settings →
+            Region and reading → Gauge.
           {:else if reading.display === 'counter'}
             One wheel per field{reading.counter_reader === 'wheels' ? '' : ', without the dividers between them'}{reading
               .dials?.length
@@ -113,7 +120,7 @@
         <span class="chip warn">Not read: the camera's picture changed size</span>
         <span class="xsmall muted">The value above stays.</span>
       {:else if last?.reason}
-        <span class="chip warn">Last reading rejected: {REJECT_REASONS[last.reason] ?? last.reason}</span>
+        <span class="chip warn">Last reading rejected: {rejectReason(last.reason, reading.display)}</span>
         <span class="xsmall muted"
           >{dial ? `Needle at ${last.text || '—'}` : `Read “${last.text || '—'}”`}{last.value ? ` (${last.value} ${readingUnit(reading)})` : ''}; the
           value above stays.</span

@@ -210,7 +210,9 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
         if published is not None and readers.same_precision(published, settings):
             text = readers.settle_turning_wheel(text, float(published), settings)
     used_jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
-    face = await asyncio.to_thread(meter_face, image, body.roi.normalised() if body.roi else None, settings)
+    roi = body.roi.normalised() if body.roi else None
+    face = await asyncio.to_thread(meter_face, image, roi, settings)
+    gauge = settings["display"] == "gauge"
     return {
         **face,
         "image": "data:image/jpeg;base64," + base64.b64encode(data).decode(),
@@ -220,6 +222,9 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
         # A turning dial reads a needle, not a value: its position is in "needle".
         "value": None if dial else readers.format_value(readers.parse(text.text, settings), settings),
         **({"needle": (text.details or {}).get("needle")} if dial else {}),
+        # A gauge: where its needle points (degrees clockwise from the top; None: none found), whether
+        # that is off its scale, and how sure.
+        **(_gauge_read(text) if gauge else {}),
         # A mechanical counter read with another number of digits than it has wheels.
         "wrong_digit_count": readers.wrong_digit_count(text.text, settings),
         # Its pointer dials as read: where each needle was found (None: none seen) and how sure.
@@ -230,11 +235,21 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
     }
 
 
+def _gauge_read(text: readers.Text) -> dict:
+    details = text.details or {}
+    return {
+        "gauge_needle": details.get("needle"),
+        "off_scale": bool(details.get("off_scale")),
+        "certainty": details.get("certainty", 0.0),
+    }
+
+
 def meter_face(image: Image.Image, roi: dict | None, settings: dict) -> dict:
-    """For a counter read by a wheel reader: the meter face around its region, straightened as the
-    counter is read (imaging.meter_face), where pointer dials are placed — the picture and the part
-    of the plane it shows (``face_box``, in units of the region's height). Nothing for others."""
-    if not readers.uses_wheels(settings):
+    """For a counter read by a wheel reader and a gauge: the meter face around its region, straightened as
+    it is read (imaging.meter_face), where pointer dials and the gauge are placed — the picture and the
+    part of the plane it shows (``face_box``, in units of the region's height). Nothing for others, nor
+    without a region that makes an area."""
+    if not readers.uses_wheels(settings) and settings["display"] != "gauge":
         return {}
     straightened = bool(settings.get("straighten")) and imaging.region_corners(roi) is not None
     flat = imaging.reading_plane(image, roi, straightened)

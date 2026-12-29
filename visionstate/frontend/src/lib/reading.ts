@@ -42,11 +42,19 @@ export const REJECT_REASONS: Record<string, string> = {
   'camera changed': "the camera's picture changed size",
   jumped: 'the needle jumped, and the next reading did not confirm it',
   'too fast': 'the needle moved too far between two readings to count',
+  'off scale': "the needle points outside the gauge's scale",
 };
+
+/** Why a reading was rejected, in words; a needle (a gauge, a turning dial) that is not found is said so. */
+export function rejectReason(reason: string | null | undefined, display?: string | null): string {
+  if (!reason) return '';
+  if (reason === 'nothing read' && (display === 'gauge' || display === 'dial')) return 'no needle found';
+  return REJECT_REASONS[reason] ?? reason;
+}
 
 /** The type chosen in the reading editor: a mechanical counter, a turning dial or a digital display. */
 export const readingType = (settings: Pick<ReadingSettings, 'display'>): ReadingType =>
-  settings.display === 'counter' ? 'counter' : settings.display === 'dial' ? 'dial' : 'display';
+  settings.display === 'counter' || settings.display === 'dial' || settings.display === 'gauge' ? settings.display : 'display';
 
 /** Digits in what the reader saw ("0089.932" → 7). */
 export const digitsSeen = (text: string | null | undefined): number => (text ?? '').replace(/\D/g, '').length;

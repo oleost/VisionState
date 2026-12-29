@@ -23,6 +23,7 @@ from ..mqtt import MqttNotConfirmed, SensorDescriptor, entity_options
 from ..redact import redact
 from ..settings import (
     APP_SLUG,
+    GAUGE,
     KIND_OBJECTS,
     KIND_READING,
     KIND_SOUND,
@@ -111,7 +112,11 @@ class SensorIn(BaseModel):
             defaults = OBJECT_SENSOR_DEFAULTS
         elif self.kind == KIND_READING:
             self.reading = self.reading or ReadingIn()
+            if why := self.reading.scales():
+                raise HTTPException(400, why[0].upper() + why[1:])
             defaults = READING_SENSOR_DEFAULTS
+            if self.reading.display == "gauge":  # a gauge's certainty runs lower than a display's
+                defaults = {**defaults, "threshold": GAUGE["threshold"]}
         elif self.kind == KIND_SOUND:
             self.sound = self.sound or SoundIn()
             if not self.sound.sounds:
@@ -337,6 +342,8 @@ async def update_sensor(sensor_id: int, body: SensorPatch, request: Request) -> 
                 check_teach(merge_teach(rt.backbone_id, rt.global_teach, merged["teach"]))
                 check_faces(faces.merge_limits(rt.face_choice, rt.global_faces, merged["faces"]))
             if body.reading is not None:
+                if why := body.reading.scales():
+                    raise HTTPException(400, why[0].upper() + why[1:])
                 old_mode = merge_reading(sensor.reading)["mode"]
                 sensor.reading = body.reading.model_dump()
                 if merge_reading(sensor.reading)["mode"] != old_mode:
