@@ -127,6 +127,7 @@ def test_a_counter_learns_its_wheel_lead_again_when_its_settings_change(runtime,
         return [1, 1]
 
     monkeypatch.setattr(rt, "_restore_wheel_leads", restored)
+    monkeypatch.setattr(rt, "_restore_wheel_rests", lambda sid, roi, settings: {30: -0.2})
 
     async def run():
         live = rt.live_state(sensor_id)
@@ -134,11 +135,13 @@ def test_a_counter_learns_its_wheel_lead_again_when_its_settings_change(runtime,
         assert not asked  # not restored yet: its next check does that
         live.reading_restored = True
         live.wheel_leads.extend([3, 3, 3])  # learned for the old setup
+        live.wheel_rests[50] = 0.1
         await rt._relearn_wheel_leads(cfg)
         assert list(live.wheel_leads) == [1, 1] and asked[-1]["digits"] == 5
+        assert live.wheel_rests == {30: -0.2}
         cfg.reading = merge_reading({"mode": "counter", "digits": 5, "dials": []})
         await rt._relearn_wheel_leads(cfg)
-        assert list(live.wheel_leads) == []
+        assert list(live.wheel_leads) == [] and live.wheel_rests == {}
 
     asyncio.run(run())
 

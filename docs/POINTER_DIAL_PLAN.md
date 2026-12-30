@@ -165,7 +165,17 @@ the bins ahead without the default: a wheel one bin ahead from 0.8 on — his ma
 as much as one in the middle of the digit, and on the dev test's frames it never learned.) A wheel that is seen ahead is no wheel that stands on its digit, so
 the guard is only lifted where the meter's own readings show it. The engine keeps the last
 `dial_wheel_lead_samples` (`LiveState.wheel_leads`) and takes them from the history after a restart
-(`engine/reading.py`); nothing new is stored. How far the region is off
+(`engine/reading.py`); nothing new is stored. 
+A last wheel that stands on its digit may also rest *beside* it (issue #105: a quarter of a digit low,
+in every picture). Read as it is seen, that wheel fits no place in the value once the dial is past 3,
+and past 6 it fits the digit before: a whole m³ too low, and sure. So each counter also learns where
+its wheel rests (`readers.wheel_rest`, `dial_wheel_rest_*`): every reading, rejected ones too, as they
+all were on that meter, says where the wheel was seen at which place of the needle
+(`readers.rest_sample`), and the newest per 0.1 of the needle is kept (`LiveState.wheel_rests`). When
+the needle moved over `dial_wheel_rest_span` numbers and the wheel did not move with it, its distance
+to the digit is taken off before the decode; a wheel that follows its needle never passes for one that
+stands. After a restart it comes from the history, from readings of the same region, dials and wheel
+reader. How far the region is off
 is found from the wheels before the last, not by fitting the last one to the needle. The confidence
 counts the share of each wheel that fits, and is never more than the least clear wheel's share,
 whatever the reader's rule: a needle says the last wheel's tenth, not its digit, and wheels-v1's
@@ -355,6 +365,20 @@ Left (for whoever takes it on):
   +0.1, 363) — and zapadee's stands on its digit until about 9.8, so the tenth would be wrong in a way
   each meter has its own, and on a meter where the needle is only sometimes missing the value would
   move between the two.
+- **A last wheel that rests beside its digit** (issue #105, jpbede's export of 2026-12-30: 125
+  readings, the last wheel at 5.8 with the needle anywhere from 3.7 to 5.8). In the pictures the digit
+  sits 20 pixels lower than on the other wheels, of 80 from digit to digit. Against the values
+  read by eye, 0 of 116 readings were right and sure; with the wheel's place learned as the readings came in 43, none of them
+  wrong (the others came before it was learned, or have an unclear needle), and 102 with it known from
+  the start. A whole turn of the ×0.1 dial drawn on with his wheel: a sure 45.x from 46.6 on before,
+  right and sure throughout with it. On pedromfa's, tolbag's and grandalos's exports, started at some 40
+  places in each, no wheel passed for one that stands. Not chosen: more slack behind the needle (reads
+  the digit before from half way on), a crop of its own for the wheel (the model reads the digit's place
+  in its window, wherever the crop is). Not seen yet: his wheel turning to the next digit.
+  Open, from the same export: a red speck apart from the needle (a reflection's edge) is taken for its
+  tip, or makes it a wide pointer: the needle is then read the wrong way round. One speck of 2 × 2
+  pixels drawn on his dials gives the same wrong places as his camera's pictures did; leaving out small
+  loose parts halves that but costs dark tips that a number cuts off from the needle.
 - **A last wheel that runs ahead of its needle** (issue #96, grandalos's second export of
   2026-12-06: 204 readings under infrared, 126 accepted and none of them wrong, 77 held, about 12 of
   those wrong). The wrong ones were a digit too high: his wheel shows x.9 with the needle at 7.7–8.5,

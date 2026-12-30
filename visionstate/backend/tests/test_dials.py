@@ -185,6 +185,50 @@ def test_a_last_wheel_that_runs_ahead_of_its_needle():
     assert text.details["wheels"]["ahead"] == [2, 1]
 
 
+def test_a_last_wheel_that_rests_beside_its_digit():
+    # Issue #105: the last wheel stands still on 6, a quarter of a digit low (seen at 5.8), while its
+    # dial turns: unsure from 46.3 on, and from 46.6 on a sure 45.6.
+    picture = Image.new("RGB", (64, 32))
+    wheels = StubWheels([0, 0, 0, 4, 5.8])
+    read = lambda tenth, rest: wheels.read_counter(picture, 5, None, [needle_at(tenth)], None, None, rest)[0]  # noqa: E731
+    assert read(4.5, 0).score < 0.7 and read(7.5, 0).text == "000457"
+    for tenth in (0.4, 2.5, 4.5, 6.5, 7.5, 8.5, 9.4):
+        text = read(tenth, -2)
+        assert text.text == f"00046{int(tenth)}" and text.score >= 0.7, tenth
+    last = text.details["wheels"]
+    assert last["rest"] == -0.2 and last["per_wheel"][4]["top"][0][0] == 5.8  # kept as it was seen
+    assert readers.last_wheel_seen(last, 5) == 60
+    # Without dials nothing is taken off.
+    assert wheels.read_counter(picture, 5, None, [], None, None, -2)[0].text == "00046"
+
+
+def test_where_a_last_wheel_rests_is_learned_from_where_it_was_seen():
+    def sample(needle, top, certainty=1.0, shift=0.0):
+        rows = [{"top": [[0.0, 1.0]]}, {"top": top}, {"needle": needle, "certainty": certainty, "top": []}]
+        return readers.rest_sample({"shift": shift, "per_wheel": rows}, 2)
+
+    place, beside = sample(3.8, [[5.8, 0.6], [5.7, 0.35], [5.9, 0.02]])
+    assert place == 38 and beside == pytest.approx(-0.236, abs=0.01)
+    assert sample(3.8, [[0.0, 0.5], [9.9, 0.5]])[1] == pytest.approx(-0.05)  # round the wheel's 0
+    assert sample(3.8, [[5.9, 1.0]], shift=0.1)[1] == pytest.approx(-0.2)
+    assert sample(3.8, [[5.8, 0.5], [0.0, 0.4]]) is None  # torn between two digits
+    assert sample(3.8, [[5.8, 1.0]], certainty=0.3) is None and sample(None, [[5.8, 1.0]]) is None
+    assert sample(9.0, [[5.8, 1.0]]) is None and sample(0.2, [[5.8, 1.0]]) is None  # it may be turning
+    assert readers.rest_sample({"per_wheel": [{"top": [[0.0, 1.0]]}]}, 2) is None
+
+    def rest(places, seen):
+        return readers.wheel_rest({p: (seen(p) + 0.5) % 1 - 0.5 for p in places})
+
+    assert rest(range(37, 58), lambda p: -0.24) == -2
+    assert rest(range(37, 58), lambda p: 0.0) == 0  # stands right on its digit
+    assert rest(range(10, 80), lambda p: p / 100) == 0  # follows its needle
+    assert rest(range(10, 80), lambda p: p / 100 - 0.2) == 0  # and lags it
+    assert rest(range(37, 47), lambda p: -0.24) == 0  # the needle hardly moved yet
+    assert rest((20, 30, 40, 50), lambda p: -0.24) == 0  # seen at too few places
+    assert rest(range(10, 80), lambda p: -0.24 if p % 2 else 0.1) == 0  # here and there
+    assert rest(range(37, 58), lambda p: 0.48) == 0  # half way: which digit?
+
+
 class TornWheels(StubWheels):
     """Wheels the model sees clearly, the last one torn between two digits (6 of 10 on the first)."""
 
@@ -511,7 +555,8 @@ def test_real_meters_read_as_by_eye():
     under infrared (with a crop of its own for each decimal wheel) whose last wheel runs ahead
     of the needle (issue #96: read with the lead its readings teach, "ahead"; some with the reader
     that meter's sensor used, "reader"), and three wheels caught turning to the next whole m³ while
-    the needle is at 8, which once shifted every wheel by a tenth and read 1292.008 for 1291.998."""
+    the needle is at 8, which once shifted every wheel by a tenth and read 1292.008 for 1291.998; and
+    one whose last wheel stands still a quarter of a digit low (issue #105, "rest")."""
     folder = ASSETS / "meter_readings"
     wheel_readers = {}
     for frame in json.loads((folder / "readings.json").read_text(encoding="utf-8")):
@@ -523,7 +568,7 @@ def test_real_meters_read_as_by_eye():
         image = Image.open(folder / frame["image"]).convert("RGB")
         ahead = tuple(frame["ahead"]) if "ahead" in frame else None
         text, _ = reader.read_counter(
-            image, frame["digits"], tuple(frame["box"]), needles, frame.get("wheel_boxes"), ahead
+            image, frame["digits"], tuple(frame["box"]), needles, frame.get("wheel_boxes"), ahead, frame.get("rest", 0)
         )
         places = frame["decimals"] + len(needles)
         assert f"{int(text.text) / 10**places:.{places}f}" == frame["value"], frame["image"]
@@ -663,6 +708,8 @@ def test_a_counter_learns_how_far_its_wheel_runs_ahead_and_keeps_it(settings):
         assert wait_for(lambda: len(live.wheel_leads) == 3)
         assert all(abs(lead) <= 1 for lead in live.wheel_leads)  # a drawn wheel follows its dial
         learned = list(live.wheel_leads)
+        assert [round(place, -1) for place in live.wheel_rests] == [80], live.wheel_rests  # 7.9; past 8 it may turn
+        assert readers.wheel_rest(live.wheel_rests) == 0
         live.wheel_leads.extend([1] * READING["dial_wheel_lead_min"])  # as if it had seen a wheel ahead
         camera.show(187.85)
         assert wait_for(lambda: value() == "187.8500", timeout=20), value()

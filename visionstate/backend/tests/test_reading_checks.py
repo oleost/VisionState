@@ -103,7 +103,7 @@ def test_a_value_confirmed_in_review_during_a_check_stays(runtime):  # noqa: F81
     rt.publish_review_count = AsyncMock()
     reading = asyncio.Event()
 
-    async def read_number(image, roi, settings, ahead=None):
+    async def read_number(image, roi, settings, ahead=None, rest=0):
         await reading.wait()  # the user answers in Review meanwhile
         return readers.Text("1300", 0.99, {}), image
 
@@ -136,7 +136,7 @@ def test_a_check_dropped_for_a_value_confirmed_shows_no_verdict(runtime, monkeyp
     rt._camera_changed = AsyncMock(return_value=False)
     live = rt.live_state(sensor_id)
 
-    async def read_number(image, roi, settings, ahead=None):
+    async def read_number(image, roi, settings, ahead=None, rest=0):
         return readers.Text("1300", 0.99, {}), image
 
     def encode(image, quality):  # the answer in Review comes meanwhile
@@ -178,6 +178,34 @@ def test_a_restart_learns_the_wheel_lead_from_what_the_checks_learn_it_from(runt
         s.add(row("0025", 2.9, is_change=False))  # a spot check
         s.add(row("0035", 3.9, is_change=True, read_ok=False))  # marked misread
     assert rt._restore_wheel_leads(sensor_id, settings) == [0 - readers.default_lead()[0]]
+
+
+def test_a_restart_learns_where_the_last_wheel_rests_from_rejected_readings_too(runtime):  # noqa: F811
+    """Issue #105: every reading of a wheel resting too far beside its digit was unsure, so nothing
+    accepted could teach it. Only what was read with the region and dials it has now counts."""
+    rt = runtime
+    placed = [{"x": 0.5}]
+    reading = {"mode": "counter", "display": "counter", "counter_reader": "wheels", "digits": 3, "dials": placed}
+    sensor_id = add_sensor(rt, "reading", reading)
+    settings = merge_reading(reading)
+    roi = {"x": 0.1, "y": 0.1, "w": 0.5, "h": 0.2}
+
+    def row(needle: float, wheel: float, **other) -> Prediction:
+        rows = [{"top": [[0.0, 1.0]]}, {"top": [[4.0, 1.0]]}, {"top": [[wheel, 1.0]]}]
+        rows.append({"needle": needle, "certainty": 1.0, "top": []})
+        probs = {"text": "0463", "roi": roi, "dials": settings["dials"], "reader": readers.wheel_reader_of(settings)}
+        probs |= {"reason": "unsure", "wheels": {"shift": 0.0, "per_wheel": rows}} | other
+        return Prediction(sensor_id=sensor_id, state_key="reading", confidence=0.01, probs=probs)
+
+    with rt.db.session() as s:
+        for k in range(20):
+            s.add(row(3 + k / 10, 5.8))
+        s.add(row(5.5, 5.3, roi=roi | {"x": 0.2}))  # the region was elsewhere
+        s.add(row(5.6, 5.3, dials=[{"x": 0.7}]))
+        s.add(row(5.7, 5.3, reader="wheels-v1"))
+    rests = rt._restore_wheel_rests(sensor_id, roi, settings)
+    assert sorted(rests) == list(range(30, 50)) and readers.wheel_rest(rests) == -2
+    assert rt._restore_wheel_rests(sensor_id, None, settings) == {}
 
 
 def test_a_reading_on_a_wheel_reader_that_takes_the_mean_is_sure_with_dials():
@@ -272,7 +300,7 @@ def test_a_value_of_other_decimals_does_not_settle_a_wheel_on_its_digit(runtime)
     rt.publish_review_count = AsyncMock()
     rt._camera_changed = AsyncMock(return_value=False)
 
-    async def read_number(image, roi, settings, ahead=None):
+    async def read_number(image, roi, settings, ahead=None, rest=0):
         return _turning("0018899", 8.0), image
 
     rt.read_number = read_number
@@ -291,20 +319,24 @@ def test_the_settings_preview_reads_a_counter_as_the_sensor_does(app_settings):
     """The preview read a counter with pointer dials with the default wheel lead, not the one the
     sensor learned: it showed another value than the sensor for the same picture."""
     asked: list[object] = []
+    rested: list[int] = []
     with TestClient(create_app(app_settings)) as client:
         rt = client.app.state.runtime
         rt.grabber = DisplayCamera("00500")
 
-        async def read_number(image, roi, reading, ahead=None):
+        async def read_number(image, roi, reading, ahead=None, rest=0):
             asked.append(ahead)
+            rested.append(rest)
             return readers.Text("0018850", 0.9, {}), image
 
         rt.read_number = read_number
         live = rt.live_state(99)
         live.wheel_leads.extend([1] * 60)
+        live.wheel_rests.update({place: -0.2 for place in range(20, 40)})
         reading = {k: v for k, v in TWO_DIALS.items() if k in READ_IN}
-        rt.load_sensor = lambda sid: SimpleNamespace(reading=merge_reading(reading))
+        rt.load_sensor = lambda sid: SimpleNamespace(reading=merge_reading(reading), roi=None)
         rt._restore_wheel_leads = lambda sid, settings: [2] * 60  # learned with other digits
+        rt._restore_wheel_rests = lambda sid, roi, settings: {}  # none kept with them
         body = {"source_type": "http", "source": "x", "reading": reading}
         assert client.post("/api/v1/preview/read", json=body | {"sensor_id": 99}).status_code == 200
         assert client.post("/api/v1/preview/read", json=body).status_code == 200
@@ -312,3 +344,4 @@ def test_the_settings_preview_reads_a_counter_as_the_sensor_does(app_settings):
         other = body | {"sensor_id": 99, "reading": reading | {"digits": int(merge_reading(reading)["digits"]) + 1}}
         assert client.post("/api/v1/preview/read", json=other).status_code == 200
     assert asked == [readers.wheel_lead([1] * 60), None, readers.wheel_lead([2] * 60)]
+    assert rested == [-2, 0, 0]

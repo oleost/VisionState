@@ -649,5 +649,59 @@
    1
   ],
   "value": "1291.998"
+ },
+ {
+  "image": "jpbede-0109.jpg",
+  "box": [
+   70,
+   18,
+   534,
+   137
+  ],
+  "digits": 5,
+  "decimals": 0,
+  "dials": [
+   "jpbede-0109-dial1.jpg",
+   "jpbede-0109-dial2.jpg",
+   "jpbede-0109-dial3.jpg"
+  ],
+  "value": "46.388",
+  "rest": -2
+ },
+ {
+  "image": "jpbede-0036.jpg",
+  "box": [
+   70,
+   18,
+   534,
+   137
+  ],
+  "digits": 5,
+  "decimals": 0,
+  "dials": [
+   "jpbede-0036-dial1.jpg",
+   "jpbede-0036-dial2.jpg",
+   "jpbede-0036-dial3.jpg"
+  ],
+  "value": "46.506",
+  "rest": -2
+ },
+ {
+  "image": "jpbede-0121.jpg",
+  "box": [
+   70,
+   18,
+   534,
+   137
+  ],
+  "digits": 5,
+  "decimals": 0,
+  "dials": [
+   "jpbede-0121-dial1.jpg",
+   "jpbede-0121-dial2.jpg",
+   "jpbede-0121-dial3.jpg"
+  ],
+  "value": "46.567",
+  "rest": -2
  }
 ]

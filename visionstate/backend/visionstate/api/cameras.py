@@ -180,6 +180,11 @@ def _layout(reading: dict) -> tuple[int, int]:
     return int(reading["digits"]), int(reading["digits"]) + extra_digits(reading)
 
 
+def _wheel_place(reading: dict) -> tuple[int, list, str]:
+    """What, with the region, the place a counter's last wheel rests at is learned for."""
+    return int(reading["digits"]), reading.get("dials") or [], readers.wheel_reader_of(reading)
+
+
 @router.post("/preview/read")
 async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
     """A frame from a source and what the number reader makes of its region (new sensor wizard)."""
@@ -188,21 +193,25 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
     image = await asyncio.to_thread(imaging.decode, data)
     settings = merge_reading(body.reading.model_dump())
     dial = settings["display"] == "dial"
-    # A sensor's counter with pointer dials: with the lead its wheel learned, and a wheel on a whole
+    roi = body.roi.normalised() if body.roi else None
+    # A sensor's counter with pointer dials: with the lead and the resting place its wheel learned, and a wheel on a whole
     # digit settled by its last value, as its checks read it (engine.reading._run_reading).
     live = rt.live.get(body.sensor_id) if body.sensor_id is not None else None
     dials = live is not None and settings["mode"] == "counter" and bool(settings.get("dials"))
-    ahead = None
+    ahead, rest = None, 0
     if live is not None and dials:
         assert body.sensor_id is not None
-        leads = list(live.wheel_leads)
+        leads, rests = list(live.wheel_leads), dict(live.wheel_rests)
         saved = await asyncio.to_thread(rt.load_sensor, body.sensor_id)
         if saved is None or _layout(saved.reading) != _layout(settings):
             # Other digits or dials, not saved yet: the lead the sensor learns again with them.
             leads = await asyncio.to_thread(rt._restore_wheel_leads, body.sensor_id, settings)
-        ahead = readers.wheel_lead(leads)
+        if saved is None or saved.roi != roi or _wheel_place(saved.reading) != _wheel_place(settings):
+            # Where the last wheel rests is also told by the region, the dials' places and the reader.
+            rests = await asyncio.to_thread(rt._restore_wheel_rests, body.sensor_id, roi, settings)
+        ahead, rest = readers.wheel_lead(leads), readers.wheel_rest(rests)
     try:
-        text, used = await rt.read_number(image, body.roi.normalised() if body.roi else None, settings, ahead)
+        text, used = await rt.read_number(image, roi, settings, ahead, rest)
     except Exception as err:  # noqa: BLE001
         raise HTTPException(503, f"Number reader unavailable: {redact(str(err))}") from err
     if live is not None and dials and live.reading_mode == "counter":
@@ -210,7 +219,6 @@ async def preview_read(body: ReadPreviewIn, request: Request) -> dict:
         if published is not None and readers.same_precision(published, settings):
             text = readers.settle_turning_wheel(text, float(published), settings)
     used_jpeg = await asyncio.to_thread(imaging.encode_jpeg, used, 85)
-    roi = body.roi.normalised() if body.roi else None
     face = await asyncio.to_thread(meter_face, image, roi, settings)
     gauge = settings["display"] == "gauge"
     return {

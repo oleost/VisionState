@@ -559,7 +559,7 @@ def lead_sample(text: str, wheels: dict, digits: int) -> int | None:
     if needle.get("needle") is None or (needle.get("certainty") or 0.0) < READING["dial_wheel_lead_certainty"]:
         return None
     tenth = int(text[digits])
-    seen = round((rows[digits - 1]["top"][0][0] - wheels.get("shift", 0.0)) * 10)
+    seen = last_wheel_seen(wheels, digits)
     ahead = (seen - int(text[digits - 1]) * 10 - tenth + 50) % 100 - 50
     early, late = default_lead()
     return ahead - (late if tenth >= READING["dial_wheel_exact_from"] else early)
@@ -581,6 +581,57 @@ def wheel_lead(samples: Sequence[int]) -> tuple[int, int]:
     more = max(0, offs[len(offs) - 1 - int(READING["dial_wheel_lead_outside"] * len(offs))])
     top = READING["dial_wheel_lead_max"]
     return min(early + more, max(early, top)), min(late + more, max(late, top - (early - late)))
+
+
+def last_wheel_seen(wheels: dict, digits: int) -> int:
+    """Where a reading's last wheel was seen most likely (bins), without the common shift of all wheels
+    and the place it rests at (``wheel_rest``)."""
+    return round(
+        (wheels["per_wheel"][digits - 1]["top"][0][0] - wheels.get("shift", 0.0) - wheels.get("rest", 0.0)) * 10
+    )
+
+
+def rest_sample(wheels: dict, digits: int) -> tuple[int, float] | None:
+    """What one reading of a counter with pointer dials says about where its last wheel rests, whether
+    the reading was accepted or not: the ×0.1 needle's place (bins) and how far beside a whole digit
+    the wheel was seen (-0.5 to 0.5 of a digit, the common shift taken off). None when either was not
+    clear, or the needle is near its 0, where a wheel that stands on its digit turns too."""
+    rows = wheels.get("per_wheel") or []
+    if len(rows) <= digits:
+        return None
+    needle, top = rows[digits], rows[digits - 1]["top"]
+    at = needle.get("needle")
+    if at is None or (needle.get("certainty") or 0.0) < READING["dial_wheel_lead_certainty"]:
+        return None
+    if not 0.5 <= at < READING["dial_wheel_exact_from"]:
+        return None
+    offs = [((place - top[0][0] + 5) % 10 - 5, share) for place, share in top]
+    near = [(off, share) for off, share in offs if abs(off) < 0.35]
+    total = sum(share for _, share in near)
+    if total < READING["dial_wheel_rest_seen"]:
+        return None
+    seen = top[0][0] + sum(off * share for off, share in near) / total - wheels.get("shift", 0.0)
+    return round(at * 10), (seen + 0.5) % 1 - 0.5
+
+
+def wheel_rest(samples: Mapping[int, float]) -> int:
+    """Where a last wheel that stands on its digit rests (bins beside it, below 0: before it), learned
+    from ``rest_sample``: the newest place it was seen at per place of its ×0.1 needle. 0 when it
+    follows its needle, or while too little was seen to tell (docs/POINTER_DIAL_PLAN.md)."""
+    if len(samples) < READING["dial_wheel_rest_min"]:
+        return 0
+    needle = np.array(sorted(samples)) / 10
+    if needle[-1] - needle[0] < READING["dial_wheel_rest_span"]:
+        return 0
+    seen = np.array([samples[place] for place in sorted(samples)])
+    middle = float(np.angle(np.exp(2j * np.pi * seen).mean()) / (2 * np.pi))  # -0.5 and 0.5 are one place
+    beside = (seen - middle + 0.5) % 1 - 0.5
+    if abs(np.polyfit(needle, beside, 1)[0]) > READING["dial_wheel_rest_slope"]:
+        return 0
+    if np.percentile(np.abs(beside - np.median(beside)), 90) > READING["dial_wheel_rest_spread"]:
+        return 0
+    rest = round((middle + float(np.median(beside))) * 10)
+    return rest if abs(rest) <= READING["dial_wheel_rest_max"] else 0
 
 
 class WheelReader:
@@ -655,6 +706,7 @@ class WheelReader:
         needles: Sequence[dials.Needle] = (),
         wheel_boxes: Mapping[str, WheelBox] | None = None,
         ahead: tuple[int, int] | None = None,
+        rest: int = 0,
     ) -> tuple[Text, Image.Image]:
         """Read ``digits`` wheels; returns the read and the cells used.
 
@@ -670,10 +722,14 @@ class WheelReader:
         meters it lags the needle by a steady part of a digit, or stands on its digit until the
         dial is nearly round), so with dials the wheels count as ``dial_wheel_weights`` says and a
         needle is not pulled off its number. ``ahead``: how far the meter's last wheel may be ahead of
-        its dial (``wheel_lead``; ``default_lead`` when None).
+        its dial (``wheel_lead``; ``default_lead`` when None). ``rest``: how far beside its digit a
+        last wheel that stands on it rests (``wheel_rest``), taken off before anything is decoded.
         """
         ahead = ahead or default_lead()
-        probs = self.probabilities(image, digits, box, wheel_boxes)
+        rest = rest if needles else 0
+        seen_probs = self.probabilities(image, digits, box, wheel_boxes)
+        probs = seen_probs.copy()
+        probs[digits - 1] = np.roll(probs[digits - 1], -rest)
         logp = self.with_slack(probs)
         extra = len(needles)
         bins = probs.shape[1]
@@ -691,8 +747,8 @@ class WheelReader:
             tenth = bins // 10
             cost = READING["dial_wheel_fit_penalty"]
             turning = 9 * tenth - READING["wheel_max_shift_bins"]
-            rest = [k for k in range(digits - 1) if int(probs[k + 1].argmax()) < turning] or list(range(digits - 1))
-            fit = {s: logp[rest, s % tenth :: tenth].max(axis=1).sum() - cost * abs(s) for s in shifts}
+            still = [k for k in range(digits - 1) if int(probs[k + 1].argmax()) < turning] or list(range(digits - 1))
+            fit = {s: logp[still, s % tenth :: tenth].max(axis=1).sum() - cost * abs(s) for s in shifts}
             shifts = [max(shifts, key=lambda s: fit[s])]
         for shift in shifts:
             if extra:  # shifted before the weights: which place a position fits depends on its digit
@@ -737,10 +793,12 @@ class WheelReader:
             # (a 0 that looks like a 6) is never hidden by the clear ones, whatever the reader's rule.
             confidence = min(confidence, *p)
         p += dial_p
-        all_probs = np.concatenate([probs, dial_probs])
+        all_probs = np.concatenate([seen_probs, dial_probs])  # as seen in the image
+        at = [*at[: digits - 1], at[digits - 1] + rest, *at[digits:]]
         details = wheel_details(all_probs, p, self.spec.confidence, value, score, at, shift, digits)
         if extra:
             details["ahead"] = list(ahead)
+            details["rest"] = round(rest / 10, 1)
         for row, needle, b in zip(details["per_wheel"][digits:], needles, at[digits:], strict=True):
             row["needle"] = needle.position  # where the needle was found (None: no needle seen)
             if needle.ends == 2 and needle.position is not None:
@@ -826,7 +884,7 @@ def settle_turning_wheel(text: Text, last: float | None, settings: dict) -> Text
     number = int(text.text)
     unit = 10**extra
     tenth = (number // (unit // 10)) % 10
-    seen = round((wheels["per_wheel"][digits - 1]["top"][0][0] - wheels["shift"]) * 10)  # in bins
+    seen = last_wheel_seen(wheels, digits)
     digit = round(seen / 10)
     if tenth < READING["dial_wheel_exact_from"] or abs(seen - digit * 10) > READING["wheel_slack_bins"]:
         return text

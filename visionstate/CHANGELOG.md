@@ -4,6 +4,16 @@
 useful to you, please consider supporting the development costs:
 [GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound)
 
+## 0.17.1b1
+
+### Fixed
+
+- **A counter with pointer dials whose last wheel stands a little beside its digit was unsure at nearly
+  every reading** (issue #105), and could be read a whole number too low late in the ×0.1 dial's turn.
+  The sensor now learns by itself where that wheel rests, from its rejected readings too: there is
+  nothing to set. It needs to see the ×0.1 dial move over about one and a half numbers first. Counters
+  whose last wheel follows the dial are read as before.
+
 ## 0.17.0
 
 ❤️ **Enjoy VisionState?** It is free and open source, built and maintained in my spare time. If it is

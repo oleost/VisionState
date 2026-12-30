@@ -59,12 +59,15 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             if counter and settings.get("dials"):
                 leads = await asyncio.to_thread(self._restore_wheel_leads, cfg.id, settings)
                 live.wheel_leads.extend(leads)
+                live.wheel_rests |= await asyncio.to_thread(self._restore_wheel_rests, cfg.id, cfg.roi, settings)
         if await self._camera_changed(cfg, image, lit):
             return
         try:
             with timing.step("read"):
-                ahead = readers.wheel_lead(live.wheel_leads) if counter and settings.get("dials") else None
-                text, used = await self.read_number(image, cfg.roi, settings, ahead)
+                with_dials = counter and bool(settings.get("dials"))
+                ahead = readers.wheel_lead(live.wheel_leads) if with_dials else None
+                rest = readers.wheel_rest(live.wheel_rests) if with_dials else 0
+                text, used = await self.read_number(image, cfg.roi, settings, ahead, rest)
         except Exception as err:  # noqa: BLE001 - reader missing or failed to load
             live.error = f"Number reader unavailable: {redact(str(err))}"
             return
@@ -78,6 +81,12 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         if live.anchors != anchors:
             return  # a value was confirmed in Review meanwhile: this reading was judged by the one before
         last = float(live.debouncer.published) if live.debouncer.published is not None else None
+        # Where the last wheel stands is seen in a rejected reading as well: a wheel resting too far
+        # beside its digit makes every reading unsure, and could never be learned from accepted ones.
+        if with_dials and (wheels := (text.details or {}).get("wheels")):
+            sample = readers.rest_sample(wheels, int(settings["digits"]))
+            if sample is not None:
+                live.wheel_rests[sample[0]] = sample[1]
         # Dials or decimals changed: a value of whole m³ says too little to judge a finer one by.
         if counter and not readers.same_precision(live.debouncer.published, settings):
             last = None
@@ -202,6 +211,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             live.debouncer, live.watch, live.turns = Debouncer(), change_limit.Watch(), turns.Turns()
             live.rate_samples.clear()
             live.wheel_leads.clear()
+            live.wheel_rests.clear()
             live.reading_restored = False
             await asyncio.to_thread(self._forget_published, cfg.id)
         live.reading_mode = mode
@@ -491,6 +501,29 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             if len(text) == length and wheels and (lead := readers.lead_sample(text, wheels, digits)) is not None:
                 leads.append(lead)
         return leads
+
+    def _restore_wheel_rests(self, sensor_id: int, roi: dict | None, settings: dict) -> dict[int, float]:
+        """After a restart: where a counter's last wheel was seen per place of its ×0.1 needle
+        (readers.rest_sample) in its newest kept readings, rejected ones too — those read with the
+        region, digits, dials and wheel reader it has now (moved, the wheel stands elsewhere in it)."""
+        digits, length = int(settings["digits"]), int(settings["digits"]) + extra_digits(settings)
+        with self.db.session() as s:
+            rows = s.scalars(
+                select(Prediction.probs)
+                .where(Prediction.sensor_id == sensor_id)
+                .order_by(Prediction.created_at.desc())
+                .limit(READING["dial_wheel_rest_samples"])
+            ).all()
+        rests: dict[int, float] = {}
+        for probs in rows:
+            kept = probs or {}
+            wheels = kept.get("wheels")
+            same = kept.get("roi") == roi and kept.get("dials") == settings["dials"]
+            if not wheels or not same or kept.get("reader") != readers.wheel_reader_of(settings):
+                continue
+            if len(kept.get("text") or "") == length and (sample := readers.rest_sample(wheels, digits)) is not None:
+                rests.setdefault(*sample)
+        return rests
 
     def _restore_reading(self, sensor_id: int, watch: change_limit.Watch) -> str | None:
         """After a restart: the last published value (so the checks go on from it) and a counter's

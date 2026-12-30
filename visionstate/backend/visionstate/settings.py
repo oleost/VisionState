@@ -389,6 +389,20 @@ READING = {
     "dial_wheel_lead_min": 20,
     "dial_wheel_lead_outside": 0.03,
     "dial_wheel_lead_max": 3,
+    # A last wheel that does not follow its ×0.1 dial but stands on its digit may rest a little beside
+    # it (issue #105: 0.25 of a digit low). Each counter learns where from where its wheel was seen (the
+    # newest place per 0.1 of the needle, from the last dial_wheel_rest_samples kept readings after a
+    # restart): seen clearly (dial_wheel_rest_seen of the model's probability) at dial_wheel_rest_min
+    # places or more of a needle that moved over dial_wheel_rest_span numbers, it hardly moved with it
+    # (dial_wheel_rest_slope of a digit per number; a wheel that follows moves 0.1) and stayed within
+    # dial_wheel_rest_spread of a digit. More than dial_wheel_rest_max bins off is not believed.
+    "dial_wheel_rest_samples": 300,
+    "dial_wheel_rest_seen": 0.8,
+    "dial_wheel_rest_min": 8,
+    "dial_wheel_rest_span": 1.5,
+    "dial_wheel_rest_slope": 0.03,
+    "dial_wheel_rest_spread": 0.06,
+    "dial_wheel_rest_max": 3,
     "max_dials": 6,
     "dial_radius": (0.1, 4.0),
     "dial_reach": 6.0,

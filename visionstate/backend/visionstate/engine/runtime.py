@@ -199,7 +199,8 @@ class Runtime(BenchmarkMixin, HistoryMixin, RemindersMixin):
         self.wake(sensor_id)
 
     async def _relearn_wheel_leads(self, cfg: SensorConfig) -> None:
-        """A counter's settings changed: how far its last wheel runs ahead of its dial is learned
+        """A counter's settings changed: how far its last wheel runs ahead of its dial, and where it
+        rests (_restore_wheel_rests: only from readings of the region it has now), is learned
         again from the values it accepted with as many digits and dials as it has now (as after a
         restart: _restore_wheel_leads), not kept from what it had before (another meter, other dials).
         Another mode is its check's to see (engine.reading._start_mode): one may be under way already."""
@@ -208,10 +209,14 @@ class Runtime(BenchmarkMixin, HistoryMixin, RemindersMixin):
             return  # restored at its next check
         settings = cfg.reading
         leads: list[int] = []
+        rests: dict[int, float] = {}
         if settings["mode"] == "counter" and settings.get("dials"):
             leads = await asyncio.to_thread(self._restore_wheel_leads, cfg.id, settings)
+            rests = await asyncio.to_thread(self._restore_wheel_rests, cfg.id, cfg.roi, settings)
         live.wheel_leads.clear()
         live.wheel_leads.extend(leads)
+        live.wheel_rests.clear()
+        live.wheel_rests.update(rests)
 
     async def stop_loop(self, sensor_id: int) -> None:
         """End a sensor's loop after the step under way, before the sensor is deleted: cancelled, a

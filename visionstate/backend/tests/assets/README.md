@@ -50,7 +50,9 @@ under CC0 too; the `grandalos-c-*` dials (the same pale pointer by day, in a col
 reader's or the user's answer (two answers in the export contradict the needles).
 `grandalos-d-0001-dial1.jpg` (the pale pointer in evening light with a slight purple tint, by eye at
 4.9) is from his fourth export in issue #96, under CC0; `grandalos-e-0551` (at 1291.998, the pointer at 8,
-with the three wheels before it caught turning to 1292.00, whose wheels run ahead) from his fifth export there, under CC0. `dharp-0116-dial.jpg` is a turning dial (a US
+with the three wheels before it caught turning to 1292.00, whose wheels run ahead) from his fifth export there, under CC0. The `jpbede-*`
+frames and dials (a last wheel that stands still a quarter of a digit low, value by eye) are from the readings
+exported in [issue #105](https://github.com/oleost/VisionState/issues/105), under CC0. `dharp-0116-dial.jpg` is a turning dial (a US
 gas meter's ½ foot test dial) with its light off, nearly black, cut from a picture in the readings
 exported in [issue #88](https://github.com/oleost/VisionState/issues/88), also under CC0.
 

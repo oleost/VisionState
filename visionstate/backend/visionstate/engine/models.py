@@ -182,7 +182,12 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
                 log.info("Wheel reader %s released", reader_id)
 
     async def read_number(
-        self, image: Image.Image, roi: dict | None, reading: dict, ahead: tuple[int, int] | None = None
+        self,
+        image: Image.Image,
+        roi: dict | None,
+        reading: dict,
+        ahead: tuple[int, int] | None = None,
+        rest: int = 0,
     ) -> tuple[readers.Text, Image.Image]:
         """Read the region of ``image``; returns the text and the image the reader used.
 
@@ -192,7 +197,8 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
         around the region, in the plane it is read in. A turning dial (``"dial"`` display) is its
         needle: the position as the text, the needle as found drawn on the dial as the image. ``ahead``:
         how far a counter's last wheel may be ahead of its first dial, as the sensor learned it
-        (readers.wheel_lead; the default when None)."""
+        (readers.wheel_lead; the default when None); ``rest``: where that wheel rests beside its digit
+        (readers.wheel_rest)."""
         straightened = bool(reading.get("straighten")) and imaging.region_corners(roi) is not None
         if reading.get("display") == "dial":
             # A turning dial: its needle's position as the text ("4.7"), how sure as the score.
@@ -220,6 +226,7 @@ class ModelsMixin(TrainingMixin, RuntimeBase):
                     needles,
                     reading.get("wheel_boxes"),
                     ahead,
+                    rest,
                 )
             return replace(text, details={"reader": wheels.spec.id, **(text.details or {})}), used
         region = await asyncio.to_thread(imaging.region_image, image, roi, straightened)
