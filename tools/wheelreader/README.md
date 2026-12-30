@@ -110,6 +110,11 @@ $PY export_v2.py runs/final_cell.pt runs/final_ctx.pt wheels-v2.onnx
 The released teacher was 16 pairs (5 seeds per meter trained before the frames were read by eye,
 3 after).
 
+wheels-v2 and wheels-v3 were trained while `rows.py` still drew `rows` and `rows_ctx` as unrelated
+wheels, so their teacher's answers on the drawn rows were partly wrong (issue #103). To make the
+released files again, use the scripts as they were before that was fixed; with today's scripts the
+same recipe gives a more confident model that is no better (the plan, §4.6).
+
 ### Making wheels-v3 again
 
 As wheels-v2 (the same teacher `t16`), with `$PY rows.py ghosts 100000` and the three exports of issue #96:

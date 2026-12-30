@@ -165,7 +165,10 @@ def main():
         name, w = spec.split(":")
         d = load(name)
         if args.teacher and (t := HERE / "data" / f"{name.removesuffix('_ctx')}_t_{args.teacher}.npz").exists():
-            d["T"] = np.load(t)["T"]
+            made = np.load(t)
+            if "mid" not in made or not np.array_equal(made["mid"], d["mid"]):
+                raise SystemExit(f"{t.name} was not made for the cells of {name}: run distill.py again")
+            d["T"] = made["T"]
             if args.teacher_t != 1:
                 sharp = d["T"].astype(np.float32) ** (1 / args.teacher_t)
                 d["T"] = (sharp / sharp.sum(axis=1, keepdims=True)).astype(np.float16)

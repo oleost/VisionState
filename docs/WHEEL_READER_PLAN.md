@@ -289,6 +289,8 @@ a model card with the data and its licences on Hugging Face.
 **Training.** The recipe is in [`tools/wheelreader`](../tools/wheelreader/README.md). A teacher
 of three pairs did as well as one of eight. A soft teacher left the student unsure; sharpening it
 (`--teacher-t 0.3`) with more weight on the labels (`--alpha 0.7`) removed the last wrong value.
+All of this was measured with partly wrong targets on the drawn rows (§4.6), so it may not hold
+with the right ones.
 Not tried yet:
 
 - the teacher only inside the label's interval (`--restrict`);
@@ -339,6 +341,48 @@ right on both of its newer exports (383 / 0 / 0 and 153 / 0 / 0; wheels-v2 on th
 the same as the others elsewhere. One of the five runs held 114 of pedromfa's readings as *went
 down* where the benchmark saw nothing: the replay of every export with dials decides, not the
 benchmark alone. Its test is that meter's next export.
+
+### 4.6 The drawn rows' targets were wrong (issue #103)
+
+**The bug.** `rows.py` drew the one-cell set and the set with context from different seeds, but
+`distill.py` averages the teacher's answers on both cell by cell. On the drawn rows the target was
+the mean of two unrelated wheels: it mostly pointed elsewhere than the label for 58 % of the cells
+in `rows` and 32 % in `rows_ctx`. wheels-v2 and wheels-v3 were trained that way, with 70 % of the
+weight on the labels, which were right. The sets of real frames were always paired correctly, and
+the teachers were trained without a teacher, so neither was affected.
+
+**The fix.** Both sets are now cut from the same picture of the same wheel (the target points
+elsewhere for 2 %); `distill.py` stops when two sets are not the same cells, and `train.py` when
+the targets were made for other cells.
+
+**Measured:** the same teacher, recipes and five seeds, trained again with the right targets.
+
+wheels-v3's recipe through the app's rules, over the five runs (published / wrong / *went down*;
+the export of 2026-12-09 is the only one no run was trained on):
+
+| Export | Wrong targets | Right targets | `wheels-v3` as released |
+|---|---|---|---|
+| 2026-12-09 | 931–938 / 0 / 1–2 | 937–938 / 0 / 1–2 | 931 / 0 / 2 |
+| 2026-12-07 | 381–389 / 0–2 / 0–6 | 386–392 / 0–2 / 0–6 | 387 / 0 / 0 |
+| 2026-12-06 | 147–153 / 0–2 / 0–5 | 149–155 / 1–2 / 0–5 | 152 / 0 / 0 |
+| pedromfa 2026-11-18 | 741–849 / 3–4 / 11–114 | 842–846 / 3 / 11 | 846 / 3 / 11 |
+| tolbag | 40–41 / 6 / 2 | 40–41 / 6 / 2 | 40 / 6 / 2 |
+
+wheels-v2's recipe on a meter left out of training (benchmark replay at 70 %, the five runs added up):
+
+| Meter left out | Wrong targets: published / wrong | Right targets: published / wrong |
+|---|---|---|
+| the maintainer's, `ole_a_eye` | 681 / 0 | 980 / 26 |
+| the maintainer's, `ole_b_eye` | 1346 / 0 | 1353 / 3 |
+| pedromfa's, `ped_a_eye` | 2169 / 1 | 2198 / 1 |
+| pedromfa's, `ped_b_eye` | 1664 / 0 | 1681 / 0 |
+
+The right targets make the model more confident, not more often right: on `ole_a_eye` 90.7 % of
+the readings are right against 91.8 %, and with a limit that lets equally few wrong ones through,
+both keep about as many. The wrong targets seem to have worked as smoothing.
+
+**Decision:** no new model from this; `wheels-v3` stays. The next model is trained with the right
+targets, and its teacher's sharpness and weight are chosen again.
 
 ## 5. Labels from shared exports
 

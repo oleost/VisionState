@@ -6,7 +6,7 @@ python rows.py sheet out.png [seed]     a sheet to look at
 python rows.py ghost-sheet out.png [seed]   the same with every wheel a double exposure
 python rows.py ghosts N                 data/rows_ghost.npz and rows_ghost_ctx.npz: double exposures
 python rows.py build N                  data/rows.npz (one cell, 32 x 48) and data/rows_ctx.npz
-                                        (the cell with context, 64 x 48), N cells each
+                                        (the same cell with context, 64 x 48), N cells each
 """
 
 import io
@@ -147,43 +147,46 @@ def finish(img: Image.Image, frame_c) -> Image.Image:
 
 
 def _chunk(args):
-    seed, n, context, ghosts = args
+    seed, n, ghosts = args
     from common import cell_input
     from context import CTX, ctx_input
 
     random.seed(seed)
     np.random.seed(seed % 2**32)
-    xs, ps, hs = [], [], []
+    cells, contexts, ps, hs = [], [], [], []
     for _ in range(n):
         p = random.uniform(0, 10)
         if random.random() < 0.4 and not ghosts:
             p = (round(p) + random.gauss(0, 0.06)) % 10
         g = ghost_of() if ghosts else None
-        if context:
-            xs.append(ctx_input(row_cell(p, context=CTX, ghost=g)))
-        else:
-            xs.append((cell_input(row_cell(p, ghost=g)) * 255).astype(np.uint8))
+        wide = row_cell(p, context=CTX, ghost=g)
+        contexts.append(ctx_input(wide))
+        cells.append((cell_input(middle(wide, CTX)) * 255).astype(np.uint8))
         mid, half = ghost_label(p, g)
         ps.append(mid)
         hs.append(half)
-    return np.stack(xs), np.array(ps, np.float32), np.array(hs, np.float32)
+    return np.stack(cells), np.stack(contexts), np.array(ps, np.float32), np.array(hs, np.float32)
+
+
+def middle(wide: Image.Image, context: float) -> Image.Image:
+    """The cell itself out of a picture of it with ``context`` on each side."""
+    left = wide.width * context / (1 + 2 * context)
+    return wide.crop((round(left), 0, round(wide.width - left), wide.height))
 
 
 def build(n: int, ghosts: bool = False) -> None:
-    """rows / rows_ctx; with ``ghosts`` rows_ghost / rows_ghost_ctx: every wheel a double exposure."""
+    """rows and rows_ctx; with ``ghosts`` rows_ghost and rows_ghost_ctx: every wheel a double
+    exposure. Cell i of both sets is the same picture of the same wheel, as in the sets of real
+    frames: distill.py reads them together (issue #103)."""
     from paths import WORK
 
-    sets = (("rows", False, 10_000), ("rows_ctx", True, 20_000))
-    if ghosts:
-        sets = (("rows_ghost", False, 30_000), ("rows_ghost_ctx", True, 40_000))
-    for name, context, seed0 in sets:
-        with Pool() as pool:
-            parts = pool.map(_chunk, [(seed0 + i, 2000, context, ghosts) for i in range(n // 2000)])
-        x = np.concatenate([p[0] for p in parts])
-        p = np.concatenate([p[1] for p in parts])
-        h = np.concatenate([p[2] for p in parts])
-        np.savez_compressed(WORK / "data" / f"{name}.npz", X=x, mid=p, half=h)
-        print(name, x.shape)
+    name, seed0 = ("rows_ghost", 30_000) if ghosts else ("rows", 10_000)
+    with Pool() as pool:
+        parts = pool.map(_chunk, [(seed0 + i, 2000, ghosts) for i in range(n // 2000)])
+    cells, contexts, p, h = (np.concatenate(x) for x in zip(*parts, strict=True))
+    for out, x in ((name, cells), (f"{name}_ctx", contexts)):
+        np.savez_compressed(WORK / "data" / f"{out}.npz", X=x, mid=p, half=h)
+        print(out, x.shape)
 
 
 if __name__ == "__main__":
