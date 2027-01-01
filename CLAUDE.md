@@ -245,6 +245,8 @@ Many users run Home Assistant on phones and tablets.
   them resizes what is observed, WebKit reports "ResizeObserver loop completed with undelivered
   notifications" (seen once in CI on the dashboard, never locally). Measure in a timeout instead,
   like `measure` in `DetectionBoxes.svelte` (not the next animation frame: none comes in a hidden tab).
+  Seen once more in CI with that in place, while the cards' pictures came: observe only where the size is
+  used (the dashboard's boxes have no labels, so nothing is observed there).
 - The Chrome tab Claude drives counts as hidden (`document.visibilityState`), and every page polls
   only while visible (`lib/poll.ts`, live frames, history): there nothing updates by itself. Use
   `setVisibility` (e2e) or override it by hand.

@@ -15,6 +15,7 @@ import {
   PANEL_URL,
   PHOTO_URL,
   PLAY_URL,
+  OBJECT_SENSOR_NAME,
   READING_SENSOR_NAME,
   SOUND_WAV_URL,
   TURNED_COUNTER_REGION,
@@ -114,6 +115,28 @@ async function allPages(request: APIRequestContext): Promise<[string, string, Re
     ['settings', 'settings', 'AI model'],
   ];
 }
+
+test('the dashboard observes no sizes', async ({ page }) => {
+  // Its boxes have no labels to place. Observed anyway, WebKit now and then reported "ResizeObserver
+  // loop completed with undelivered notifications" while the cards' pictures came.
+  await page.addInitScript(() => {
+    const w = window as unknown as { observed: number };
+    w.observed = 0;
+    const observe = ResizeObserver.prototype.observe;
+    ResizeObserver.prototype.observe = function (...args) {
+      w.observed++;
+      return observe.apply(this, args);
+    };
+  });
+  const observed = () => page.evaluate(() => (window as unknown as { observed: number }).observed);
+  await page.goto('#/');
+  await expect(page.locator('article.sensor .layer .box').first()).toBeVisible();
+  expect(await observed()).toBe(0);
+  // Where the labels are shown, their layer is measured.
+  await page.locator('article.sensor', { hasText: OBJECT_SENSOR_NAME }).getByRole('link').first().click();
+  await expect(page.locator('.layer .tag').first()).toBeVisible();
+  expect(await observed()).toBeGreaterThan(0);
+});
 
 test('every page renders without errors and fits the screen', async ({ page, request }, info) => {
   test.setTimeout(180_000); // every page, with a full-page screenshot each

@@ -35,8 +35,10 @@
    * update the page has waiting while the browser is still delivering size changes, and a card
    * that changes size with it (a status poll) made WebKit report "ResizeObserver loop completed
    * with undelivered notifications" on the dashboard. A timeout, not the next animation frame:
-   * that one never comes in a hidden tab. */
+   * that one never comes in a hidden tab. Only with labels: the dashboard shows none, and its
+   * observer still gave that report when several cards got their pictures at the same moment. */
   function measure(node: HTMLElement) {
+    if (!labels) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
       clearTimeout(timer);

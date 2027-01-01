@@ -75,7 +75,7 @@ def frames_from_video(path: Path, interval_s: float) -> Iterator[Image.Image]:
     try:
         with av.open(str(path)) as container:
             stream = container.streams.video[0]
-            stream.thread_type = "AUTO"
+            stream.codec_context.thread_type = "AUTO"
             for frame in container.decode(stream):
                 if frame.time is None or frame.time + 1e-6 < next_ts:
                     continue

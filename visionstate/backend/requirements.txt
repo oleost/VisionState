@@ -12,7 +12,7 @@ numpy==2.3.5
 pillow==13.0.0
 av==19.1.0
 websockets==17.4
-aiortc==1.18.0
+aiortc==1.18.1
 # aiortc's DTLS goes through it (pyOpenSSL): cryptography 51.0.0 with aiortc 1.17.0 never ended the
 # handshake, and no WebRTC frame came (aiortc 1.17.2 fixed it). Pinned, so a new one comes only
 # after tests/test_webrtc.py (a whole session) passed with it.

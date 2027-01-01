@@ -1494,9 +1494,13 @@ class AudioStream:
                 video = container.streams.video[0] if container.streams.video else None
                 self.info = {
                     "codec": ctx.name,
-                    "sample_rate": stream.sample_rate,
+                    "sample_rate": ctx.sample_rate,
                     "channels": ctx.channels,
-                    "video": {"codec": video.codec_context.name, "width": video.width, "height": video.height}
+                    "video": {
+                        "codec": video.codec_context.name,
+                        "width": video.codec_context.width,
+                        "height": video.codec_context.height,
+                    }
                     if video is not None
                     else None,
                 }
