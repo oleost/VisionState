@@ -695,6 +695,11 @@ one it had in the old mode.
   last. A new value is
   published as soon as it is read (new sensors). You can ask for more equal readings in a row,
   but a counter that keeps turning (water running) then shows no new value until it stops.
+- **Second look**: when the reading of a mechanical counter's wheels is rejected because it is unsure or
+  does not fit the last value, the same picture is read again with the region moved a little to each side.
+  If at least two of those readings are sure, agree and fit the last value, and more of them than
+  are sure of something else, that is the reading. Otherwise it stays rejected. There is nothing to set.
+  *Test* in the settings shows the first reading only.
 - **Counter limit** (Settings → Sensor output): how fast a counter may go up. *Learn it* (new
   counters) learns it from the counter's own readings: the fastest it went up over ten minutes
   and in a whole day, on a busy day of the last two weeks, with room to spare. It needs a week of

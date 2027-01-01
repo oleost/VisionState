@@ -440,7 +440,9 @@ most:
 - **Training on a meter's frames only as they were cut**: the model learns the framing (§4.1);
   frames are always also cut with the region moved.
 - **Weight averaging (EMA)** for the context net: no steadier.
-- **Averaging shifted crops** at read time: no gain on most sets, 3–8× the work.
+- **Averaging shifted crops** at read time: no gain on most sets, 3–8× the work. (Reading a
+  *rejected* picture again in shifted crops and asking whether they agree on a value that fits is
+  something else: the second look, `SCOPE.md` §5.)
 - **A wider model, and drawn off-centre cells without context**: no gain.
 - **Decoding over the time series** (§4.2, step 2; `temporal.py`): no gain for the pair; the gain
   it showed for wheels-v1 came from tuning its cost on the same frames it was measured on.

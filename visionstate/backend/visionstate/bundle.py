@@ -177,7 +177,10 @@ meter's readings.
 of the wheels' "p": "mean" (their geometric mean) or "weakest" (the smallest; "p" is then the
 probability that the wheel stands near that position). Readings made before VisionState 0.10.1
 (beta 0.10.1b3) have no "confidence_rule": their "p" is always the "mean" kind, whichever rule
-made the confidence. "seconds" is the time since the sensor was made (no time of day): sorted
+made the confidence. "second_look": the first reading of the picture was rejected, and this one was
+taken because several readings with the region moved a little agreed on it ("looks": how many there
+were, "agreed": how many read this value, "against": how many were as sure of one that does not fit);
+the image is cut as it was read then. "seconds" is the time since the sensor was made (no time of day): sorted
 by it, the readings are in the order they were made, also across several exports of one sensor
 (a reading in two exports has the same "seconds" in both). VisionState
 keeps only the readings that changed the value, the rejected ones and spot checks, so a reading
@@ -393,6 +396,7 @@ def export_readings(
                     "frame_size": list(frame.size),
                     "lamp": details.get("lamp"),
                     **({"wheels": details["wheels"]} if "wheels" in details else {}),
+                    **({"second_look": details["second_look"]} if "second_look" in details else {}),
                     **({"dials": dial_files} if dial_files else {}),
                 }
             )

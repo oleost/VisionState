@@ -484,6 +484,12 @@ class Plane:
         u, v, w = forward @ np.array([x, y, 1.0])
         return float(u / w), float(v / w)
 
+    def to_image(self, x: float, y: float) -> tuple[float, float]:
+        """A point of the plane (pixels) in the image (pixels)."""
+        a, b, c, d, e, f, g, h = self.coeffs
+        k = g * x + h * y + 1
+        return (a * x + b * y + c) / k, (d * x + e * y + f) / k
+
 
 def plane(image: Image.Image, corners: list[list[float]]) -> Plane | None:
     """The straightened plane of the four-cornered area ``corners`` (normalised, its top edge

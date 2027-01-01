@@ -437,6 +437,36 @@ it read 297 of 329 right, tiny 304 and small 316; it took 9 for 3 or 8 on seven-
    The last published value is restored from the history after a restart (or from
    `reading_watch`, when that is newer: a counter's, or a value confirmed in Review).
 
+**Second look** (`engine/second_look.py`; counters read by a wheel reader): a reading rejected for
+one of `READING["second_look_reasons"]` is read again from the same picture with each edge of its
+region moved in and out by `READING["second_look_shift"]` of its height (eight looks; the pointer
+dials stay where they are on the meter). A few hundredths of the height decide whether a blurred or
+misted 9 is read as a 9 or an 8, and no one region is right for every picture.
+- Taken is a value that at least `READING["second_look_agree"]` looks read, each one good enough to
+  be accepted by itself (the sensor's threshold, the limit, not below the last value). The last value
+  only says which answers are possible: no look is made surer by it, so a digit nobody can see is
+  never filled in. It is not the average of shifted crops (`docs/WHEEL_READER_PLAN.md` §7), and no
+  look at all is made for a reading that was accepted: it costs nothing until a reading is rejected.
+- Not when looks read two values that differ by more than the last digit's jitter, nor when as many
+  looks are sure of a value that does not fit: the last value may be the wrong one (the "went down"
+  lock below), which is for a person to answer in Review.
+- A look at a last wheel on a clean digit with the ×0.1 dial nearly round does not count: there the
+  last value decides which digit it is (`readers.settle_turning_wheel`), so it would confirm itself.
+- It never overrides the counter's limit, and needs one and a last value: without them nothing tells
+  a right look from a wrong one.
+- The history keeps such a reading with the region it was read in and `second_look` (how many looks,
+  how many agreed), and an export says so.
+- Measured on one meter (five wheels, four dials, an ESP32 camera; 35 kept readings of one afternoon,
+  a third of them through condensation, all showing 01293): with the region as it was first drawn, 25
+  instead of 19 were accepted; with one fitted by hand, 28 instead of 27. No wrong value was accepted
+  in either. So it helps most where the region does not quite fit, and not where the glass is too
+  misted for any look. Moving the edges by 0.07 gave about the same. On 420 drawn meters
+  with random values, heavily blurred and misted and most with the region off, 261 instead of 215 were
+  accepted, none of them wrong. More real meters and other digits have to show that it holds.
+- Seen in those drawings with a last value one whole m³ too high: the first reading alone took it for
+  right in 29 of 420 (the rule for a wheel on its digit), the looks in 6 more, where the last wheel has
+  turned so far that one picture can not tell. 0.05 or 10 m³ too high was never taken for right.
+
 **Counter limit** (`change_limit.py`, `settings.COUNTER_LIMIT`): how much a counter may go up
 since a reading last confirmed its published value is a rate times the time it was *not seen*,
 plus two steps of the last digit. (Confirmed, not merely accepted: a reading still waiting for

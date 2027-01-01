@@ -17,6 +17,7 @@ from ..db import Prediction, ReadingStat, ReadingWatch, Sensor
 from ..mqtt import rate_unit, topics
 from ..redact import redact
 from ..settings import COUNTER_LIMIT, READING, REMINDER, TURNING, VERSION, extra_digits, merge_reading
+from . import second_look
 from .base import RuntimeBase
 from .logic import percent, reading_verdict, trigger_for_ha
 from .models import ModelsMixin
@@ -93,6 +94,11 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         text = readers.settle_turning_wheel(text, last, settings)
         value = readers.parse(text.text, settings)
         reason, settling = reading_verdict(text, value, last, cfg.threshold, settings, limit)
+        if last is not None and second_look.worth_it(settings, reason, last, limit):
+            found = await self._second_look(cfg, image, last, limit, ahead, rest)
+            if found is not None:
+                look, value, settling = found
+                text, used, reason = look.text, look.used, None
         # Over the limit stays rejected, however many readings agree: only an answer in Review moves it on.
         if counter and reason in change_limit.IMPLAUSIBLE and value is not None and last is not None:
             change_limit.hold(watch)
@@ -135,6 +141,29 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
             learned = change_limit.observe(watch, now, value, cfg.interval_s)
         await self._publish_reading(cfg, image, reader_jpeg, text, shown, reason, now)
         await self._keep_reading(cfg, image, text, shown, reason, changed, lit, learned)
+
+    async def _second_look(
+        self,
+        cfg: SensorConfig,
+        image: Image.Image,
+        last: float,
+        limit: float | None,
+        ahead: tuple[int, int] | None,
+        rest: int,
+    ) -> tuple[second_look.Look, float, bool] | None:
+        """Read a counter's picture again with its region moved a little, and what those looks agree on
+        (second_look.agreed), or None: the reading stays rejected."""
+        looks = []
+        try:
+            with timing.step("read"):
+                regions = await asyncio.to_thread(second_look.moved_regions, image, cfg.roi, cfg.reading)
+                for roi, reading in regions:
+                    text, used = await self.read_number(image, roi, reading, ahead, rest)
+                    looks.append(second_look.Look(text, used, roi, reading))
+        except Exception as err:  # noqa: BLE001 - the reading was rejected already: it stays so
+            log.warning("%s: a second look failed: %s", cfg.name, redact(str(err)))
+            return None
+        return second_look.agreed(looks, last, cfg.threshold, cfg.reading, limit)
 
     async def _run_flow(self, cfg: SensorConfig, image: Image.Image, lit: bool) -> None:
         """One check of a turning dial (docs/TURNING_DIAL_PLAN.md): read its needle, count its turns

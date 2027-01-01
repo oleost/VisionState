@@ -353,6 +353,12 @@ READING = {
     # two between readings. A reading this many steps below the value keeps it ("settling"), as one
     # step does without them, instead of being rejected as going down.
     "settle_steps_fine": 2,
+    # A wheel reader's counter reading rejected for one of these is read again from the same picture
+    # with each edge of its region moved in and out by second_look_shift of its height
+    # (engine.second_look): taken when at least second_look_agree of those looks agree and fit.
+    "second_look_reasons": ("unsure", "went down", "changed too much"),
+    "second_look_shift": 0.04,
+    "second_look_agree": 2,
     # Pointer dials (dials.py): at most this many per counter, their radius within dial_radius and
     # their centre at most dial_reach beyond the region (both in units of the region's height); the
     # dial editor shows the meter face that far around the region, face_size pixels on its longest
