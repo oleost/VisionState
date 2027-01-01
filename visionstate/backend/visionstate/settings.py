@@ -1025,6 +1025,12 @@ TRIGGER_DEFAULTS = {
     # (imaging.change_score). A car turning in 10-15 m from a doorbell changes 0.3-1 % of it in its
     # first second or two; the light at dusk and a still night none (docs/SCOPE.md, change detection).
     "change_share": 0.005,
+    # Reading sensors (not a turning dial, which is read often while it moves): when a reading is
+    # rejected, take one more picture retry_after_s later instead of waiting for the next regular
+    # check. For what spoils a single picture (glare, mist on the glass, a wheel caught turning).
+    # Once per rejected reading: when that one is rejected too, the regular check comes next.
+    "retry_rejected": False,
+    "retry_after_s": 60.0,
     # A light or switch that is turned on before a check takes its frame and off afterwards (a
     # lamp or flash next to the camera). Left alone when it is already on.
     "light_entity": "",
@@ -1112,6 +1118,7 @@ TRIGGER_LIMITS = {
     "burst_duration_s": (0.0, 600.0),
     "change_interval_s": (0.5, 60.0),
     "change_share": (0.001, 0.5),
+    "retry_after_s": (5.0, 600.0),
     "light_delay_s": (0.0, 30.0),
     "flash_level": (1, 100),
 }

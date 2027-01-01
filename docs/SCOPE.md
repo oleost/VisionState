@@ -760,6 +760,14 @@ finished file back. It measures speed and memory, not quality: that needs a righ
     shows a usable face for a few seconds only. It runs while they come closer or show a face, ends
     once everyone is named, when they are gone, without progress or after `burst_max_s`, and comes
     again only after they have gone. The light is held through it like any burst.
+  - A reading sensor can take one more picture after a rejected reading (`triggers.retry_rejected`,
+    off by default, `retry_after_s` later; `engine.logic.retry_at`, `LiveState.recheck_at`): a
+    camera asked every ten minutes otherwise loses ten minutes to one glare. Once per rejected
+    reading, so the camera is asked at most twice as often. Not for a turning dial: it is read
+    often while it moves. The next check, whatever started it and also when the camera gives no
+    frame, is the one it waited for (`ChecksMixin._run_once` clears the moment first): a moment in
+    the past left standing, as an object that went missing just before its camera did could, made
+    the loop ask the camera again without a pause.
   - The MQTT `classify` button checks once.
 - **Light** (`triggers.light_entity`, `light_delay_s`; picked with the camera in the UI): a light,
   switch or input_boolean, switched over the HA REST API (`homeassistant.turn_on/off`). `lights.py`

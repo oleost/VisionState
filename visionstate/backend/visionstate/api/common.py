@@ -203,6 +203,11 @@ class Triggers(BaseModel):
         TRIGGER_DEFAULTS["change_interval_s"], ge=_trlo["change_interval_s"], le=_trhi["change_interval_s"]
     )
     change_share: float = Field(TRIGGER_DEFAULTS["change_share"], ge=_trlo["change_share"], le=_trhi["change_share"])
+    # Reading sensors: one more picture this long after a rejected reading.
+    retry_rejected: bool = TRIGGER_DEFAULTS["retry_rejected"]
+    retry_after_s: float = Field(
+        TRIGGER_DEFAULTS["retry_after_s"], ge=_trlo["retry_after_s"], le=_trhi["retry_after_s"]
+    )
     light_entity: str = TRIGGER_DEFAULTS["light_entity"]
     light_delay_s: float = Field(
         TRIGGER_DEFAULTS["light_delay_s"], ge=_trlo["light_delay_s"], le=_trhi["light_delay_s"]

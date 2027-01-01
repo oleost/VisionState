@@ -555,6 +555,9 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         live = self.live_state(cfg.id)
         t = topics(cfg.slug)
         live.last_run = time.time()
+        # This is the check it was waiting for, also when the camera gives no frame: a moment that has
+        # passed would make the sensor ask a camera that is away again and again, without a pause.
+        again, live.recheck_at = live.recheck_at > 0, 0.0
         lit = False  # the frame was taken with the sensor's light on
         shared = None
         try:
@@ -593,7 +596,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
             return True
         live.frame_id = frame_id
         if cfg.is_reading:
-            await self._run_reading(cfg, image, lit)
+            await self._run_reading(cfg, image, lit, again)
             return True
         await self._run_states(cfg, image)
         return True

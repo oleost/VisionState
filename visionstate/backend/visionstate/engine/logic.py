@@ -175,13 +175,23 @@ def next_check_at(cfg: SensorConfig, live: LiveState, now: float) -> tuple[float
     else:
         full_at = math.inf  # only triggers
     if live.recheck_at and live.recheck_at < full_at:
-        full_at = live.recheck_at  # an object went missing: look again soon (DETECTION["recheck_s"])
+        # An object went missing (DETECTION["recheck_s"]) or a reading was rejected (retry_at): look again soon.
+        full_at = live.recheck_at
     if cfg.triggers["change_detection"]:
         every, since = cfg.triggers["change_interval_s"], max(live.last_run, live.last_probe)
         probe_at = aligned(since, every, cfg.source) if live.shares_camera else since + every
         if probe_at < full_at:
             return probe_at, "probe"
     return full_at, "full"
+
+
+def retry_at(triggers: dict, reason: str | None, retried: bool, now: float) -> float:
+    """When to take another picture after a reading (0: at the next regular check): once after a
+    rejected one (``reason``), when the sensor is set to (triggers.retry_rejected). ``retried``: this
+    reading was that other picture, so a meter nobody can read is not asked twice as often for ever."""
+    if reason is None or retried or not triggers["retry_rejected"]:
+        return 0.0
+    return now + float(triggers["retry_after_s"])
 
 
 def burst_pace(

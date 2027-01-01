@@ -18,7 +18,7 @@ from ..mqtt import rate_unit, topics
 from ..redact import redact
 from ..settings import COUNTER_LIMIT, READING, REMINDER, TURNING, VERSION, extra_digits, merge_reading
 from .base import RuntimeBase
-from .logic import percent, reading_verdict, trigger_for_ha
+from .logic import percent, reading_verdict, retry_at, trigger_for_ha
 from .models import ModelsMixin
 from .publishing import PublishingMixin
 from .state import Debouncer, SensorConfig
@@ -29,7 +29,7 @@ CAMERA_CHANGED = "camera changed"  # the rejection reason while a camera's pictu
 
 
 class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
-    async def _run_reading(self, cfg: SensorConfig, image: Image.Image, lit: bool = False) -> None:
+    async def _run_reading(self, cfg: SensorConfig, image: Image.Image, lit: bool = False, again: bool = False) -> None:
         """One check of a reading sensor: read the number, check it and publish it.
 
         A value is published after ``debounce`` equal readings in a row. Unsure, empty and
@@ -42,6 +42,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         check under way when that happens is dropped, as it judged by the value before.
         Every reading is counted per day (Quality tab).
         ``lit``: the frame was taken with the sensor's light switched on (kept with the reading).
+        ``again``: this is the other picture taken after a rejected reading (logic.retry_at).
         """
         live = self.live_state(cfg.id)
         settings = cfg.reading
@@ -110,6 +111,7 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         }
         live.reading_image = reader_jpeg
         live.top, live.confidence = shown, text.score
+        live.recheck_at = retry_at(cfg.triggers, reason, again, now)
 
         changed = False
         if reason is None and not settling and shown is not None:  # never let a lower reading through

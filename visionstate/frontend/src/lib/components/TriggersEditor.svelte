@@ -12,7 +12,15 @@
     interval_s = $bindable(),
     liveScore = null,
     turning = false,
-  }: { triggers: Triggers; interval_s: number; liveScore?: number | null; turning?: boolean } = $props();
+    readings = false,
+  }: {
+    triggers: Triggers;
+    interval_s: number;
+    liveScore?: number | null;
+    turning?: boolean;
+    /** A reading sensor: it can take another picture after a rejected reading. */
+    readings?: boolean;
+  } = $props();
 
   const limits = $derived(app.config?.trigger_limits);
   const intervalLimits = $derived(app.config?.sensor_limits.interval_s);
@@ -146,6 +154,36 @@
         /> s</span>
       </div>
     </div>
+
+    {#if readings && !turning}
+      <div class="block col">
+        <label class="check">
+          <input type="checkbox" bind:checked={triggers.retry_rejected} data-testid="retry-rejected" />
+          <span class="col" style="gap:2px">
+            <strong>Take another picture when a reading is rejected</strong>
+            <span class="xsmall faint">
+              Once, instead of waiting for the next check. Helps when glare, mist on the glass or a turning wheel
+              spoils a single picture.
+            </span>
+          </span>
+        </label>
+        {#if triggers.retry_rejected}
+          <label class="line sub">
+            <span class="small">Wait before the other picture</span>
+            <span class="row"
+              ><input
+                class="input sm num"
+                type="number"
+                min={limits.retry_after_s[0]}
+                max={limits.retry_after_s[1]}
+                step="5"
+                bind:value={triggers.retry_after_s}
+              /> s</span
+            >
+          </label>
+        {/if}
+      </div>
+    {/if}
   </div>
 {/if}
 
