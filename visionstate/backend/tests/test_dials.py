@@ -439,6 +439,62 @@ def test_a_grey_face_without_a_pointer_has_none():
     assert dials.read_needle(tinted(face)).position is None
 
 
+@pytest.mark.parametrize("size", [1, 2, 3])
+@pytest.mark.parametrize("dial", ["jpbede-0036-dial3", "jpbede-0109-dial3", "jpbede-0121-dial2"])
+def test_a_red_speck_does_not_turn_a_needle(dial, size):
+    # Issue #105: a few pixels of false colour at a reflection's edge were taken for the needle's tip,
+    # or for the other end of a wide pointer. Apart from the needle, wherever it is, it changes nothing;
+    # close to it, it may be a part of it and turns it a little at most.
+    clean = Image.open(ASSETS / "meter_readings" / f"{dial}.jpg").convert("RGB")
+    seen = dials.read_needle(clean)
+    assert seen.position is not None and seen.ends == 1
+    rgb = np.asarray(clean, dtype=float)
+    ys, xs = np.nonzero(rgb[..., 0] - np.maximum(rgb[..., 1], rgb[..., 2]) > READING["dial_red_contrast"])
+    apart = 0
+    for turn in np.arange(0, 2 * np.pi, np.pi / 12):
+        for share in (0.5, 0.75):
+            x, y = (round(48 + share * 48 / READING["dial_margin"] * f(turn)) for f in (np.sin, np.cos))
+            speck = np.asarray(clean).copy()
+            speck[y : y + size, x : x + size] = (200, 150, 150)
+            needle = dials.read_needle(Image.fromarray(speck))
+            assert needle.ends == 1 and needle.position is not None, (x, y)
+            off = abs((needle.position - seen.position + 5) % 10 - 5)
+            if np.hypot(xs - x - size / 2, ys - y - size / 2).min() > 10:
+                apart += 1
+                assert off < 0.05 and needle.certainty > 0.95, (x, y, needle.position, needle.certainty)
+            assert off < 0.45, (x, y, needle.position)
+    assert apart > 10
+
+
+def test_the_tip_behind_a_number_still_counts():
+    # A printed number cuts a small tip off the needle: it lies close to it, so it is no speck.
+    face = Image.new("RGB", (96, 96), (200, 200, 200))
+    draw = ImageDraw.Draw(face)
+    draw.ellipse((38, 38, 58, 58), fill=(200, 30, 30))
+    draw.line((48, 48, 48, 24), fill=(200, 30, 30), width=5)
+    mask = np.asarray(face)[..., 1] < 100
+    tip, speck = mask.copy(), mask.copy()
+    tip[18:21, 47:50] = True
+    speck[20:23, 76:79] = True
+    radius = 48 / READING["dial_margin"]
+    assert np.array_equal(dials._without_specks(tip, radius), tip)
+    assert np.array_equal(dials._without_specks(speck, radius), mask)
+    # Nothing but specks (a dim picture, a needle seen in pieces): all of it stays.
+    pieces = np.zeros_like(mask)
+    pieces[40:42, 40:42] = pieces[50:52, 60:62] = True
+    assert np.array_equal(dials._without_specks(pieces, radius), pieces)
+
+
+def test_the_parts_of_a_mask_are_what_is_joined():
+    rows = ["#.#..#", "###...", "...#..", "#....#", ".#..#."]  # a U, a corner to corner line, two more
+    mask = np.array([[c == "#" for c in row] for row in rows])
+    parts = dials._parts(mask)
+    assert np.array_equal(parts > 0, mask)
+    assert parts[0, 0] == parts[0, 2] == parts[2, 3] and parts[3, 0] == parts[4, 1] and parts[3, 5] == parts[4, 4]
+    assert len(set(parts[mask].tolist())) == 4
+    assert not dials._parts(np.zeros((4, 4), bool)).any()
+
+
 def test_a_needle_seen_whole_is_not_grown():
     # A clear needle reaches out by itself: what is only a little redder round it is never added.
     face = Image.new("RGB", (96, 96), (200, 200, 200))

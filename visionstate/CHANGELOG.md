@@ -4,6 +4,15 @@
 useful to you, please consider supporting the development costs:
 [GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound)
 
+## 0.17.1b2
+
+### Fixed
+
+- **A red needle could be read the wrong way round when light is reflected in its dial** (issue #105): a
+  few red pixels at the edge of the reflection were taken for the needle's tip, and the value was unsure
+  or wrong. They are now left out. The red edge of a neighbouring dial inside a dial's circle no longer
+  pulls the needle either.
+
 ## 0.17.1b1
 
 ### Fixed

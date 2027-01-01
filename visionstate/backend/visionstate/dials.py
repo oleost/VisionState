@@ -78,12 +78,17 @@ def _needle_mask(
     a reflection on it) is red enough: what is red then stays near the middle, and the "tip" would
     be a few pixels at the hub's edge, pointing anywhere. So when it does not reach
     ``dial_needle_reach`` of the radius, it grows into what is joined to it and at least
-    ``dial_red_weak`` of the contrast redder than the face. A needle seen whole never comes there."""
+    ``dial_red_weak`` of the contrast redder than the face. A needle seen whole never comes there.
+
+    Red specks apart from the needle are left out (``_without_specks``)."""
     face = dist < 0.8 * radius
     redness = rgb[..., 0] - np.maximum(rgb[..., 1], rgb[..., 2])
     above = redness - np.median(redness[face])
     red = (above > READING["dial_red_contrast"]) & (redness > 0) & face
     if red[face].mean() >= READING["dial_min_needle"]:
+        needle = _without_specks(red, radius)
+        if needle[face].mean() >= READING["dial_min_needle"]:
+            red = needle
         if dist[red].max() < READING["dial_needle_reach"] * radius:
             weak = (above > READING["dial_red_weak"] * READING["dial_red_contrast"]) & (redness > 0) & face
             grown = _joined(weak, np.where(red, dist, np.inf), red)
@@ -91,6 +96,48 @@ def _needle_mask(
                 red |= grown
         return red, face, False
     return *_dark_needle(rgb.mean(axis=2), dist, radius, thin), True
+
+
+def _parts(mask: np.ndarray) -> np.ndarray:
+    """``mask``'s joined parts (corners count as joined), numbered from 1; 0 outside it. Row by row:
+    each run of pixels joins the parts it touches in the row above."""
+    above: list[int] = [0]  # for each run, one it is joined to (itself: the first of its part)
+
+    def first(run: int) -> int:
+        while above[run] != run:
+            run = above[run]
+        return run
+
+    runs = np.zeros(mask.shape, dtype=np.int32)
+    edges = np.diff(np.pad(mask, ((0, 0), (1, 1))).astype(np.int8), axis=1)
+    for y in np.flatnonzero(mask.any(axis=1)):
+        ends = np.flatnonzero(edges[y])
+        for start, stop in zip(ends[::2], ends[1::2], strict=True):
+            run = len(above)
+            above.append(run)
+            if y:
+                for other in np.unique(runs[y - 1, max(0, start - 1) : stop + 1]):
+                    if other:
+                        above[first(int(other))] = first(run)
+            runs[y, start:stop] = run
+    return np.array([first(run) for run in range(len(above))])[runs]
+
+
+def _without_specks(mask: np.ndarray, radius: float) -> np.ndarray:
+    """A red needle without the specks apart from it: a reflection's edge is a pixel or a few of false
+    colour, and far from the hub even one is taken for the needle's tip, or makes it a wide pointer
+    (issue #105). Parts of at most ``dial_speck`` of the picture go, except those within
+    ``dial_speck_near`` of the radius of a bigger one: a tip that a printed number cuts off."""
+    parts = _parts(mask)
+    sizes = np.bincount(parts.ravel())
+    big = sizes > READING["dial_speck"] * mask.size
+    big[0] = False
+    if not big.any() or big.sum() == np.count_nonzero(sizes[1:]):  # only small parts, or none
+        return mask
+    near = 2 * round(READING["dial_speck_near"] * radius) + 1
+    needle = Image.fromarray(big[parts].astype(np.uint8) * 255)
+    big[np.unique(parts[mask & (np.asarray(needle.filter(ImageFilter.MaxFilter(near))) > 0)])] = True
+    return big[parts]
 
 
 def _joined(mask: np.ndarray, dist: np.ndarray, middle: np.ndarray) -> np.ndarray | None:

@@ -374,11 +374,21 @@ Left (for whoever takes it on):
   right and sure throughout with it. On pedromfa's, tolbag's and grandalos's exports, started at some 40
   places in each, no wheel passed for one that stands. Not chosen: more slack behind the needle (reads
   the digit before from half way on), a crop of its own for the wheel (the model reads the digit's place
-  in its window, wherever the crop is). Not seen yet: his wheel turning to the next digit.
-  Open, from the same export: a red speck apart from the needle (a reflection's edge) is taken for its
-  tip, or makes it a wide pointer: the needle is then read the wrong way round. One speck of 2 × 2
-  pixels drawn on his dials gives the same wrong places as his camera's pictures did; leaving out small
-  loose parts halves that but costs dark tips that a number cuts off from the needle.
+  in its window, wherever the crop is).
+  The next export (2027-01-01, 355 readings) shows his wheel turning from 6 to 7 while the needle goes
+  from about 9.3 to 0.3, read right throughout, and resting 0.25–0.28 low after it.
+- **Red specks apart from the needle** (issue #105, the same meter): a reflection's edge gives a pixel
+  or a few of false colour, which were taken for the needle's tip or made it a wide pointer: the needle
+  was read the wrong way round, often sure of it. Of the 197 readings 0.17.1b1 took, 54 had the ×0.001
+  needle over 0.3 off. The exported dials read right, because saving them as JPEG evens such colour out. One
+  speck drawn on them gives what the app had read in 126 of 131 cases, mostly with a single pixel, at the
+  reflection. So red parts of at most `dial_speck` are left out (`dials._without_specks`), except close to
+  a bigger one (`dial_speck_near`): there a printed number cuts a dark tip off. With it 124 of those 126
+  read right. Every dial of four exports read before and after: pedromfa's ×0.1 circle touches the red
+  ring of the dial beside it, whose edge had pulled the needle up to half a number off or made it a wide
+  pointer in 107 of 865 pictures, and tolbag's ×0.0001 was over a number off in a few; those checked by
+  eye are right now. Not chosen: a median over the redness (3 × 3 pixels: a speck of that size stays), a
+  rule by direction (no better), larger specks (a cut-off tip is as large).
 - **A last wheel that runs ahead of its needle** (issue #96, grandalos's second export of
   2026-12-06: 204 readings under infrared, 126 accepted and none of them wrong, 77 held, about 12 of
   those wrong). The wrong ones were a digit too high: his wheel shows x.9 with the needle at 7.7–8.5,
