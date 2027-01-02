@@ -18,7 +18,7 @@ from ..mqtt import rate_unit, topics
 from ..redact import redact
 from ..settings import COUNTER_LIMIT, READING, REMINDER, TURNING, VERSION, extra_digits, merge_reading
 from .base import RuntimeBase
-from .logic import percent, reading_verdict, retry_at, trigger_for_ha
+from .logic import burst_until, percent, reading_verdict, retry_at, trigger_for_ha
 from .models import ModelsMixin
 from .publishing import PublishingMixin
 from .state import Debouncer, SensorConfig
@@ -111,7 +111,8 @@ class ReadingChecksMixin(ModelsMixin, PublishingMixin, RuntimeBase):
         }
         live.reading_image = reader_jpeg
         live.top, live.confidence = shown, text.score
-        live.recheck_at = retry_at(cfg.triggers, reason, again, now)
+        burst_end = burst_until(live, cfg.face_burst_on, cfg.plate_burst_on)
+        live.recheck_at = retry_at(cfg.triggers, reason, again, now, burst_end)
 
         changed = False
         if reason is None and not settling and shown is not None:  # never let a lower reading through

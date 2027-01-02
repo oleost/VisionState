@@ -185,13 +185,14 @@ def next_check_at(cfg: SensorConfig, live: LiveState, now: float) -> tuple[float
     return full_at, "full"
 
 
-def retry_at(triggers: dict, reason: str | None, retried: bool, now: float) -> float:
+def retry_at(triggers: dict, reason: str | None, retried: bool, now: float, burst_end: float = 0.0) -> float:
     """When to take another picture after a reading (0: at the next regular check): once after a
     rejected one (``reason``), when the sensor is set to (triggers.retry_rejected). ``retried``: this
-    reading was that other picture, so a meter nobody can read is not asked twice as often for ever."""
+    reading was that other picture, so a meter nobody can read is not asked twice as often for ever.
+    ``burst_end``: until when quick checks run (burst_until): the other picture waits for their end."""
     if reason is None or retried or not triggers["retry_rejected"]:
         return 0.0
-    return now + float(triggers["retry_after_s"])
+    return max(now + float(triggers["retry_after_s"]), burst_end)
 
 
 def burst_pace(

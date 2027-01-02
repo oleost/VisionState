@@ -415,7 +415,7 @@ class LiveState:
     filtered_keys: set[str] = field(default_factory=set)
     filtered_logged: dict[str, float] = field(default_factory=dict)
     # An object that was there went missing, or a reading was rejected (logic.retry_at): check again
-    # then (0: no). The next check, whatever started it, is that one (ChecksMixin._run_once).
+    # then (0: no). The first check from then on, whatever started it, is that one (ChecksMixin._run_once).
     recheck_at: float = 0.0
     asked: dict[str, list[float]] = field(
         default_factory=dict

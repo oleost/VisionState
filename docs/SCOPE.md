@@ -764,10 +764,12 @@ finished file back. It measures speed and memory, not quality: that needs a righ
     off by default, `retry_after_s` later; `engine.logic.retry_at`, `LiveState.recheck_at`): a
     camera asked every ten minutes otherwise loses ten minutes to one glare. Once per rejected
     reading, so the camera is asked at most twice as often. Not for a turning dial: it is read
-    often while it moves. The next check, whatever started it and also when the camera gives no
-    frame, is the one it waited for (`ChecksMixin._run_once` clears the moment first): a moment in
-    the past left standing, as an object that went missing just before its camera did could, made
-    the loop ask the camera again without a pause.
+    often while it moves. During the quick checks after a trigger it waits for their end
+    (`burst_until`): each of them decides anew, so only the last one rejected leads to another
+    picture. The first check from its moment on, whatever started it and also when the camera gives
+    no frame, is the one it waited for (`ChecksMixin._run_once` clears the moment first): a moment
+    in the past left standing, as an object that went missing just before its camera did could,
+    made the loop ask the camera again without a pause.
   - The MQTT `classify` button checks once.
 - **Light** (`triggers.light_entity`, `light_delay_s`; picked with the camera in the UI): a light,
   switch or input_boolean, switched over the HA REST API (`homeassistant.turn_on/off`). `lights.py`

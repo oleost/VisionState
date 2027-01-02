@@ -1028,7 +1028,9 @@ TRIGGER_DEFAULTS = {
     # Reading sensors (not a turning dial, which is read often while it moves): when a reading is
     # rejected, take one more picture retry_after_s later instead of waiting for the next regular
     # check. For what spoils a single picture (glare, mist on the glass, a wheel caught turning).
-    # Once per rejected reading: when that one is rejected too, the regular check comes next.
+    # Once per rejected reading: when that one is rejected too, the regular check comes next. While
+    # quick checks run after a trigger it waits for their end, and comes only when the last of them
+    # was rejected.
     "retry_rejected": False,
     "retry_after_s": 60.0,
     # A light or switch that is turned on before a check takes its frame and off afterwards (a
