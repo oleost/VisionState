@@ -7,8 +7,9 @@ import { APP_PORT, CAMERA_PORT, CAMERA_URL, PYTHON } from './e2e/env';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const backend = path.join(root, 'visionstate', 'backend');
-// A fresh data folder per run, so every run starts from the same state.
-const runDir = path.join(os.tmpdir(), `visionstate-e2e-${Date.now()}`);
+// A fresh data folder per run, so every run starts from the same state. The port is in its name: runs
+// started together on their own ports could get the same millisecond, and share a database.
+const runDir = path.join(os.tmpdir(), `visionstate-e2e-${Date.now()}-${APP_PORT}`);
 
 export default defineConfig({
   testDir: 'e2e',

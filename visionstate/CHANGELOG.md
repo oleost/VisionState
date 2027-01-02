@@ -4,6 +4,25 @@
 useful to you, please consider supporting the development costs:
 [GitHub Sponsors](https://github.com/sponsors/oleost) · [Buy me a coffee](https://buymeacoffee.com/o1ep) · [Patreon](https://www.patreon.com/AirBound)
 
+## 0.17.1b3
+
+### New
+
+- **Take another picture when a reading is rejected** (reading sensors, *Settings → Checks and output →
+  When to check*; #109, thanks to @Clerika): one more picture a little later (60 s, can be changed)
+  instead of waiting for the regular check. For glare, mist on the glass or a wheel caught turning in a
+  single picture. Off by default.
+
+### Changed
+
+- Updated libraries: among them aiortc 1.18 (WebRTC cameras), which limits how much memory the other
+  side of a connection can make the app use.
+
+### Fixed
+
+- **A camera that went away just after an object went missing was asked again and again without a pause**
+  until it was back.
+
 ## 0.17.1b2
 
 ### Fixed
