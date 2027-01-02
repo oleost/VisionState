@@ -27,6 +27,9 @@ export interface Triggers {
   change_detection: boolean;
   change_interval_s: number;
   change_share: number;
+  /** Reading sensors: one more picture retry_after_s after a rejected reading. */
+  retry_rejected: boolean;
+  retry_after_s: number;
   /** A light or switch turned on before a check takes its frame, and off afterwards ('' = none). */
   light_entity: string;
   light_delay_s: number;
@@ -843,7 +846,13 @@ export interface AppConfig {
   quality: { min_samples_per_state: number; min_night_samples: number; cv_folds: number };
   trigger_defaults: Triggers;
   trigger_limits: Record<
-    'burst_interval_s' | 'burst_duration_s' | 'change_interval_s' | 'change_share' | 'light_delay_s' | 'flash_level',
+    | 'burst_interval_s'
+    | 'burst_duration_s'
+    | 'change_interval_s'
+    | 'change_share'
+    | 'retry_after_s'
+    | 'light_delay_s'
+    | 'flash_level',
     [number, number]
   >;
   light_domains: string[];

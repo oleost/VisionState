@@ -555,6 +555,14 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
         live = self.live_state(cfg.id)
         t = topics(cfg.slug)
         live.last_run = time.time()
+        # The moment it was to look again has come: cleared also when the camera gives no frame, as one
+        # that has passed would make the sensor ask a camera that is away again and again, without a
+        # pause. A check before it (a quick one after a trigger) is not that look, and leaves it standing.
+        again = 0 < live.recheck_at <= live.last_run
+        if again:
+            live.recheck_at = 0.0
+            # A trigger came meanwhile: one of its quick checks, the other picture still comes after them.
+            again = not in_burst(live, live.last_run, cfg.face_burst_on, cfg.plate_burst_on)
         lit = False  # the frame was taken with the sensor's light on
         shared = None
         try:
@@ -593,7 +601,7 @@ class ChecksMixin(ObjectChecksMixin, ReadingChecksMixin, SoundMixin, RuntimeBase
             return True
         live.frame_id = frame_id
         if cfg.is_reading:
-            await self._run_reading(cfg, image, lit)
+            await self._run_reading(cfg, image, lit, again)
             return True
         await self._run_states(cfg, image)
         return True

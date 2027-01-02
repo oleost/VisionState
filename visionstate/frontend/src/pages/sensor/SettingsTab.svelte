@@ -458,6 +458,7 @@
         bind:interval_s
         liveScore={sensor.live.change_score}
         turning={readingSensor && reading.display === 'dial'}
+        readings={readingSensor}
       />
     </section>
 

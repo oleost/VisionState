@@ -414,7 +414,9 @@ class LiveState:
     analysed: deque = field(default_factory=lambda: deque(maxlen=TEACH["frames_kept"]))
     filtered_keys: set[str] = field(default_factory=set)
     filtered_logged: dict[str, float] = field(default_factory=dict)
-    recheck_at: float = 0.0  # an object that was there went missing: check again then (0: no)
+    # An object that was there went missing, or a reading was rejected (logic.retry_at): check again
+    # then (0: no). The first check from then on, whatever started it, is that one (ChecksMixin._run_once).
+    recheck_at: float = 0.0
     asked: dict[str, list[float]] = field(
         default_factory=dict
     )  # own label/person -> when the review asked (this cooldown)

@@ -1450,6 +1450,38 @@ test('labelling a frame shows a confirmation', async ({ page, request }, info) =
   errors.expectNone();
 });
 
+test('when to check: another picture after a rejected reading', async ({ page, request }, info) => {
+  const errors = watchErrors(page);
+  const id = await seededReadingSensorId(request);
+  const before = (await (await request.get('api/v1/config')).json()).trigger_defaults;
+  expect((await request.patch(`api/v1/sensors/${id}`, { data: { triggers: before } })).ok()).toBe(true);
+  await page.goto(`#/sensors/${id}/settings/checks`);
+
+  // Off by default; switched on, the wait shows with its default.
+  const retry = page.getByTestId('retry-rejected');
+  await expect(retry).not.toBeChecked();
+  await expect(page.getByLabel('Wait before the other picture')).toHaveCount(0);
+  await press(retry, info);
+  const wait = page.getByLabel('Wait before the other picture');
+  await expect(wait).toHaveValue('60');
+  await wait.fill('90');
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join('test-results', 'pages', info.project.name, 'settings-retry.png'), fullPage: true });
+  await press(page.getByRole('button', { name: 'Save changes' }), info);
+  await expect(page.getByText('Settings saved')).toBeVisible();
+  const saved = (await (await request.get(`api/v1/sensors/${id}`)).json()).triggers;
+  expect([saved.retry_rejected, saved.retry_after_s]).toEqual([true, 90]);
+  expect((await request.patch(`api/v1/sensors/${id}`, { data: { triggers: before } })).ok()).toBe(true);
+
+  // Only reading sensors have it.
+  const sensors = await (await request.get('api/v1/sensors')).json();
+  const other = sensors.find((s: { kind: string }) => s.kind === 'objects');
+  await page.goto(`#/sensors/${other.id}/settings/checks`);
+  await expect(page.getByText('Detect changes in the image')).toBeVisible();
+  await expect(page.getByTestId('retry-rejected')).toHaveCount(0);
+  errors.expectNone();
+});
+
 test('when to check: no regular check, one state of an entity, and a light', async ({ page, request }, info) => {
   const errors = watchErrors(page);
   const id = await seededReadingSensorId(request);
